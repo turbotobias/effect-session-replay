@@ -1,0 +1,29 @@
+{
+  "$comment": "Every product on the core. scripts/release.mjs checks each against a candidate before a tag: a release that turns one red is not made. A product joins `products` in the change that moves it onto the core; `waiting` says what each other one needs first (DESIGN.md, 'Products').",
+  "products": [
+    {
+      "name": "pace",
+      "repo": "turbotobias/pace",
+      "checkout": "~/code/pace",
+      "branch": "main",
+      "package": "apps/web",
+      "test": "./pace test apps/web/test/replay-core.test.ts apps/web/test/replay.test.ts apps/web/test/replay-log.test.ts apps/web/test/replay-privacy.test.ts apps/web/test/replay-record.test.ts apps/web/test/yes-replays.test.ts"
+    }
+  ],
+  "waiting": [
+    {
+      "name": "keawloon",
+      "repo": "turbotobias/keawloon",
+      "needs": "the rrweb format: a DOM recorder and player in the core, and the SqlClient half of ReplayStorage (its visits are in D1)"
+    },
+    {
+      "name": "setyang",
+      "repo": "turbotobias/setyang",
+      "needs": "the rrweb format (its pages are React), then a replay of its own: it has none today"
+    },
+    {
+      "name": "desk",
+      "needs": "a repository"
+    }
+  ]
+}

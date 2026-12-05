@@ -3,6 +3,10 @@
  * Move a product onto another version of the core:
  *
  *   node ../replay-core/scripts/adopt.mjs <version> [product dir] [--test "<command>"]
+ *   node ../replay-core/scripts/adopt.mjs --ref <commit> [product dir] [--test "<command>"]
+ *
+ * `--ref` pins a release candidate's commit, for `release.mjs`'s check in a scratch worktree only:
+ * a product's own test refuses any pin but a tag (`replay-core/untouched`).
  *
  * 1. finds the package.json under the product dir that depends on `replay-core` (the dir's own,
  *    or one of its workspace's packages) and moves its pin to `github:turbotobias/replay-core#v<version>`;
@@ -10,7 +14,8 @@
  *    version, or its workspace catalog's when it says `catalog:`): the core's peers are exact;
  * 3. prints CHANGES.md from the product's version up to the new one — what to read before moving;
  * 4. installs, and runs the product's conformance test: `--test` names the command, or the test
- *    file under the package's `test/` that imports `replay-core/conformance` is run with vitest.
+ *    file under the package's `test/` that imports `replay-core/conformance` is run with vitest;
+ * 5. checks the installed core is the release's, untouched (`verify.mjs`).
  *
  * It reads and writes package.json and nothing else of the product's; the install writes its
  * lockfile. Exit 1 when a peer differs or the conformance run fails.
@@ -21,20 +26,26 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const CORE = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const PIN = (version) => `github:turbotobias/replay-core#v${version}`
-
 const args = process.argv.slice(2)
-const at = args.indexOf('--test')
-const test = at === -1 ? undefined : args[at + 1]
-const positional = args.filter((arg, i) => !arg.startsWith('--') && i !== at + 1)
-const [version, dir = '.'] = positional
+const value_of = (flag) => {
+  const at = args.indexOf(flag)
+  return at === -1 ? undefined : args[at + 1]
+}
+const test = value_of('--test')
+const ref = value_of('--ref')
+const positional = args.filter((arg, i) => !arg.startsWith('--') && !['--test', '--ref'].includes(args[i - 1]))
 const say = (line) => process.stdout.write(`${line}\n`)
 const fail = (line) => {
   process.stderr.write(`adopt: ${line}\n`)
   process.exit(1)
 }
 
-if (version === undefined || !/^\d+\.\d+\.\d+$/.test(version)) fail('usage: adopt.mjs <x.y.z> [product dir] [--test "<command>"]')
+if (ref !== undefined && !/^[0-9a-f]{40}$/.test(ref)) fail('--ref takes a whole commit id')
+const [version, dir = '.'] =
+  ref === undefined ? positional : [JSON.parse(readFileSync(join(CORE, 'package.json'), 'utf8')).version, positional[0] ?? '.']
+if (version === undefined || !/^\d+\.\d+\.\d+$/.test(version))
+  fail('usage: adopt.mjs <x.y.z> [product dir] [--test "<command>"], or --ref <commit> [product dir]')
+const PIN = ref === undefined ? `github:turbotobias/replay-core#v${version}` : `github:turbotobias/replay-core#${ref}`
 
 const read_json = (path) => JSON.parse(readFileSync(path, 'utf8'))
 const product = resolve(dir)
@@ -95,7 +106,7 @@ const read = sections.filter((section) => {
 say(`replay-core ${before} → ${version} in ${relative(product, manifest) || 'package.json'}\n`)
 say(read.length === 0 ? '(CHANGES.md says nothing between them)\n' : read.join('\n'))
 
-pkg.dependencies['replay-core'] = PIN(version)
+pkg.dependencies['replay-core'] = PIN
 writeFileSync(manifest, `${JSON.stringify(pkg, null, 2)}\n`)
 
 const run = (command, cwd) => {
@@ -114,7 +125,8 @@ try {
   if (test !== undefined) run(test, product)
   else if (file !== undefined) run(`npx vitest run ${file}`, dirname(manifest))
   else fail('no test imports replay-core/conformance: a product runs it against its seams (DESIGN.md, "Conformance")')
+  run(`node "${join(CORE, 'scripts', 'verify.mjs')}" "${dirname(manifest)}"`, product)
 } catch {
   fail('the install or the conformance run failed: the pin is moved, nothing else is; read the output above')
 }
-say(`\nOn v${version}. Commit package.json and the lockfile with what CHANGES.md asked of you.`)
+say(ref !== undefined ? `\nGreen on ${ref.slice(0, 7)}.` : `\nOn v${version}. Commit package.json and the lockfile with what CHANGES.md asked of you.`)

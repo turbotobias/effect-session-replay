@@ -14,6 +14,7 @@
     "./player": "./src/player/index.ts",
     "./seams": "./src/seams/index.ts",
     "./conformance": "./src/conformance/index.ts",
+    "./untouched": "./src/conformance/untouched.ts",
     "./testing": "./src/testing/index.ts"
   },
   "scripts": {

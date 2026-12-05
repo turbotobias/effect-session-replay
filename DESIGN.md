@@ -132,7 +132,9 @@ checks. A product runs it in its own tests. It proves that:
 replay-core/                github.com/turbotobias/replay-core (private)
   package.json              one TS package; effect and @effect/ui as exact peer dependencies; subpath exports
   src/domain gate record api server player seams conformance testing
-  scripts/adopt.mjs  CHANGES.md  DESIGN.md
+  products.json             every product on the core, and what each other one waits for
+  MANIFEST.json             the release's files and their hashes (written by release.mjs)
+  scripts/adopt.mjs release.mjs verify.mjs   CHANGES.md  DESIGN.md
 ```
 
 - **The pin:** `"replay-core": "github:turbotobias/replay-core#v0.1.0"`, the commit pinned in the lockfile. It ships
@@ -145,10 +147,42 @@ replay-core/                github.com/turbotobias/replay-core (private)
      `ReplayEvents`;
   3. the console mounts the `watch` group behind its own sign-in (`ReplayWatcher`), and draws the player's model with
      its own components and `ReplayWords`;
-  4. a test runs conformance over the product's Layers.
+  4. a test runs conformance over the product's Layers, and `untouched` over its install (below).
 - **Upgrading** is `node ../replay-core/scripts/adopt.mjs 0.2.0 [product dir]`. It moves the pin, checks the product
   is on the core's `effect` and `@effect/ui` exactly, prints `CHANGES.md` from the product's version to the new one,
-  and runs the product's conformance test.
+  runs the product's conformance test, and checks the install is the release's (`verify.mjs`).
+
+## How a change reaches every product, and nothing else does
+
+One core, several products, several sessions working at once. Two things must hold: a change to the core reaches
+every product the same way, and no change made for one product can break another.
+
+- **The core changes only by release.** `node scripts/release.mjs <x.y.z>` makes one, and makes it only if every
+  product in `products.json` is green on it. It:
+  1. refuses unless the core is on `main`, clean, level with origin, and `CHANGES.md` has the version's section;
+  2. writes the version and `MANIFEST.json` (every file a product runs, hashed) as the release's commit;
+  3. runs the core's types and tests;
+  4. pushes that commit as `release-candidate` (never `main`), and for each product, in a scratch worktree of its own
+     branch, moves the pin to it, installs, and runs the product's own tests and `untouched`;
+  5. tags and pushes only when all of them are green. A red product leaves no tag and `main` as it was.
+
+  Two sessions changing the core at once cannot both release blind: a release is made level with `origin/main`, so
+  the second rebases onto the first and its release checks every product again, with both changes in it.
+- **A product moves when it is ready.** It runs `adopt.mjs <x.y.z>` in its own branch, reads what `CHANGES.md` asks
+  of it, and merges and deploys by its own routine. Nobody moves another product's pin.
+- **A product changes the core only through seams.** Its rules, words, storage and events are Layers in its own
+  files. Its own test runs `untouched` (`replay-core/untouched`), which fails when:
+  - the pin is not a release's tag (a branch, a commit, a fork or a folder);
+  - a patch, override or resolution names the core (package.json, the workspace root, `pnpm-workspace.yaml`,
+    `patches/`);
+  - the installed copy differs from `MANIFEST.json` by a byte, or has a file the release does not;
+  - a file of the product's declares one of the core's services, as only a copy of the core would.
+
+  A seam that is missing is added to the core, by release, for every product.
+- **Versions are semver**, read by what a product must do. A patch fixes; a minor adds (a seam with a default, a
+  field, a subpath), and a product needs to do nothing; a major asks something of a product, and `CHANGES.md` says
+  what. The log and the wire only grow, whatever the number: a console on a newer core reads what an older one
+  recorded.
 
 ## Pace
 
@@ -168,7 +202,26 @@ Pace is the first product (v0.1.0). It keeps only its seams, in `apps/web`:
 rrweb's player (`replay-player.ts`) and its words stay Pace's, for visits recorded before 2026-12-05, until they age
 out (about 2027-01-02).
 
-## What Keawloon needs before it can switch
+## Keawloon and Setyang: the rrweb format (v0.2.0)
+
+The owner's word on 2026-12-05 was to move the other products onto the core now, not after their pages are rebuilt.
+Neither draws its pages with `@effect/ui`: Keawloon's guest pages are its own HTML and scripts, Setyang's are React.
+So the core takes a second format, `rrweb`, for any page that is not an Effect UI app. A head with no `format` is
+already one (Pace's before 2026-12-05). It brings:
+
+- **a DOM recorder** over `@rrweb/record` (an exact, optional peer), on the same gate, visit, transport and head as
+  the log's recorder, with what Keawloon proved generic: every field masked, emails and phone numbers masked
+  anywhere, nothing sent until a person's own touch, a chunk every few seconds, a mark while a still page is in
+  view, a last small chunk as the page closes, and a stop when the Worker says the visit is over;
+- **the player's model for it**: chunks to events, and the hatched "Hidden for privacy" panel for what was blocked;
+- **`ReplayStorage`'s `SqlClient` half**, for a product that keeps visits in its database;
+- **seams for what stays each product's:** when a recording starts (Keawloon's guest shares a visit from the chat),
+  what is masked, blocked and cut (a booking's key), the tags a visit carries (whose visit), and where it is kept.
+
+Keawloon is the first product on it, as chat-core's step 1 was. Setyang follows. It has no replay today, and the
+core gives it one.
+
+## What Keawloon needed before it could switch (v0.1.0's view)
 
 Keawloon keeps its rrweb replay, hardened on 2026-12-05 (privacy masking drawn as a hatched "Hidden for privacy"
 panel), until both of these hold:
@@ -192,7 +245,7 @@ Then: its Visitors list wants the heads in D1, which is `ReplayStorage`'s `SqlCl
 - **Never write an Effect API from memory:** `node_modules/effect/AGENTS.md`, `ai-docs/src/`, `dist/*.d.ts`;
   `@effect/ui`'s own `AGENTS.md`.
 - **Every change:**
-  - passes the core's tests, and conformance in Pace at least;
+  - passes the core's tests, and every product's own tests on it (`release.mjs`);
   - keeps the log and the wire additive;
   - gets a line in `CHANGES.md`, which says what a product must do.
-- **Versions are semver.** One tag covers every subpath.
+- **Versions are semver.** One tag covers every subpath. A release is made only by `release.mjs`.

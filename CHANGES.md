@@ -3,6 +3,30 @@
 Every change to the core gets a line here (DESIGN.md, "Rules for anyone changing the core"). The log only grows: a console on a newer
 core reads a visit an older one recorded. `adopt.mjs` prints what lies between a product's pin and the new one.
 
+## v0.1.1 — 2026-12-05 · Every product checked before a release, and none can edit its copy
+
+Nothing a page or a Worker runs changed. What changed is how a release is made and kept.
+
+- **`scripts/release.mjs <x.y.z>`** makes every release from now on. It writes the version and `MANIFEST.json`, and
+  runs the core's checks. Then it runs every product in `products.json` on the candidate, each in a scratch worktree
+  of its own branch. It tags only when all of them are green (DESIGN.md, "How a change reaches every product").
+- **`replay-core/untouched`**, the guard a product's own test runs. It fails on a pin that is not a tag, on a patch,
+  override or resolution of the core, on an installed copy that differs from `MANIFEST.json`, and on a copy of a core
+  service in the product. `scripts/verify.mjs` runs the same check from a shell.
+- **`adopt.mjs`** checks the install with the guard, and takes `--ref <commit>` for a release's check.
+- **`products.json`** lists every product (Pace) and what each other one waits for (Keawloon, Setyang, Desk).
+
+**A product must:** add the guard to the test that runs conformance:
+
+```ts
+import { untouched } from 'replay-core/untouched'
+it.effect('the pinned core is untouched', () =>
+  Effect.gen(function* () {
+    assert.deepStrictEqual(yield* untouched({ package_dir: fileURLToPath(new URL('..', import.meta.url)) }), [])
+  }),
+)
+```
+
 ## v0.1.0 — 2026-12-05 · Out of Pace
 
 Pace's session replay (its D598, one day old) taken out of `apps/web`, with Pace's parts replaced by seams.
