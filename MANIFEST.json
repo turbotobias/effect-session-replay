@@ -1,5 +1,5 @@
 {
-  "version": "0.3.0",
+  "version": "0.3.1",
   "files": {
     "src/api/index.ts": "be4b497f7e9fb6202f1671f42cef7cbb68e27dc0f80223db9dec25cdcbe42444",
     "src/conformance/index.ts": "870a197a3f4c8deb0102cce4a6a3c61821fd9e0e5cae051f6fc8fb3ebc13a441",
@@ -24,7 +24,7 @@
     "src/record-dom/index.ts": "99e154eef03f994ec28a2d2ae64f7184342ff00bc03ec984cf9b0030136ce31e",
     "src/record-marks/index.ts": "d23e8f76d830f3f1783950a2bc27ac0e9edd89e33f00b90beb892b7cdc0c92e5",
     "src/seams/index.ts": "466411e9af74503d10d62355cdb29fc912a37c61164132ad387819a217b200e8",
-    "src/seams/marks.ts": "2d746e4310efdc22372d81bdf218c5609f17cd6a38dbe926218f86a6d79e9097",
+    "src/seams/marks.ts": "02e542e64a8f24a5f0064262c9f59c0b94ec90e081a048b04187c8f24bc439b4",
     "src/server/index.ts": "85f51ad3c316681f0aeb113a72d73b646136e7a3a36350b1b8e1867499f5b0ca",
     "src/server/ingest.ts": "382fb675a8e3b74f83562302b4a2662131f937d3a77a70a1e0fcfa4d5de681c7",
     "src/server/sql.ts": "c7672a9adbfdce43863b208493ed5815ecfe751d1fc78983e69d6394ad28ac9e",
