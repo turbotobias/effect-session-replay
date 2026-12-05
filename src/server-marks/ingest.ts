@@ -1,0 +1,184 @@
+/**
+ * The marks format's Worker half (`tt1`): the tab's door, where a chunk comes
+ * in, and the watch wire's handlers (`./api.ts`), where a console or Desk
+ * reads a visit back.
+ *
+ * ## The door
+ *
+ * `POST <base>/replays?<MarksAddress>`, the chunk the body: gzipped by the
+ * tab, or plain JSON when the page was closing and had no time to compress it
+ * (a beacon). It is public, because every reader's tab sends there, so
+ * everything a tab says is checked before anything is kept:
+ *
+ * - it comes from the product's own pages (`Sec-Fetch-Site`, or `Origin`);
+ * - a browser marked as the owner's (`ReplayGate.cookie` is `off`) is
+ *   answered as though kept, and nothing is;
+ * - one address sends no more than the product's gate admits;
+ * - the address says a chunk (`MarksAddress`): a visit's UUID, a number
+ *   below `MARKS_MAX_CHUNKS`, …;
+ * - the body weighs at most `MAX_CHUNK_BYTES`, by what the tab says of it and
+ *   by what came, and is gzip or a JSON array.
+ *
+ * Then the chunk is kept (`MarksStore`, gzipped, marked with its format),
+ * then what it says of the visit (`ReplayVisits.kept`, the product's), and a
+ * visit's first chunk is told (`ReplayMarksEvents.begun`).
+ *
+ * @see ../record-marks — the other end
+ * @see ./store.ts — the bucket
+ */
+import * as ByteSize from 'effect/ByteSize'
+import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
+import * as Schema from 'effect/Schema'
+import { HttpIncomingMessage, HttpServer, HttpServerRequest, HttpServerResponse } from 'effect/http'
+import { HttpApiBuilder } from 'effect/http-api'
+
+import { ReplayForbidden, ReplayNotFound, ReplayTooLarge, ReplayTooMany, ReplayUnavailable } from '../api'
+import { MAX_CHUNK_BYTES } from '../domain/shape'
+import { choice_in } from '../gate'
+import { MarksAddress } from '../marks/visit'
+import { ReplayGate, ReplayMarksEvents, ReplayVisits } from '../seams'
+import { ErrorReplays } from '../server/store'
+import { LIVE_MS, MarksApi, MarksRefused } from './api'
+import { MarksStore } from './store'
+
+/** What the door answers when it turns a chunk away: its status, and its tag as HttpApi says one. */
+type TTurnedAway = MarksRefused | ReplayForbidden | ReplayTooLarge | ReplayTooMany | ReplayUnavailable
+
+const STATUS: Record<TTurnedAway['_tag'], number> = {
+  MarksRefused: 400,
+  ReplayForbidden: 403,
+  ReplayTooLarge: 413,
+  ReplayTooMany: 429,
+  ReplayUnavailable: 502,
+}
+
+const answer = (error: TTurnedAway) =>
+  HttpServerResponse.jsonUnsafe(
+    error._tag === 'MarksRefused' ? { _tag: error._tag, reason: error.reason } : { _tag: error._tag },
+    { status: STATUS[error._tag] },
+  )
+
+/**
+ * From one of the product's own pages: a browser says where a request came
+ * from in `Sec-Fetch-Site`, and in `Origin` with every POST, which a page
+ * elsewhere cannot fake.
+ */
+export const same_origin = (request: HttpServerRequest.HttpServerRequest, url: URL): boolean => {
+  const site = request.headers['sec-fetch-site']
+  if (site !== undefined) return site === 'same-origin'
+  return request.headers['origin'] === url.origin
+}
+
+const decode_address = Schema.decodeUnknownEffect(MarksAddress)
+
+/** gzip, as the tab would have. */
+const gzip = (body: ArrayBuffer) =>
+  Effect.tryPromise({
+    try: () => new Response(new Blob([body]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer(),
+    catch: () => new MarksRefused({ reason: 'unreadable' }),
+  })
+
+/** One chunk, checked and kept, and what it says of the visit with it. */
+const chunk_in = Effect.fn('replay.marks.chunk')(function* () {
+  const request = yield* HttpServerRequest.HttpServerRequest
+  const gate = yield* ReplayGate
+  const url = Option.getOrUndefined(HttpServerRequest.toURL(request))
+  if (url === undefined) return yield* new MarksRefused({ reason: 'address' })
+  if (!same_origin(request, url)) return yield* new ReplayForbidden()
+  // The owner's browser: as though kept, so the tab does not try again.
+  if (choice_in(request.headers['cookie'] ?? '', gate.cookie) === 'off') return HttpServerResponse.empty({ status: 204 })
+  if (!(yield* gate.admits(request.headers['cf-connecting-ip'] ?? 'unknown'))) return yield* new ReplayTooMany()
+
+  const address = yield* decode_address(Object.fromEntries(url.searchParams)).pipe(
+    Effect.mapError(() => new MarksRefused({ reason: 'address' })),
+  )
+  yield* Effect.annotateCurrentSpan({ 'replay.seq': address.seq })
+  if (Number(request.headers['content-length'] ?? '0') > MAX_CHUNK_BYTES) return yield* new ReplayTooLarge()
+  const body = yield* request.arrayBuffer.pipe(
+    Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(MAX_CHUNK_BYTES)),
+    Effect.mapError(() => new ReplayTooLarge()),
+  )
+  const bytes = new Uint8Array(body)
+  if (bytes.byteLength < 2) return yield* new MarksRefused({ reason: 'empty' })
+  if (bytes.byteLength > MAX_CHUNK_BYTES) return yield* new ReplayTooLarge()
+  const is_gzip = bytes[0] === 0x1f && bytes[1] === 0x8b
+  // A page that was closing sends its last small chunk as it is: `[`, a JSON array.
+  const is_json = bytes[0] === 0x5b
+  if (!is_gzip && !is_json) return yield* new MarksRefused({ reason: 'unreadable' })
+  const gzipped = is_gzip ? body : yield* gzip(body)
+
+  const store = yield* MarksStore
+  const visits = yield* ReplayVisits
+  yield* store
+    .put({ id: address.id, seq: address.seq, body: gzipped, format: address.f })
+    .pipe(Effect.mapError(() => new ReplayUnavailable()))
+  const kept = { address, bytes: gzipped.byteLength, request }
+  yield* visits.kept(kept).pipe(Effect.mapError(() => new ReplayUnavailable()))
+  // A visit's first chunk, kept: the product hears of it once (the id is the key).
+  if (address.seq === 0) yield* (yield* ReplayMarksEvents).begun(kept)
+  return HttpServerResponse.empty({ status: 204 })
+})
+
+/**
+ * `POST <base>/replays?…`: a tab's chunk, as a route's handler for the
+ * product's router. What it needs is the product's: `ReplayGate`,
+ * `MarksStore` (over its `ReplayStorage`) and `ReplayVisits`; its
+ * `ReplayMarksEvents` when it gives one. It never fails: what it turns away
+ * is answered with its status.
+ */
+export const marks_chunk_route = Effect.suspend(chunk_in).pipe(
+  Effect.catch((error) => Effect.succeed(answer(error))),
+  Effect.withSpan('replay.marks.door', { kind: 'server' }),
+)
+
+/* ── Watch ───────────────────────────────────────────────────────────────── */
+
+/** The store's failure, as a reader is told it. */
+const unavailable = (error: ErrorReplays) =>
+  error.reason === 'not_found' ? new ReplayNotFound() : new ReplayUnavailable()
+
+/** A visit's manifest: what the product keeps of it, and the chunks the bucket holds. */
+export const marks_manifest_endpoint = HttpApiBuilder.endpoint(MarksApi, 'marks', 'manifest', ({ params }) =>
+  Effect.gen(function* () {
+    const visits = yield* ReplayVisits
+    const store = yield* MarksStore
+    const [about, chunks] = yield* Effect.all(
+      [visits.about(params.id).pipe(Effect.mapError(() => new ReplayUnavailable())), store.open(params.id).pipe(Effect.mapError(unavailable))],
+      { concurrency: 2 },
+    )
+    if (Option.isNone(about)) return yield* new ReplayNotFound()
+    const visit = about.value
+    return {
+      startedAt: visit.started,
+      durationMs: visit.duration,
+      chunks: chunks.seqs,
+      format: chunks.format,
+      ...(visit.width === null ? {} : { width: visit.width }),
+      ...(visit.height === null ? {} : { height: visit.height }),
+      live: Date.now() - visit.updated < LIVE_MS,
+    }
+  }).pipe(Effect.withSpan('replay.marks.manifest', { kind: 'server' })),
+)
+
+/** One chunk, gzipped as kept: a reader unzips it, and may keep it, as it never changes. */
+export const marks_watch_chunk_endpoint = HttpApiBuilder.endpoint(MarksApi, 'marks', 'chunk', ({ params }) =>
+  Effect.gen(function* () {
+    const store = yield* MarksStore
+    const bytes = yield* store.chunk(params.id, params.seq).pipe(Effect.mapError(unavailable))
+    return HttpServerResponse.uint8Array(new Uint8Array(bytes), {
+      contentType: 'application/octet-stream',
+      headers: { 'cache-control': 'private, max-age=86400, immutable' },
+    })
+  }).pipe(Effect.withSpan('replay.marks.watch.chunk', { kind: 'server' })),
+)
+
+/** An endpoint as a route's handler, built with the platform's services an endpoint asks for, then run. */
+const as_route = <A, E, R, E2, R2>(endpoint: Effect.Effect<Effect.Effect<A, E, R>, E2, R2>) =>
+  Effect.flatten(endpoint).pipe(Effect.provide(HttpServer.layerServices))
+
+/** `GET <watch>/replays/:id`, behind the product's `ReplayWatcher`. */
+export const marks_manifest_route = as_route(marks_manifest_endpoint)
+
+/** `GET <watch>/replays/:id/chunks/:seq`, behind the product's `ReplayWatcher`. */
+export const marks_watch_chunk_route = as_route(marks_watch_chunk_endpoint)

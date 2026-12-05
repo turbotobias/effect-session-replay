@@ -335,3 +335,7 @@ export const replay_visits = (given: Partial<TReplayVisits>): TReplayVisits => (
 
 /** What a DOM player draws in words (`../domain/dom`). */
 export { DOM_WORDS_EN, type TDomWords } from '../domain/dom'
+
+/* ── The marks format's own (tt1, v0.3.0) ────────────────────────────────── */
+
+export * from './marks'

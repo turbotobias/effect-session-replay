@@ -5,3 +5,4 @@
 export * from './bucket'
 export * from './sample'
 export * from './door'
+export * from './marks'
