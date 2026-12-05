@@ -8,18 +8,21 @@
       "branch": "main",
       "package": "apps/web",
       "test": "./pace test apps/web/test/replay-core.test.ts apps/web/test/replay.test.ts apps/web/test/replay-log.test.ts apps/web/test/replay-privacy.test.ts apps/web/test/replay-record.test.ts apps/web/test/yes-replays.test.ts"
+    },
+    {
+      "name": "keawloon",
+      "repo": "turbotobias/keawloon",
+      "checkout": "~/code/keawloon",
+      "branch": "main",
+      "package": ".",
+      "test": "node scripts/build-client.mjs && npx vp test run test/replay-core.test.ts test/visits.test.ts test/visitors.test.ts test/visit-guest.test.ts test/mask.test.ts test/censor.test.ts"
     }
   ],
   "waiting": [
     {
-      "name": "keawloon",
-      "repo": "turbotobias/keawloon",
-      "needs": "the rrweb format: a DOM recorder and player in the core, and the SqlClient half of ReplayStorage (its visits are in D1)"
-    },
-    {
       "name": "setyang",
       "repo": "turbotobias/setyang",
-      "needs": "the rrweb format (its pages are React), then a replay of its own: it has none today"
+      "needs": "its pages on the rrweb format (record-dom, player-dom: v0.2.0), then a replay of its own: it has none today"
     },
     {
       "name": "desk",

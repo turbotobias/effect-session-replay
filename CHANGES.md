@@ -3,6 +3,52 @@
 Every change to the core gets a line here (DESIGN.md, "Rules for anyone changing the core"). The log only grows: a console on a newer
 core reads a visit an older one recorded. `adopt.mjs` prints what lies between a product's pin and the new one.
 
+## v0.2.0 — 2026-12-05 · The rrweb format, a DOM recorder and player, and the store in SQL
+
+Keawloon joins. Its guest pages are not an `@effect/ui` app, so the core takes a second format, `rrweb`, for any page
+that is not one. All of it is additive: a product on the log changes nothing.
+
+**In it**
+
+- **The format `rrweb`**: `ReplayHead.format` is `eui-log` or `rrweb`. A head may carry the product's **tags**
+  (`tags`: at most 8, a name of lowercase letters, digits and `_`, a value up to 120 characters), which the header lets
+  go first when it is too heavy.
+- **`replay-core/record-dom`**: the DOM recorder over `@rrweb/record` 2.1.7, an exact and optional peer. It runs on
+  the same gate, visit, transport and head as the log's recorder. Every field is masked, every email and run of nine
+  digits or more anywhere, the product's `personal` parts every letter. Nothing is sent until a person's own touch. A
+  chunk goes every 2.5 s or 400 events, gzipped, and an `alive` mark every 15 s while the page is in view. A closing
+  page's small last chunk goes as it is, `keepalive`. It stops at 2 h, and when the Worker answers 410. Its chunk
+  carries no Schema and no `HttpClient`: 45 kB gzipped with rrweb's 23 (Keawloon's bundle).
+- **`replay-core/player-dom`**: a chunk's bytes to rrweb's events, the visit's line (pages, taps), where a live follow
+  starts, and what was kept back drawn as kept back: a hatched panel in the product's words (`censor_rules`), every
+  masked letter a bar (`censorer`). Drawing is rrweb's `Replayer`, the product's. 6 kB gzipped for a console that only
+  draws.
+- **`ReplayStorage`'s SqlClient half** (`replay-core/server` `sql_storage`, `sql_bucket`): heads and chunks in the
+  product's own database, in the core's table `replay_object`. `REPLAY_MIGRATIONS` and `migration_sql()` are its
+  migration, to put in the product's own migrations to the letter; `migrate()` runs it for a test.
+- **Seams**: `ReplayShare` (which visit: the recorder's own, the product's by its id, or none), `ReplayMask`
+  (`personal`, `blocked`, `cut`), `ReplayTags` (what the tab tells beside its head), `ReplayVisits` (the product's
+  say over each chunk at its Worker: `coming` may answer **410, `ReplayOver`**, `kept`, which tags the store keeps
+  (`stored`), and `forgotten`), `TDomWords` (the panel's words). Each has the core's default.
+- **The ingest** gzips a chunk sent as it is (a closing page's), so every chunk a console reads is gzip.
+- **`domain`** exports the DOM events' numbers (`dom.ts`) and the masks (`mask.ts`), plain.
+- **Conformance**: 8 rrweb checks for a product that hands `dom` (its mask, its cuts, the tags it never keeps, its
+  words), 2 SQL checks for one that hands `sql` (its `SqlClient`, migrations applied). A product that hands neither
+  still answers its twenty.
+- **`untouched`** skips what a product builds into a folder git ignores: a bundle of the pin is not a fork.
+- **`adopt.mjs`** checks an optional peer (`@effect/ui`, `@rrweb/record`) only when the product uses it.
+  **`release.mjs --branch <product>=<branch>`** checks a product joining with a release on the branch that moves it.
+
+**What a product must do**
+
+- **Pace**: nothing but the pin (`adopt.mjs 0.2.0`). Its conformance answers the same twenty.
+- **Keawloon** (joins): pin `github:turbotobias/replay-core#v0.2.0`, with `@rrweb/record` 2.1.7 and no `@effect/ui`.
+  Put `migration_sql()` in a migration of its own. Mount `chunk_route` and `forget_route` under `/api`. Give its
+  seams (its gate's rules, `ReplayShare` from the chat's box, its mask, tags and visits). Run conformance with `dom`
+  and `sql`, and `untouched`, in `test/replay-core.test.ts`.
+- **A product recording the rrweb format**: give at least `ReplayTransport`, `ReplayPages` and `ReplayGate` to
+  `record_page`, and read chunks with `replay-core/player-dom`.
+
 ## v0.1.1 — 2026-12-05 · Every product checked before a release, and none can edit its copy
 
 Nothing a page or a Worker runs changed. What changed is how a release is made and kept.
