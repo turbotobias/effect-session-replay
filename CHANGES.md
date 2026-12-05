@@ -3,6 +3,20 @@
 Every change to the core gets a line here (DESIGN.md, "Rules for anyone changing the core"). The log only grows: a console on a newer
 core reads a visit an older one recorded. `adopt.mjs` prints what lies between a product's pin and the new one.
 
+## v0.3.1 — 2026-12-05 · The seams page-light again
+
+v0.3.0's marks seams defined `ErrorMarksVisits` with `Schema.TaggedError`, so every page that imports
+`replay-core/seams` shipped `effect/Schema`: Keawloon's recorder, loaded by each guest who shares a visit, grew from
+140 KB to 192 KB (45 to 63 KB zipped).
+
+- **`ErrorMarksVisits`** is a `Data.TaggedError` with the same constructor (`new ErrorMarksVisits({ cause })`) and
+  tag; the marks seams' `Context.Reference`s are marked pure. Keawloon's recorder is back to 144 KB.
+- **`test/browser.test.ts`** follows the runtime imports of `record-dom`, `player-dom`, `seams` and `gate`, and fails
+  if any reaches `effect/Schema`.
+
+**A product must:** nothing but the pin (`adopt.mjs 0.3.1`). turbotobias: `ErrorMarksVisits` is no longer a Schema,
+which it never used as one.
+
 ## v0.3.0 — 2026-12-05 · turbotobias.com's marks (`tt1`)
 
 A third format, for a product that records what its reader did rather than its page: turbotobias.com's own, moved

@@ -7,12 +7,13 @@
  * `ReplayStorage` (the bucket the chunks go in) and `ReplayWatcher` (who may
  * watch, `../api`).
  *
- * Browser-safe: Context and Schema, and a request's type, never its code.
+ * Browser-safe: Context and Data, and a request's type, never its code; never `effect/Schema`,
+ * which every page that imports `replay-core/seams` would ship (test/browser.test.ts).
  */
 import * as Context from 'effect/Context'
+import * as Data from 'effect/Data'
 import * as Effect from 'effect/Effect'
 import type * as Option from 'effect/Option'
-import * as Schema from 'effect/Schema'
 import type { HttpServerRequest } from 'effect/http'
 
 import type { TMarksAddress } from '../marks/visit'
@@ -37,7 +38,7 @@ export type TMarksBlocks = {
 /** The core's: `data-replay-block` names nothing, and there is no chat. */
 export const MARKS_BLOCKS_DEFAULT: TMarksBlocks = { unnamed: '[data-replay-block]', chat: null }
 
-export const ReplayMarksBlocks = Context.Reference<TMarksBlocks>('replay-core/ReplayMarksBlocks', {
+export const ReplayMarksBlocks = /* @__PURE__ */ Context.Reference<TMarksBlocks>('replay-core/ReplayMarksBlocks', {
   defaultValue: () => MARKS_BLOCKS_DEFAULT,
 })
 
@@ -58,7 +59,7 @@ export type TMarksTags = {
   readonly wrote: () => boolean
 }
 
-export const ReplayMarksTags = Context.Reference<TMarksTags>('replay-core/ReplayMarksTags', {
+export const ReplayMarksTags = /* @__PURE__ */ Context.Reference<TMarksTags>('replay-core/ReplayMarksTags', {
   defaultValue: () => ({
     language: () => (typeof document === 'undefined' ? '' : document.documentElement.lang),
     wrote: () => false,
@@ -90,9 +91,9 @@ export type TMarksAbout = {
 }
 
 /** The product's own store of visits did not answer. */
-export class ErrorMarksVisits extends Schema.TaggedError<ErrorMarksVisits>()('ErrorMarksVisits', {
-  cause: Schema.Defect(),
-}) {}
+export class ErrorMarksVisits extends Data.TaggedError('ErrorMarksVisits')<{
+  readonly cause: unknown
+}> {}
 
 /**
  * Where a marks product keeps what is known of each visit — its list, and
@@ -122,7 +123,7 @@ export class ReplayMarksVisits extends Context.Service<
  * tells its owner, through Desk). By default nothing. Never fails: what it
  * cannot do it keeps to itself, and what may wait it does after the answer.
  */
-export const ReplayMarksEvents = Context.Reference<{
+export const ReplayMarksEvents = /* @__PURE__ */ Context.Reference<{
   readonly begun: (visit: TMarksKept) => Effect.Effect<void>
 }>('replay-core/ReplayMarksEvents', { defaultValue: () => ({ begun: () => Effect.void }) })
 
@@ -179,6 +180,6 @@ export const MARKS_WORDS_EN: TMarksWords = {
 }
 
 /** The words a console's marks player says: English unless the product gives its own. */
-export const ReplayMarksWords = Context.Reference<TMarksWords>('replay-core/ReplayMarksWords', {
+export const ReplayMarksWords = /* @__PURE__ */ Context.Reference<TMarksWords>('replay-core/ReplayMarksWords', {
   defaultValue: () => MARKS_WORDS_EN,
 })
