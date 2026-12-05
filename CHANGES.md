@@ -13,6 +13,8 @@ pages; nothing had shipped.
 - `marks_problem` returns the new `TMarksOwnProblem | undefined`. The answers are the same.
 - `test/lexed.test.ts` lexes every file under `src/` with vitest's own es-module-lexer, the one Vite's optimizer
   runs. It fails on v0.5.0's file.
+- `test/record-marks.test.ts` waits until a flush has sent, at most 2 s, instead of 20 ms. Under load the fixed
+  wait was too short, and the first try at this release failed on it.
 - A product needs nothing more than the pin.
 
 ## v0.5.0 — 2026-12-06 · Every player says when it did not draw, and a probe plays one every night

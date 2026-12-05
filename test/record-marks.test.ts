@@ -51,6 +51,15 @@ const read = (chunk: TSent | undefined) =>
 
 const wait = (ms: number) => Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, ms)))
 
+/**
+ * Until `done`, or two seconds: a flush gzips off the test's clock, and under a
+ * loaded machine 20 ms was not always enough (a release once failed on it).
+ */
+const until = (done: () => boolean) =>
+  Effect.promise(async () => {
+    for (let waited = 0; !done() && waited < 2_000; waited += 5) await new Promise<void>((resolve) => setTimeout(resolve, 5))
+  })
+
 /** The tab as the recorder reads it: happy-dom's window, a clock and a path the test moves, a beacon it keeps. */
 const tab_of = (sent: Array<TSent>, path = '/en/me') => {
   const state = { now: 1_000_000, path }
@@ -114,6 +123,7 @@ describe('the marks recorder', () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k' }))
       wrote.value = true
       recording.flush(false)
+      yield* until(() => fake.sent.length >= 1)
       yield* wait(20)
 
       assert.lengthOf(fake.sent, 1)
@@ -168,7 +178,7 @@ describe('the marks recorder', () => {
       copy('secret')
       copy('said')
       recording.flush(false)
-      yield* wait(20)
+      yield* until(() => fake.sent.length >= 1)
       const { events, text } = yield* read(fake.sent[0])
       const copies = events.filter((event): event is Extract<TMarkEvent, { k: 'copy' }> => event.k === 'copy')
       assert.deepStrictEqual(
@@ -193,7 +203,7 @@ describe('the marks recorder', () => {
       state.now += 1_000
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k' }))
       window.dispatchEvent(new Event('pagehide'))
-      yield* wait(20)
+      yield* until(() => fake.sent.some((each) => each.beacon))
       const beaconed = fake.sent.filter((each) => each.beacon)
       assert.isAtLeast(beaconed.length, 1)
       const all: Array<TMarkEvent> = []
@@ -222,8 +232,9 @@ describe('the marks recorder', () => {
       second.state.now += 60_000
       const two = yield* start_marks({ tab: second.tab }).pipe(Effect.provide(seams(wrote)))
       assert.strictEqual(two.id(), one.id())
+      const before = fake.sent.length
       two.flush(false)
-      yield* wait(20)
+      yield* until(() => fake.sent.length > before)
       const last = yield* read(fake.sent.at(-1))
       assert.strictEqual(last.address.seq, 2)
       assert.deepStrictEqual(last.address.paths.split(','), ['/en/me', '/en/work'])
