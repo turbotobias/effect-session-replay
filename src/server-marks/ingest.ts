@@ -20,7 +20,7 @@
  *   by what came, and is gzip or a JSON array.
  *
  * Then the chunk is kept (`MarksStore`, gzipped, marked with its format),
- * then what it says of the visit (`ReplayVisits.kept`, the product's), and a
+ * then what it says of the visit (`ReplayMarksVisits.kept`, the product's), and a
  * visit's first chunk is told (`ReplayMarksEvents.begun`).
  *
  * @see ../record-marks — the other end
@@ -37,7 +37,7 @@ import { ReplayForbidden, ReplayNotFound, ReplayTooLarge, ReplayTooMany, ReplayU
 import { MAX_CHUNK_BYTES } from '../domain/shape'
 import { choice_in } from '../gate'
 import { MarksAddress } from '../marks/visit'
-import { ReplayGate, ReplayMarksEvents, ReplayVisits } from '../seams'
+import { ReplayGate, ReplayMarksEvents, ReplayMarksVisits } from '../seams'
 import { ErrorReplays } from '../server/store'
 import { LIVE_MS, MarksApi, MarksRefused } from './api'
 import { MarksStore } from './store'
@@ -109,7 +109,7 @@ const chunk_in = Effect.fn('replay.marks.chunk')(function* () {
   const gzipped = is_gzip ? body : yield* gzip(body)
 
   const store = yield* MarksStore
-  const visits = yield* ReplayVisits
+  const visits = yield* ReplayMarksVisits
   yield* store
     .put({ id: address.id, seq: address.seq, body: gzipped, format: address.f })
     .pipe(Effect.mapError(() => new ReplayUnavailable()))
@@ -123,7 +123,7 @@ const chunk_in = Effect.fn('replay.marks.chunk')(function* () {
 /**
  * `POST <base>/replays?…`: a tab's chunk, as a route's handler for the
  * product's router. What it needs is the product's: `ReplayGate`,
- * `MarksStore` (over its `ReplayStorage`) and `ReplayVisits`; its
+ * `MarksStore` (over its `ReplayStorage`) and `ReplayMarksVisits`; its
  * `ReplayMarksEvents` when it gives one. It never fails: what it turns away
  * is answered with its status.
  */
@@ -141,7 +141,7 @@ const unavailable = (error: ErrorReplays) =>
 /** A visit's manifest: what the product keeps of it, and the chunks the bucket holds. */
 export const marks_manifest_endpoint = HttpApiBuilder.endpoint(MarksApi, 'marks', 'manifest', ({ params }) =>
   Effect.gen(function* () {
-    const visits = yield* ReplayVisits
+    const visits = yield* ReplayMarksVisits
     const store = yield* MarksStore
     const [about, chunks] = yield* Effect.all(
       [visits.about(params.id).pipe(Effect.mapError(() => new ReplayUnavailable())), store.open(params.id).pipe(Effect.mapError(unavailable))],

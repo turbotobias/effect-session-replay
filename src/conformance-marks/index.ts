@@ -2,7 +2,7 @@
  * What every product recording its pages as marks (`tt1`) must do, run
  * through the product's own seams: its gate rules, its words, and its Worker
  * with the core's marks door and watch wire mounted as it mounts them, over a
- * bucket the run gives it and the product's own `ReplayVisits`. A product runs
+ * bucket the run gives it and the product's own `ReplayMarksVisits`. A product runs
  * it in its own tests (in-process, no network); a green run says the product
  * is the core.
  *
@@ -26,7 +26,7 @@ export interface TMarksConformanceDoor {
   readonly fetch: (request: Request) => Promise<Response>
   /** What that Worker keeps chunks in. */
   readonly bucket: TReplayBucket
-  /** How many chunks the product's `ReplayVisits` was told were kept. */
+  /** How many chunks the product's `ReplayMarksVisits` was told were kept. */
   readonly kept: () => number
   /** How many visits the product's `ReplayMarksEvents` was told of. */
   readonly told: () => number

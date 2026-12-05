@@ -14,7 +14,7 @@ import { HttpClient, HttpClientResponse } from 'effect/http'
 
 import { MARKS_FORMAT, MarksAddress, events_of, type TMarkEvent } from '../src/marks'
 import { MARKS_VISIT_KEY, start_marks, type TMarksTab } from '../src/record-marks'
-import { ReplayBlocks, ReplayTags } from '../src/seams'
+import { ReplayMarksBlocks, ReplayMarksTags } from '../src/seams'
 import { sample_seams } from '../src/testing'
 
 type TSent = { readonly url: URL; readonly body: Uint8Array | null; readonly beacon: boolean; readonly text?: string }
@@ -71,8 +71,8 @@ const tab_of = (sent: Array<TSent>, path = '/en/me') => {
 const seams = (wrote: { value: boolean }) =>
   Layer.mergeAll(
     sample_seams(),
-    Layer.succeed(ReplayBlocks, { unnamed: '[data-replay-block]', chat: { within: '[data-chat]', opened: 'chat-open' } }),
-    Layer.succeed(ReplayTags, { language: () => 'nb', wrote: () => wrote.value }),
+    Layer.succeed(ReplayMarksBlocks, { unnamed: '[data-replay-block]', chat: { within: '[data-chat]', opened: 'chat-open' } }),
+    Layer.succeed(ReplayMarksTags, { language: () => 'nb', wrote: () => wrote.value }),
   )
 
 const click = (element: Element, x: number, y: number) =>

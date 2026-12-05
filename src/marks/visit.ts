@@ -7,7 +7,7 @@
  *
  * Read leniently: an odd value is left out, not the chunk, since a chunk
  * carries the recording itself. What the Worker knows that the tab does not
- * (the network, the town) is the product's to keep (`ReplayVisits`).
+ * (the network, the town) is the product's to keep (`ReplayMarksVisits`).
  *
  * Total and synchronous, so plain values and Schemas (R1).
  *
@@ -66,7 +66,7 @@ export const MarksClient = Schema.Struct({
   ),
   /** Came through an ad: `gclid` (Google), `fbclid` (Meta), …: the name, never the id. */
   ad: maybe(Text(20)),
-  /** Has written in the product's chat on an earlier visit (`ReplayTags.wrote`, as the visit started). */
+  /** Has written in the product's chat on an earlier visit (`ReplayMarksTags.wrote`, as the visit started). */
   chatted_before: maybe(Schema.Boolean),
 })
 export type TMarksClient = typeof MarksClient.Type
@@ -118,7 +118,7 @@ export const MarksAddress = Schema.Struct({
   s: maybe(Schema.fromJsonString(MarksSummary)),
   /** The recording's format; rrweb's chunks, before, had none. */
   f: maybe(Schema.Literal(MARKS_FORMAT)),
-  /** The page's language, as the product says it (`ReplayTags.language`). */
+  /** The page's language, as the product says it (`ReplayMarksTags.language`). */
   lang: maybe(Schema.String.check(Schema.isMaxLength(35), Schema.isPattern(LANGUAGE))),
   /** The window, as the visit started. */
   w: maybe(Whole(1, 10_000)),

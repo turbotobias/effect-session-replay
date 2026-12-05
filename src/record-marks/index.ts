@@ -9,8 +9,8 @@
  *
  * - **Nothing typed is in it**: a key press is only that, and a click names
  *   what was clicked, never a field's value. What the product marks
- *   (`ReplayBlocks.unnamed`) names nothing either, and a click in its chat
- *   (`ReplayBlocks.chat`) is the chat opened, not a click.
+ *   (`ReplayMarksBlocks.unnamed`) names nothing either, and a click in its chat
+ *   (`ReplayMarksBlocks.chat`) is the chat opened, not a click.
  * - **A visit goes from page to page as page loads**, so where the recording
  *   is (its id, the next chunk, the tally so far) is kept in the tab's
  *   `sessionStorage`, which goes when the tab does. No cookie, nothing kept
@@ -24,7 +24,7 @@
  *   30 minutes and `MARKS_MAX_CHUNKS` chunks.
  *
  * The seams it reads: `ReplayTransport` (where it sends), `ReplayPages` (where
- * the tab is, the pages it keeps nothing on), `ReplayBlocks` and `ReplayTags`
+ * the tab is, the pages it keeps nothing on), `ReplayMarksBlocks` and `ReplayMarksTags`
  * (what the product says of its pages and its reader), and the product's
  * `HttpClient`.
  *
@@ -39,7 +39,7 @@ import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http'
 import { MARKS_FORMAT, MARKS_MAX_CHUNKS, MAX_RECORDING_MS, type TMarkEvent } from '../marks/format'
 import { MarksTallyState, new_tally, type TMarksTally } from '../marks/tally'
 import { marks_path, type MarksClient } from '../marks/visit'
-import { ReplayBlocks, ReplayPages, ReplayTags, ReplayTransport } from '../seams'
+import { ReplayMarksBlocks, ReplayPages, ReplayMarksTags, ReplayTransport } from '../seams'
 
 /** A chunk goes up every 5 seconds, or sooner if it grows. */
 export const MARKS_FLUSH_MS = 5000
@@ -229,8 +229,8 @@ export const start_marks = Effect.fn('replay.marks.start')(function* (options: T
   const run = Effect.runForkWith(context)
   const { base } = yield* ReplayTransport
   const pages = yield* ReplayPages
-  const blocks = yield* ReplayBlocks
-  const tags = yield* ReplayTags
+  const blocks = yield* ReplayMarksBlocks
+  const tags = yield* ReplayMarksTags
   const tab = options.tab ?? marks_tab(pages.here)
   const key = options.visit_key ?? MARKS_VISIT_KEY
   const { window: win, document: doc } = tab

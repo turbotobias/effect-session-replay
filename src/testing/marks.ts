@@ -16,7 +16,7 @@ import { paths_of } from '../marks/visit'
 import {
   MARKS_WORDS_EN,
   ReplayMarksEvents,
-  ReplayVisits,
+  ReplayMarksVisits,
   type TMarksAbout,
   type TMarksKept,
 } from '../seams'
@@ -39,10 +39,10 @@ export type TSampleVisit = TMarksAbout & {
   readonly agent: string | null
 }
 
-/** The sample's database of visits, in memory, and the `ReplayVisits` over it. */
+/** The sample's database of visits, in memory, and the `ReplayMarksVisits` over it. */
 export const memory_visits = () => {
   const rows: Record<string, TSampleVisit> = {}
-  const visits = ReplayVisits.of({
+  const visits = ReplayMarksVisits.of({
     kept: ({ address, request }: TMarksKept) =>
       Effect.sync(() => {
         const now = Date.now()
@@ -65,7 +65,7 @@ export const memory_visits = () => {
         delete rows[id]
       }),
   })
-  return { rows, visits, layer: Layer.succeed(ReplayVisits, visits) }
+  return { rows, visits, layer: Layer.succeed(ReplayMarksVisits, visits) }
 }
 
 /** The sample's watcher: the one key, or 403. */

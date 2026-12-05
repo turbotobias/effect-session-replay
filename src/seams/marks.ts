@@ -29,16 +29,16 @@ import type { TMarksAddress } from '../marks/visit'
  *   inside it (`within`) is the chat opened (a `chat` mark), never a click,
  *   and the chat says so itself with a window event as it opens (`opened`).
  */
-export type TReplayBlocks = {
+export type TMarksBlocks = {
   readonly unnamed: string
   readonly chat: { readonly within: string; readonly opened: string } | null
 }
 
 /** The core's: `data-replay-block` names nothing, and there is no chat. */
-export const BLOCKS_DEFAULT: TReplayBlocks = { unnamed: '[data-replay-block]', chat: null }
+export const MARKS_BLOCKS_DEFAULT: TMarksBlocks = { unnamed: '[data-replay-block]', chat: null }
 
-export const ReplayBlocks = Context.Reference<TReplayBlocks>('replay-core/ReplayBlocks', {
-  defaultValue: () => BLOCKS_DEFAULT,
+export const ReplayMarksBlocks = Context.Reference<TMarksBlocks>('replay-core/ReplayMarksBlocks', {
+  defaultValue: () => MARKS_BLOCKS_DEFAULT,
 })
 
 /* ── Tags: what the product tells of its reader ──────────────────────────── */
@@ -53,12 +53,12 @@ export const ReplayBlocks = Context.Reference<TReplayBlocks>('replay-core/Replay
  *   a visit starts (the first chunk says `chatted_before`), and every few
  *   seconds after (a `wrote` mark, once, the first time it turns true).
  */
-export type TReplayTags = {
+export type TMarksTags = {
   readonly language: () => string
   readonly wrote: () => boolean
 }
 
-export const ReplayTags = Context.Reference<TReplayTags>('replay-core/ReplayTags', {
+export const ReplayMarksTags = Context.Reference<TMarksTags>('replay-core/ReplayMarksTags', {
   defaultValue: () => ({
     language: () => (typeof document === 'undefined' ? '' : document.documentElement.lang),
     wrote: () => false,
@@ -90,7 +90,7 @@ export type TMarksAbout = {
 }
 
 /** The product's own store of visits did not answer. */
-export class ErrorReplayVisits extends Schema.TaggedError<ErrorReplayVisits>()('ErrorReplayVisits', {
+export class ErrorMarksVisits extends Schema.TaggedError<ErrorMarksVisits>()('ErrorMarksVisits', {
   cause: Schema.Defect(),
 }) {}
 
@@ -105,20 +105,20 @@ export class ErrorReplayVisits extends Schema.TaggedError<ErrorReplayVisits>()('
  *   no such visit;
  * - `forget` — the visit forgotten, after its chunks were deleted.
  */
-export class ReplayVisits extends Context.Service<
-  ReplayVisits,
+export class ReplayMarksVisits extends Context.Service<
+  ReplayMarksVisits,
   {
-    readonly kept: (visit: TMarksKept) => Effect.Effect<void, ErrorReplayVisits>
-    readonly about: (id: string) => Effect.Effect<Option.Option<TMarksAbout>, ErrorReplayVisits>
-    readonly forget: (id: string) => Effect.Effect<void, ErrorReplayVisits>
+    readonly kept: (visit: TMarksKept) => Effect.Effect<void, ErrorMarksVisits>
+    readonly about: (id: string) => Effect.Effect<Option.Option<TMarksAbout>, ErrorMarksVisits>
+    readonly forget: (id: string) => Effect.Effect<void, ErrorMarksVisits>
   }
->()('replay-core/ReplayVisits') {}
+>()('replay-core/ReplayMarksVisits') {}
 
 /* ── Events: a marks visit begun ─────────────────────────────────────────── */
 
 /**
  * Told once a marks visit's first chunk is kept (its `seq` 0, after
- * `ReplayVisits.kept`): what the product does with a new visit (turbotobias
+ * `ReplayMarksVisits.kept`): what the product does with a new visit (turbotobias
  * tells its owner, through Desk). By default nothing. Never fails: what it
  * cannot do it keeps to itself, and what may wait it does after the answer.
  */

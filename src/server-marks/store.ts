@@ -6,7 +6,7 @@
  * rrweb's, from before December 2026.
  *
  * What is known of a visit beside its chunks — its list, the visitor — is
- * the product's own (`ReplayVisits`). Retention is the bucket's lifecycle
+ * the product's own (`ReplayMarksVisits`). Retention is the bucket's lifecycle
  * rule (`RETENTION_RULE`, `replay-core/server`).
  *
  * @see ../marks/visit.ts — the keys
