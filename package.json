@@ -1,6 +1,6 @@
 {
   "name": "replay-core",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "private": true,
   "type": "module",
   "description": "Session replay as Effect services: a visit recorded in the tab (Effect UI's message log, rrweb's DOM events, or marks), kept in your own bucket, played in your console, with its story and a check that it drew. Effect 4. Read README.md, then DESIGN.md.",

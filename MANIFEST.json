@@ -1,5 +1,5 @@
 {
-  "version": "0.5.1",
+  "version": "0.5.2",
   "files": {
     "src/api/index.ts": "62d50fab677c823847202119e9f777c40d7e946613883158496c1cc479e96874",
     "src/conformance/index.ts": "98d8b8959893bdd0c7ffd84477d78f85fdd096cb027f4cadc2d7dc53327456bc",
@@ -25,8 +25,8 @@
     "src/player-marks/index.ts": "6d2261fb9b920ed949ab093bab73176e7ce44c3f653bb2dd3aee0cbf1432b410",
     "src/record/index.ts": "9b23dc9dc86890786c6cab8b61caf9be695a85a43da7237549c8afda2f566cf9",
     "src/record-dom/index.ts": "1974714a6842f3badb760642130d70f79a9fdd144cfb9dffedcf6d621830be58",
-    "src/record-marks/index.ts": "6b332dcf41db6fd994d6a2612cf505d5205294cf224ed2576fcaaafd9a0b5d1e",
-    "src/say/index.ts": "bd3db2e5947cb09b67abf81363b289768f976136c4d92bc56a16bcff529fb96d",
+    "src/record-marks/index.ts": "2f0b075982c551019b6b858e267870d8eac93049505aee95cd4c0ce222d767aa",
+    "src/say/index.ts": "272d8ea84fa608eccc1bb58d599951c9bc0ef5894cb9682c80510f78a8f630da",
     "src/seams/index.ts": "d9e842edda162d80de0762f3e602f40c37ff56eb0e71aad77929cc4192885644",
     "src/seams/marks.ts": "c27f95a10cc4b9f7f3716d4e14fc68667358e5951a707f601172ec95c2d1e0e6",
     "src/server/health.ts": "5d83c9e5ea1df8aec8408a75df6a6e28a8be629e87b24e47c71f47f42fd44b0a",
@@ -38,8 +38,8 @@
     "src/server-marks/index.ts": "eedb2a25f2b5b2ef07987e0e926bd6e366329d8bec7a57c7dff39bd0382c1344",
     "src/server-marks/ingest.ts": "5da6061d04141b5a88ac8a646f62cbe57de983fda18133956c7c3a9c7e2cda89",
     "src/server-marks/store.ts": "ef6d8ecab6f40062327f131a65402f6648e7016598eb0949f4c941519604264c",
-    "src/story/collect.ts": "ec3eff788f1ec392a1e10fef13b87ed6b9bdc4d8beb7f052003addecedb3eca0",
-    "src/story/index.ts": "81737e7d9f398f39ee893326c63f586ee695b9635ae43d10d10e762cd7f25e82",
+    "src/story/collect.ts": "4f346a0178669b0f428a786bec062dc1dde995d4bc44eea4843762cd37af8366",
+    "src/story/index.ts": "0fb84756937c3fba8808376befff2d21c89c54b5eeb79b8d0cc919959ab97796",
     "src/story/mark.ts": "bdec76143e57424c9d440927392d0f6c4b6136441d2420b0353150777eeb94eb",
     "src/story/model.ts": "b2dd01eba73f6f8fa391885053138f3eb46b23bde0e6a3001e4254811f9c83d3",
     "src/testing/bucket.ts": "d965c8489e2d30562c3b1e0100cffeaae3de330cf7014da3f29fa3129a97bee0",
