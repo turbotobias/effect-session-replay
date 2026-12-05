@@ -1,6 +1,6 @@
 {
   "name": "replay-core",
-  "version": "0.3.3",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "description": "One session replay for Pace, Keawloon, Setyang and Desk: Effect UI's message log, or rrweb's events for a page that is not an Effect UI app, recorded, kept and played. Effect 4. Read DESIGN.md.",
