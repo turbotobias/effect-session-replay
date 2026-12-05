@@ -1,0 +1,36 @@
+{
+  "name": "replay-core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "One session replay for Pace, Keawloon, Setyang and Desk: Effect UI's message log, recorded, kept and played. Effect 4. Read DESIGN.md.",
+  "packageManager": "pnpm@10.25.0",
+  "exports": {
+    "./domain": "./src/domain/index.ts",
+    "./gate": "./src/gate/index.ts",
+    "./record": "./src/record/index.ts",
+    "./api": "./src/api/index.ts",
+    "./server": "./src/server/index.ts",
+    "./player": "./src/player/index.ts",
+    "./seams": "./src/seams/index.ts",
+    "./conformance": "./src/conformance/index.ts",
+    "./testing": "./src/testing/index.ts"
+  },
+  "scripts": {
+    "check": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "peerDependencies": {
+    "@effect/ui": "0.0.0",
+    "effect": "4.1.5"
+  },
+  "devDependencies": {
+    "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@9a74c82",
+    "@effect/vitest": "4.1.5",
+    "@happy-dom/global-registrator": "21.0.1",
+    "@types/node": "26.6.5",
+    "effect": "4.1.5",
+    "typescript": "7.0.2",
+    "vitest": "5.0.5"
+  }
+}

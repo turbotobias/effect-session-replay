@@ -1,0 +1,148 @@
+/**
+ * The Worker's side, through the sample product's door: the conformance suite
+ * green on it, what a visit begun is told with, where a visit came from as
+ * Cloudflare reads it (and never where exactly), and the console's watch
+ * routes read back through the wire's own client.
+ */
+import { assert, describe, it } from '@effect/vitest'
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import { FetchHttpClient } from 'effect/http'
+import { HttpApiClient } from 'effect/http-api'
+
+import { replay_api } from '../src/api'
+import { conformance, failures } from '../src/conformance'
+import { HEAD_HEADER, head_header, replay_name, type TReplayHead } from '../src/domain/shape'
+import { chunk_path } from '../src/seams'
+import { where_of } from '../src/server'
+import { SAMPLE_BASE, SAMPLE_PRODUCT, sample_door } from '../src/testing'
+
+const ID = 'a'.repeat(32)
+const PHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1'
+
+const head = (started: number, over: Partial<TReplayHead> = {}): TReplayHead => ({
+  started,
+  last: started + 65_000,
+  pages: ['/events/oslo'],
+  opened: 1,
+  events: 40,
+  bytes: 12_000,
+  width: 390,
+  height: 844,
+  signed_in: false,
+  referrer: 'google.com',
+  ...over,
+})
+
+const send = (
+  door: ReturnType<typeof sample_door>,
+  path: string,
+  said: TReplayHead,
+  cf?: Readonly<Record<string, string | number>>,
+) => {
+  const request = new Request(`http://sample.test${path}`, {
+    method: 'POST',
+    headers: { [HEAD_HEADER]: head_header(said), 'user-agent': PHONE },
+    body: new Uint8Array([31, 139, 8, 0]),
+  })
+  // What Cloudflare reads off the address rides on the request as `cf`.
+  if (cf !== undefined) Object.defineProperty(request, 'cf', { value: cf })
+  return door.fetch(request)
+}
+
+describe('conformance', () => {
+  it.effect('the sample product is the core', () =>
+    Effect.gen(function* () {
+      const checks = yield* conformance(SAMPLE_PRODUCT)
+      assert.deepStrictEqual(failures(checks), [])
+      assert.isAbove(checks.length, 15)
+    }),
+  )
+})
+
+describe('a visit begun', () => {
+  it('is told once, with its name, its head and where it came from — never where exactly', async () => {
+    const door = sample_door()
+    const started = Date.now()
+    const cf = {
+      country: 'NO',
+      city: 'Oslo',
+      region: 'Oslo County',
+      continent: 'EU',
+      asOrganization: 'Telenor Norge AS',
+      asn: 2119,
+      colo: 'OSL',
+      clientTcpRtt: 12,
+      postalCode: '0150',
+      latitude: '59.91',
+      longitude: '10.75',
+    }
+    assert.strictEqual((await send(door, chunk_path(SAMPLE_BASE, ID, 0), head(started), cf)).status, 204)
+    assert.strictEqual((await send(door, chunk_path(SAMPLE_BASE, ID, 1), head(started), cf)).status, 204)
+    assert.lengthOf(door.begun, 1)
+    const [visit] = door.begun
+    assert.strictEqual(visit?.name, replay_name(started, ID))
+    assert.deepStrictEqual(visit?.head.pages, ['/events/oslo'])
+    assert.deepInclude(visit?.where, {
+      country: 'NO',
+      city: 'Oslo',
+      device: 'phone',
+      browser: 'Safari',
+      os: 'iOS',
+      network: 'Telenor Norge AS',
+      asn: 2119,
+      colo: 'OSL',
+      rtt_ms: 12,
+    })
+    const text = JSON.stringify(visit)
+    for (const never of ['0150', '59.91', '10.75', 'postal', 'latitude'])
+      assert.notInclude(text, never)
+  })
+
+  it('from a robot’s network is kept and said to be one: the product decides whom to tell', async () => {
+    const door = sample_door()
+    const started = Date.now()
+    await send(door, chunk_path(SAMPLE_BASE, ID, 0), head(started), { country: 'US', asn: 15169 })
+    assert.isTrue(door.begun[0]?.where.bot)
+    assert.isUndefined(where_of({ country: 'NO', asn: 2119 }, PHONE).bot)
+  })
+})
+
+describe('the console', () => {
+  it.effect('lists, opens, reads and forgets what the tab sent, through the wire’s client', () =>
+    Effect.gen(function* () {
+      const started = Date.now()
+      const bytes = new Uint8Array([31, 139, 8, 0, 9, 9])
+      const name = replay_name(started, ID)
+      const client = yield* HttpApiClient.make(replay_api(SAMPLE_BASE, `${SAMPLE_BASE}/admin`), {
+        baseUrl: 'http://sample.test',
+      })
+      const said = head(started)
+      yield* client.ingest.chunk({ params: { id: ID, seq: 0 }, headers: { [HEAD_HEADER]: said }, payload: bytes })
+      yield* client.ingest.chunk({ params: { id: ID, seq: 1 }, headers: { [HEAD_HEADER]: said }, payload: bytes })
+
+      const list = yield* client.watch.list({ query: {} })
+      assert.deepStrictEqual(
+        list.replays.map((row) => [row.name, row.chunks]),
+        [[name, 2]],
+      )
+      const opened = yield* client.watch.open({ params: { name } })
+      assert.deepStrictEqual(opened.chunks, [0, 1])
+      const chunk = yield* client.watch.chunk({ params: { name, seq: 1 } })
+      assert.deepStrictEqual([...chunk], [...bytes])
+
+      const missing = yield* Effect.result(client.watch.open({ params: { name: replay_name(started, 'b'.repeat(32)) } }))
+      assert.isTrue(Result.isFailure(missing) && missing.failure._tag === 'ReplayNotFound')
+
+      assert.deepStrictEqual(yield* client.watch.forget({ params: { name } }), { forgotten: true })
+      assert.lengthOf((yield* client.watch.list({ query: {} })).replays, 0)
+    }).pipe(
+      Effect.provide(FetchHttpClient.layer),
+      Effect.provideService(FetchHttpClient.Fetch, (input, init) => sample_door_fetch(input, init)),
+    ),
+  )
+})
+
+/** One door for the console's test, its fetch as `FetchHttpClient.Fetch` takes one. */
+const console_door = sample_door()
+const sample_door_fetch = (input: RequestInfo | URL, init?: RequestInit) => console_door.fetch(new Request(input, init))

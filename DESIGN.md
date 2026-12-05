@@ -1,0 +1,195 @@
+# The replay core
+
+One session replay, written once, used by **Pace** first and later by **Keawloon**, **Setyang** and **Desk**. Each
+product pins a version and adds only what is its own (who it never records, its pages, its console's sign-in, its
+words) through typed seams. Nobody edits the core from inside a product, so it is always clear who answers for what.
+
+It starts as Pace's D598 replay (2026-12-05): Effect UI's message log recorded in the tab, trimmed, gzipped, kept in
+the product's own bucket, and played in its console as states, not pixels.
+
+## Two rules
+
+- **Nothing of a product lives in the core.** If something is needed, add a seam.
+- **A product never edits the pinned core.** A fix goes into the core, then the product moves its pin.
+
+## Why one source, not a copy
+
+D598 was one day old and lived inside Pace's `apps/web`: tied to Pace's gate, account and console, and recording only
+`@effect/ui` apps. Keawloon records with rrweb, which it hardened the same day. Copies drift (chat-core's DESIGN.md
+counts Desk's copy of Counter's chat: 59 files different and 42 missing two weeks later). So this is one repository, a
+pinned version in each product, and customisation only through the seams below. chat-core already proves the shape.
+
+## The stack
+
+| Piece | What for | Pinned |
+| --- | --- | --- |
+| `effect` 4 | Schemas, services, the recorder's fibres, the ingest's `HttpApi`, the store | Exact peer, the same as Pace's catalog (`4.1.5`) |
+| `@effect/ui` | `MessageLog`: what the recorder records, and the Wire version a chunk is in | Exact peer, the snapshot Pace pins (`pkg.pr.new … @9a74c82`) |
+
+Effect only. No framework code: no React, no Tailwind, no product's design system. The player's *model* is the core's;
+drawing it is the product's, with its own components.
+
+The `@effect/ui` pin matters more than most. A chunk carries `MessageLog.wireVersion`, and a frame is the Wire of the
+snapshot that recorded it. A product on another snapshot would record another Wire, so the peer is exact. Moving it is
+a core release before it is a product's bump.
+
+## What the core owns
+
+| Subpath | What | Effect pieces |
+| --- | --- | --- |
+| `replay-core/domain` | The versioned Schemas: the head (`ReplayHead`, `ReplayWhere`, `Replay`), the chunk (`LogChunk`: format, Wire version, build, frames, the side samples), ids, names and keys, what the head keeps of a browser, the head's header and what it lets go when it is too heavy. `trim`: what the recorder leaves out before it encodes, and its marks (`~same`, `~truncated`). `filled` and `stand_ins` for a reader | `Schema`, brands, tagged unions; plain functions (R1) |
+| `replay-core/gate` | Who is never recorded, decided before the page mounts: machines, a reader who asked not to be followed (GPC, DNT), a tab that cannot gzip or keep its visit, a browser marked as the owner's, a private page. In every page's first load, so no Schema and no Effect, a few hundred bytes | Plain functions |
+| `replay-core/record` | The recorder: the log the runtime is mounted with, the stream beside it (scroll, pointer, presses, the window, the tab hidden, the page), encoding in the browser's idle moments, a gzipped chunk every ten seconds and when the tab is hidden, the visit kept across pages in the tab, the owner's tab stopping and deleting what it sent | `MessageLog.makeEncoder`, `HttpClient`, `Scope` |
+| `replay-core/api` | `ReplayApi`, the wire: the `ingest` group (a chunk, a tab forgetting its replay) and the `watch` group (a page of the list, one replay opened, one chunk, a replay deleted), behind `ReplayWatcher` | `HttpApi`, `HttpApiGroup`, `HttpApiMiddleware`; `Schema.TaggedError` with statuses |
+| `replay-core/server` | The store (`Replays`) over the product's bucket; the handlers of both groups; what the Worker reads off the address (`where_of`); retention | `Context.Service`, `Effect.fn` on every method, `HttpApiBuilder` |
+| `replay-core/player` | The player's model: a visit's chunks as one log, its span, its parts, a part's state at a moment, the moments on its line, the stage (window, page, scroll, pointer, presses, hidden), the build notice, the clock | Plain functions (R1) |
+| `replay-core/seams` | The seams below, each a service with the core's default where one is safe | `Context.Service`, `Context.Reference` |
+| `replay-core/conformance` | The suite a product runs against its own seams | Effect |
+| `replay-core/testing` | A bucket in memory, a sample product's seams | Layers |
+
+### The log, versioned
+
+- **A chunk says what it is in:** `format: 'eui-log'`, `wire` (`MessageLog.wireVersion`) and `build` (the product's
+  build name). A head says `format` and `build` too. A head without `format` is a product's older recorder (Pace's
+  rrweb, before 2026-12-05), which the core does not read and does not refuse.
+- **Every frame is the Wire `MessageLog.makeEncoder` wrote:** each Model, message, prop and query result encoded
+  through its component's own Schemas. **Every `Schema.Redacted` is sent as `{ "~redacted": true }`.** Privacy
+  follows the types: what a product redacts in its Schemas never leaves the tab.
+- **A message keeps its `_tag` in clear**, so what readers did can be counted across visits.
+- **Schemas only grow.** A new field on the head is `Schema.optionalKey`; a new side sample is a new member of the
+  union. A player reads every chunk it was ever sent: a frame it cannot read is left out, never the chunk.
+
+### The recorder
+
+- **It costs a tab that is not recorded nothing:** the gate is decided before the page mounts, and only then is the
+  recorder's chunk fetched. `@effect/ui`'s no-op log stays in place otherwise.
+- **It costs a recorded tab little:** an entry is pushed on a list; encoding waits for the browser's idle moments, a
+  few milliseconds at a time. Pace measured it under a millisecond per update on a slow phone (D598's commit).
+- **It never sends what it should not:** a private page's entries and samples are dropped; anything past 200 kB is
+  sent as its size; the owner's tab marks the browser, stops, and deletes what it sent.
+
+### The ingest
+
+- **Public**, because every reader's tab sends there, so everything a tab says is checked: the id is 32 hex digits,
+  the number at most 4,999, the head decodes and is under 2,048 characters, a chunk weighs at most 2 MB, and an address
+  sends at most what the product's `ReplayGate.admits` lets it.
+- **A browser marked as the owner's is answered as though kept**, and nothing is kept.
+- **The chunk first, then the head:** a head that names a chunk the bucket lost would open to a gap; a chunk without
+  its head is only not listed yet.
+- **A visit's first chunk kept is told** to the product's `ReplayEvents`, after the answer.
+
+### Retention
+
+- **Thirty days** (`RETENTION_DAYS`). On R2, a lifecycle rule on the product's own bucket does it:
+  `wrangler r2 bucket lifecycle add <bucket> replay-30d --expire-days 30` (`RETENTION_RULE` says it).
+- **A store with no lifecycle rule** runs `Replays.sweep(before)` from its own schedule: every head whose visit ended
+  before the moment goes, with its chunks.
+- **Its own bucket**, never a prefix of a public one: a replay is somebody's visit.
+
+### The player's model
+
+- **It draws the states, not the page.** The log is the reader's Models, never their pixels; drawing the page again
+  would mean mounting the reader's whole app inside the console. A part's state is read as the reader's build sent it
+  and never run again, so a visit from an older build reads as it was. The build notice says when they differ.
+- **Plain functions** over a visit's chunks: `visit_log_of`, `span_of`, `parts_of`, `state_at`, `moments_of`,
+  `stage_at`, `build_said`, `clock_said`, `play_said`. The words they say are `ReplayWords`'.
+
+## The seams, as services
+
+A product implements the core by providing Layers; the compiler names whatever is missing.
+
+| Service | What it decides | Kind | Pace gives |
+| --- | --- | --- | --- |
+| `ReplayGate` | **Who may record:** the cookie a browser's choice is kept in (`off`, never recorded; `on`, recorded all the same), and how much an address may send (`admits`) | `Context.Service`; its first-load half is plain `TGateRules` | `pace_replay`; `REPLAY_LIMIT`, sixty a minute an address |
+| `ReplayWatcher` | **Who may watch:** the console's sign-in, in front of every `watch` endpoint | `HttpApiMiddleware` | Its admin gate (`admin_gate`), around the endpoints |
+| `ReplayIdentity` | **Who the page found signed in**, told to the recorder: a reader, or the owner, whose tab stops | `Context.Reference`, default hears nothing | The session read (`ReadSession`) tells it |
+| `ReplayStorage` | **Where replays are kept:** the bucket the chunks and heads go in (R2's binding, or anything shaped like it). The heads may instead go in the product's `SqlClient`, for a product whose console queries visits (Keawloon's Visitors); that layer is the next release's, not v0.1.0's | `Context.Service` | `pace-replays`, heads as R2 metadata |
+| `ReplayTransport` | **Where the tab sends:** the ingest's base path, which the product mounts the `ingest` group under, and the `HttpClient` | `Context.Service`, plus `HttpClient` | `/api` (so `/api/replay/:id/:seq`) |
+| `ReplayPages` | **How the product names its screens:** where the tab is (`here`), which screens are never recorded (`private`), and what the console calls a screen (`label`) | `Context.Service` | The path; `/admin`, `/orders`, `/settings`, the shop … |
+| `ReplayWords` | **The player's words**, in each language the console speaks: a missing key is a type error | `Context.Reference`, English by default | English |
+| `ReplayEvents` | **A visit begun:** told once, after its first chunk is kept | `Context.Reference`, default does nothing | Yes's `session_replay` event, unless from Google's network (D419) |
+
+What the core reads off the request — the browser, the device, the country and town, the network — is the core's
+(`where_of`): Cloudflare's `request.cf`, never the postal code or the coordinates.
+
+## Conformance
+
+`replay-core/conformance` runs the core's promises through a product's own Layers, in-process, and answers a list of
+checks. A product runs it in its own tests. It proves that:
+
+- the product's gate never records a machine, a reader who asked not to be followed, or its own private screens,
+  and records its public ones;
+- a browser marked with the product's cookie is answered as though kept, and nothing is kept;
+- a chunk sent through the product's mounted ingest is kept, listed newest first, opened, read back byte for byte,
+  and forgotten whole, in the product's bucket;
+- a head that is not one, a chunk too large and an address past its rate are refused with the right status;
+- the product's words cover every key;
+- a visit's first chunk is told once, and its second is not.
+
+## How a product uses it
+
+```
+replay-core/                github.com/turbotobias/replay-core (private)
+  package.json              one TS package; effect and @effect/ui as exact peer dependencies; subpath exports
+  src/domain gate record api server player seams conformance testing
+  scripts/adopt.mjs  CHANGES.md  DESIGN.md
+```
+
+- **The pin:** `"replay-core": "github:turbotobias/replay-core#v0.1.0"`, the commit pinned in the lockfile. It ships
+  TS source with no build and no install script. Relative imports carry no extension, so a product's `tsc` checks it
+  as its own source whether or not it allows `.ts` specifiers.
+- **Wiring a product** takes four parts:
+  1. the client asks the gate with the product's `TGateRules` and, for a tab it lets record, loads the recorder and
+     mounts the page with its log;
+  2. the Worker mounts the `ingest` group under the product's base, with its `ReplayGate`, `ReplayStorage` and
+     `ReplayEvents`;
+  3. the console mounts the `watch` group behind its own sign-in (`ReplayWatcher`), and draws the player's model with
+     its own components and `ReplayWords`;
+  4. a test runs conformance over the product's Layers.
+- **Upgrading** is `node ../replay-core/scripts/adopt.mjs 0.2.0 [product dir]`. It moves the pin, checks the product
+  is on the core's `effect` and `@effect/ui` exactly, prints `CHANGES.md` from the product's version to the new one,
+  and runs the product's conformance test.
+
+## Pace
+
+Pace is the first product (v0.1.0). It keeps only its seams, in `apps/web`:
+
+- `app/replay/*`: its gate rules (`pace_replay`, its private pages), its transport (`/api`), its identity (`SignedIn`,
+  which `ReadSession` tells) and the recorder bound to them; the rest re-exported from the core so its tests read as
+  they did.
+- `worker/api/replay.ts`: the core's `ingest` endpoints with its limiter and its telling of Yes.
+- `worker/replays.ts`: the core's store.
+- `worker/api/admin.ts`: the core's `watch` endpoints behind its admin gate.
+- `app/admin/replay-log.ts`: the core's player model in its words; `views/admin-detail/log-player.ts` draws it.
+
+rrweb's player (`replay-player.ts`) and its words stay Pace's, for visits recorded before 2026-12-05, until they age
+out (about 2027-01-02).
+
+## What Keawloon needs before it can switch
+
+Keawloon keeps its rrweb replay, hardened on 2026-12-05 (privacy masking drawn as a hatched "Hidden for privacy"
+panel), until both of these hold:
+
+1. **Its pages on `@effect/ui`.** The core records Effect UI's message log; a page that is not an Effect UI app has
+   no log to record. Keawloon's guest pages are its own server-rendered HTML and scripts.
+2. **A player that can draw the page, not only its states.** Keawloon's staff watch a guest's visit to see what they
+   saw. The core's player shows each part's Model, the scroll, the pointer and the presses, not the page. Drawing it
+   means mounting the recorded components again from the log (`Story.fromLog` re-runs one component, not a page) or a
+   picture beside the log; either is a core release.
+
+Then: its Visitors list wants the heads in D1, which is `ReplayStorage`'s `SqlClient` half; its staff are its
+`ReplayGate` and `ReplayWatcher`; its Thai and Chinese console words are `ReplayWords`.
+
+## Rules for anyone changing the core
+
+- **Nothing of a product lives in the core.** If something is needed, add a seam.
+- **A product never edits the pinned core.** A fix goes into the core, then the product moves its pin.
+- **Types, then a test, then the code.** Every boundary gets a span (`Effect.fn`), and the core's tests pass before a
+  tag.
+- **Never write an Effect API from memory:** `node_modules/effect/AGENTS.md`, `ai-docs/src/`, `dist/*.d.ts`;
+  `@effect/ui`'s own `AGENTS.md`.
+- **Every change:**
+  - passes the core's tests, and conformance in Pace at least;
+  - keeps the log and the wire additive;
+  - gets a line in `CHANGES.md`, which says what a product must do.
+- **Versions are semver.** One tag covers every subpath.

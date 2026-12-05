@@ -1,0 +1,170 @@
+/**
+ * The wire: `ReplayApi`, every request a tab or a console makes of a
+ * product's Worker, as Schemas.
+ *
+ * - **`ingest`**, public — every reader's tab sends here: one chunk of a visit
+ *   (`POST /replay/:id/:seq`, the head in its header, the gzipped chunk the
+ *   body) and a tab forgetting the replay it made (`POST /replay/:id/forget`).
+ *   A chunk passes `ReplayDoor` first, which reads what costs nothing before
+ *   the body is read.
+ * - **`watch`**, behind `ReplayWatcher`, the product's console sign-in: a page
+ *   of the list, one replay opened, one chunk, a replay deleted.
+ *
+ * A product mounts each group under its own base (Pace: `/api` and
+ * `/api/admin`), with `replay_api` saying the same to a client. The handlers
+ * are `../server`'s. Errors carry their status, so a client reads them as the
+ * tagged errors they are.
+ */
+import * as Schema from 'effect/Schema'
+import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiMiddleware, HttpApiSchema } from 'effect/http-api'
+
+import {
+  HEAD_HEADER,
+  MAX_SEQ,
+  REPLAY_ID,
+  REPLAY_NAME,
+  ReplayHead,
+  ReplayList,
+  ReplayOpened,
+} from '../domain/shape'
+
+/* ── Errors ──────────────────────────────────────────────────────────────── */
+
+/**
+ * Not a chunk of a replay: a head that is too heavy, a visit that starts more
+ * than a day ahead of the Worker's clock, a body that is empty or could not be
+ * read. (A path or a head that does not decode is answered 400 before a
+ * handler runs.)
+ */
+export class ReplayRefused extends Schema.TaggedError<ReplayRefused>()(
+  'ReplayRefused',
+  { reason: Schema.Literals(['head', 'ahead', 'empty', 'unreadable']) },
+  { httpApiStatus: 400 },
+) {}
+
+/** A chunk past `MAX_CHUNK_BYTES`, by what the tab said of it or by what came. */
+export class ReplayTooLarge extends Schema.TaggedError<ReplayTooLarge>()(
+  'ReplayTooLarge',
+  {},
+  { httpApiStatus: 413 },
+) {}
+
+/** An address past what the product's gate admits (`ReplayGate.admits`). */
+export class ReplayTooMany extends Schema.TaggedError<ReplayTooMany>()(
+  'ReplayTooMany',
+  {},
+  { httpApiStatus: 429 },
+) {}
+
+/** No replay by that name, or no such chunk of it. */
+export class ReplayNotFound extends Schema.TaggedError<ReplayNotFound>()(
+  'ReplayNotFound',
+  {},
+  { httpApiStatus: 404 },
+) {}
+
+/** The bucket did not answer: a tab tries its next chunk, not this one again. */
+export class ReplayUnavailable extends Schema.TaggedError<ReplayUnavailable>()(
+  'ReplayUnavailable',
+  {},
+  { httpApiStatus: 502 },
+) {}
+
+/** Somebody the product's console does not let watch. */
+export class ReplayForbidden extends Schema.TaggedError<ReplayForbidden>()(
+  'ReplayForbidden',
+  {},
+  { httpApiStatus: 403 },
+) {}
+
+/* ── Middleware ──────────────────────────────────────────────────────────── */
+
+/**
+ * The chunk's door, the core's own (`../server`'s `ReplayDoor.layer`): before
+ * the body is read, a browser marked as the owner's is answered 204 as though
+ * kept, and a chunk that says it is too large or a head too heavy is refused.
+ */
+export class ReplayDoor extends HttpApiMiddleware.Service<ReplayDoor>()('replay-core/ReplayDoor', {
+  error: [ReplayRefused, ReplayTooLarge],
+}) {}
+
+/**
+ * Who may watch: the product's console sign-in, in front of every `watch`
+ * endpoint. The product gives its Layer; a product whose own gate already
+ * stands around the routes says so with `../server`'s `watched_behind`.
+ */
+export class ReplayWatcher extends HttpApiMiddleware.Service<ReplayWatcher>()(
+  'replay-core/ReplayWatcher',
+  { error: ReplayForbidden },
+) {}
+
+/* ── Fields ──────────────────────────────────────────────────────────────── */
+
+/** A replay's id as a path says it: 32 hex digits. */
+const IdParam = Schema.String.check(Schema.isPattern(REPLAY_ID))
+
+/** A chunk's number as a path says it: 0 to `MAX_SEQ`. */
+const SeqParam = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: MAX_SEQ }))
+
+/** A replay's name as a path says it: its head's key after `heads/`. */
+const NameParam = Schema.String.check(Schema.isPattern(REPLAY_NAME))
+
+/** The head as its header says it: JSON, every character past ASCII escaped (`head_header`). */
+export const HeadInHeader = Schema.fromJsonString(ReplayHead)
+
+/** A chunk's bytes, gzipped by the tab, as the body carries them. */
+export const ChunkBytes = Schema.Uint8Array.pipe(
+  HttpApiSchema.asUint8Array({ contentType: 'application/octet-stream' }),
+)
+
+/* ── Groups ──────────────────────────────────────────────────────────────── */
+
+export class IngestApi extends HttpApiGroup.make('ingest').add(
+  HttpApiEndpoint.post('chunk', '/replay/:id/:seq', {
+    params: { id: IdParam, seq: SeqParam },
+    headers: { [HEAD_HEADER]: HeadInHeader },
+    payload: ChunkBytes,
+    success: HttpApiSchema.NoContent,
+    error: [ReplayRefused, ReplayTooLarge, ReplayTooMany, ReplayUnavailable],
+  }).middleware(ReplayDoor),
+  HttpApiEndpoint.post('forget', '/replay/:id/forget', {
+    params: { id: IdParam },
+    query: { started: Schema.Int },
+    success: HttpApiSchema.NoContent,
+    error: [ReplayTooMany, ReplayUnavailable],
+  }),
+) {}
+
+export class WatchApi extends HttpApiGroup.make('watch')
+  .add(
+    HttpApiEndpoint.get('list', '/replays', {
+      query: { cursor: Schema.optional(Schema.String) },
+      success: ReplayList,
+      error: ReplayUnavailable,
+    }),
+    HttpApiEndpoint.get('open', '/replays/:name', {
+      params: { name: NameParam },
+      success: ReplayOpened,
+      error: [ReplayNotFound, ReplayUnavailable],
+    }),
+    HttpApiEndpoint.get('chunk', '/replays/:name/:seq', {
+      params: { name: NameParam, seq: SeqParam },
+      success: ChunkBytes,
+      error: [ReplayNotFound, ReplayUnavailable],
+    }),
+    HttpApiEndpoint.post('forget', '/replays/:name/forget', {
+      params: { name: NameParam },
+      success: Schema.Struct({ forgotten: Schema.Boolean }),
+      error: [ReplayNotFound, ReplayUnavailable],
+    }),
+  )
+  .middleware(ReplayWatcher) {}
+
+/** The wire, each group at the root: what the handlers are built from. */
+export class ReplayApi extends HttpApi.make('replay').add(IngestApi).add(WatchApi) {}
+
+/** The wire as a product mounts it: `ingest` under one base, `watch` under another. A client's. */
+export const replay_api = <const I extends `/${string}`, const W extends `/${string}`>(
+  ingest: I,
+  watch: W,
+) => HttpApi.make('replay').add(IngestApi.prefix(ingest)).add(WatchApi.prefix(watch))

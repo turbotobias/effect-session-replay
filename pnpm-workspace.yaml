@@ -1,0 +1,8 @@
+# Dependency rules (the owner's, every codebase): exact versions, a committed lockfile, frozen installs,
+# nothing younger than 7 days, install scripts refused unless named below, and a new one fails the install.
+minimumReleaseAge: 10080
+# The @effect/ui snapshot is Pace's pin (2026-11-30), which the owner waived the 7-day rule for (Pace's
+# apps/web/app/eui/CLAUDE.md): a URL has no publish time, so the age rule does not reach it.
+strictDepBuilds: true
+onlyBuiltDependencies:
+  - esbuild

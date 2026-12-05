@@ -1,0 +1,209 @@
+/**
+ * The seams: everything a product decides, as services the core reads. A
+ * product implements the core by providing them; the compiler names whatever
+ * is missing. Nothing of a product lives in the core: if something is needed,
+ * a seam is added here, for every product (DESIGN.md).
+ *
+ * Browser-safe: Context alone, so the recorder's chunk carries nothing of the
+ * server. Who may watch is `ReplayWatcher`, the wire's (`../api`).
+ */
+import * as Context from 'effect/Context'
+import * as Effect from 'effect/Effect'
+import * as Layer from 'effect/Layer'
+
+import type { TReplayHead, TReplayWhere } from '../domain/shape'
+
+/* ── Gate: who may record ────────────────────────────────────────────────── */
+
+/**
+ * Who may record: the cookie a browser's choice is kept in (`off`, never
+ * recorded — the owner's; `on`, recorded all the same) and how much one
+ * address may send (`admits`, the ingest's rate). A limiter that cannot
+ * answer should admit: losing a reader's visit to the product's own fault is
+ * worse than a minute's chunks past the line.
+ *
+ * The first load's half is the plain `TGateRules` (`../gate`): no Effect there.
+ */
+export class ReplayGate extends Context.Service<
+  ReplayGate,
+  {
+    readonly cookie: string
+    readonly admits: (address: string) => Effect.Effect<boolean>
+  }
+>()('replay-core/ReplayGate') {
+  /** A gate by its cookie; every address admitted unless `admits` says otherwise (the browser never asks). */
+  static readonly make = (gate: {
+    readonly cookie: string
+    readonly admits?: (address: string) => Effect.Effect<boolean>
+  }): ReplayGate['Service'] =>
+    ReplayGate.of({ cookie: gate.cookie, admits: gate.admits ?? (() => Effect.succeed(true)) })
+
+  static readonly layer = (gate: Parameters<typeof ReplayGate.make>[0]): Layer.Layer<ReplayGate> =>
+    Layer.succeed(ReplayGate, ReplayGate.make(gate))
+}
+
+/* ── Identity: who the page found signed in ──────────────────────────────── */
+
+/**
+ * Who the page found signed in, told to the recorder: the one thing about the
+ * reader it cannot read for itself. The product's session read tells it each
+ * session it reads; a tab that is not recorded keeps the default, which hears
+ * nothing. `told(true)` is the owner: the tab marks the browser, stops, and
+ * deletes what it sent.
+ */
+export const ReplayIdentity = Context.Reference<{ readonly told: (owner: boolean) => void }>(
+  'replay-core/ReplayIdentity',
+  { defaultValue: () => ({ told: () => {} }) },
+)
+
+/* ── Storage: where replays are kept ─────────────────────────────────────── */
+
+/**
+ * As much of an object store as replays use: R2's binding satisfies it as it
+ * is, and a test's is a record in memory (`../testing`). Structural, so the
+ * core names no Worker type.
+ */
+export type TReplayBucket = {
+  readonly put: (
+    key: string,
+    body: ArrayBuffer | null,
+    options?: { readonly customMetadata?: Record<string, string> },
+  ) => Promise<unknown>
+  readonly get: (
+    key: string,
+  ) => Promise<{ readonly arrayBuffer: () => Promise<ArrayBuffer> } | null>
+  readonly list: (options: {
+    readonly prefix: string
+    readonly limit?: number
+    readonly cursor?: string
+    readonly include?: Array<'customMetadata'>
+  }) => Promise<{
+    readonly objects: ReadonlyArray<{
+      readonly key: string
+      readonly customMetadata?: Record<string, string> | undefined
+    }>
+    readonly truncated: boolean
+    readonly cursor?: string
+  }>
+  readonly delete: (keys: string | Array<string>) => Promise<void>
+}
+
+/**
+ * Where replays are kept: the product's own bucket — never a prefix of a
+ * public one, for a replay is somebody's visit — with a lifecycle rule of its
+ * own (`RETENTION_RULE`, `../server`). The store (`Replays`) is built over it.
+ */
+export class ReplayStorage extends Context.Service<ReplayStorage, TReplayBucket>()(
+  'replay-core/ReplayStorage',
+) {
+  static readonly layer = (bucket: TReplayBucket): Layer.Layer<ReplayStorage> =>
+    Layer.succeed(ReplayStorage, bucket)
+}
+
+/* ── Transport: where the tab sends ──────────────────────────────────────── */
+
+/**
+ * Where the tab sends: the base the product mounts the wire's `ingest` group
+ * under (Pace's is `/api`, so `/api/replay/:id/:seq`). `''` is the root. The
+ * `HttpClient` the recorder sends with is the product's too.
+ */
+export class ReplayTransport extends Context.Service<
+  ReplayTransport,
+  { readonly base: `/${string}` | '' }
+>()('replay-core/ReplayTransport') {
+  static readonly layer = (base: `/${string}` | ''): Layer.Layer<ReplayTransport> =>
+    Layer.succeed(ReplayTransport, { base })
+}
+
+/** One chunk of a tab's replay, under the transport's base. */
+export const chunk_path = (base: string, id: string, seq: number): string =>
+  `${base}/replay/${id}/${seq}`
+
+/** A tab's replay forgotten by the tab that made it, under the transport's base. */
+export const forget_path = (base: string, id: string, started: number): string =>
+  `${base}/replay/${id}/forget?started=${started}`
+
+/* ── Pages: how the product names its screens ────────────────────────────── */
+
+/**
+ * How the product names its screens: where the tab is (`here`; the address's
+ * path by default), the screens nothing is recorded on (`private`), and what a
+ * console calls a screen (`label`; the path by default).
+ */
+export class ReplayPages extends Context.Service<
+  ReplayPages,
+  {
+    readonly here: () => string
+    readonly private: RegExp
+    readonly label: (path: string) => string
+  }
+>()('replay-core/ReplayPages') {
+  static readonly make = (pages: {
+    readonly private: RegExp
+    readonly here?: () => string
+    readonly label?: (path: string) => string
+  }): ReplayPages['Service'] =>
+    ReplayPages.of({
+      private: pages.private,
+      here: pages.here ?? (() => location.pathname),
+      label: pages.label ?? ((path) => path),
+    })
+
+  static readonly layer = (pages: Parameters<typeof ReplayPages.make>[0]): Layer.Layer<ReplayPages> =>
+    Layer.succeed(ReplayPages, ReplayPages.make(pages))
+}
+
+/* ── Words: what a player says ───────────────────────────────────────────── */
+
+/**
+ * Every word a player's model says, by key: a product's language is a whole
+ * record of them, so a missing key is a type error. `build_moved` names its
+ * two builds `{recorded}` and `{here}`.
+ */
+export type TReplayWords = {
+  readonly pressed: string
+  readonly left_tab: string
+  readonly back_tab: string
+  readonly nothing_recorded: string
+  readonly build_moved: string
+  readonly play: string
+  readonly pause: string
+  readonly play_again: string
+}
+
+/** The core's English, which a product's console may keep. */
+export const WORDS_EN: TReplayWords = {
+  pressed: 'Pressed',
+  left_tab: 'Left the tab',
+  back_tab: 'Back to the tab',
+  nothing_recorded: 'Nothing to play: the visit sent no part of the page.',
+  build_moved:
+    'Recorded on build {recorded}; this console is build {here}. The states are the ones the reader’s build sent, read as they were: a part renamed or changed since may read differently.',
+  play: 'Play',
+  pause: 'Pause',
+  play_again: 'Play again',
+}
+
+/** The words a console's player says: English unless the product gives its own. */
+export const ReplayWords = Context.Reference<TReplayWords>('replay-core/ReplayWords', {
+  defaultValue: () => WORDS_EN,
+})
+
+/* ── Events: a visit begun ───────────────────────────────────────────────── */
+
+/** A visit whose first chunk was just kept: its name, its head, and where it was. */
+export type TVisitBegun = {
+  readonly name: string
+  readonly head: TReplayHead
+  readonly where: Omit<TReplayWhere, 'chunks'>
+}
+
+/**
+ * Told once a visit's first chunk is kept, after the answer: what the product
+ * does with a new visit (Pace tells its owner, unless the visit came from a
+ * robot's network). By default nothing. Never fails: what it cannot do it
+ * keeps to itself.
+ */
+export const ReplayEvents = Context.Reference<{
+  readonly begun: (visit: TVisitBegun) => Effect.Effect<void>
+}>('replay-core/ReplayEvents', { defaultValue: () => ({ begun: () => Effect.void }) })

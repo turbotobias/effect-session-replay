@@ -1,0 +1,120 @@
+#!/usr/bin/env node
+/**
+ * Move a product onto another version of the core:
+ *
+ *   node ../replay-core/scripts/adopt.mjs <version> [product dir] [--test "<command>"]
+ *
+ * 1. finds the package.json under the product dir that depends on `replay-core` (the dir's own,
+ *    or one of its workspace's packages) and moves its pin to `github:turbotobias/replay-core#v<version>`;
+ * 2. refuses unless that package is on the core's `effect` and `@effect/ui` exactly (its own
+ *    version, or its workspace catalog's when it says `catalog:`): the core's peers are exact;
+ * 3. prints CHANGES.md from the product's version up to the new one — what to read before moving;
+ * 4. installs, and runs the product's conformance test: `--test` names the command, or the test
+ *    file under the package's `test/` that imports `replay-core/conformance` is run with vitest.
+ *
+ * It reads and writes package.json and nothing else of the product's; the install writes its
+ * lockfile. Exit 1 when a peer differs or the conformance run fails.
+ */
+import { execSync } from 'node:child_process'
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { dirname, join, relative, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const CORE = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const PIN = (version) => `github:turbotobias/replay-core#v${version}`
+
+const args = process.argv.slice(2)
+const at = args.indexOf('--test')
+const test = at === -1 ? undefined : args[at + 1]
+const positional = args.filter((arg, i) => !arg.startsWith('--') && i !== at + 1)
+const [version, dir = '.'] = positional
+const say = (line) => process.stdout.write(`${line}\n`)
+const fail = (line) => {
+  process.stderr.write(`adopt: ${line}\n`)
+  process.exit(1)
+}
+
+if (version === undefined || !/^\d+\.\d+\.\d+$/.test(version)) fail('usage: adopt.mjs <x.y.z> [product dir] [--test "<command>"]')
+
+const read_json = (path) => JSON.parse(readFileSync(path, 'utf8'))
+const product = resolve(dir)
+
+/** The product's package.json that pins the core: the dir's own, or a workspace package's. */
+const pinned_in = () => {
+  const candidates = [join(product, 'package.json')]
+  for (const group of ['apps', 'libs', 'packages'])
+    if (existsSync(join(product, group)))
+      for (const name of readdirSync(join(product, group))) candidates.push(join(product, group, name, 'package.json'))
+  return candidates.find((path) => existsSync(path) && read_json(path).dependencies?.['replay-core'] !== undefined)
+}
+
+const manifest = pinned_in()
+if (manifest === undefined) fail(`nothing under ${product} depends on replay-core`)
+const pkg = read_json(manifest)
+const before = /#v(\d+\.\d+\.\d+)$/.exec(pkg.dependencies['replay-core'])?.[1] ?? '0.0.0'
+
+/** What the workspace's catalog says of a dependency, for a package that says `catalog:`. */
+const catalog_of = (name) => {
+  let at_dir = dirname(manifest)
+  while (true) {
+    const file = join(at_dir, 'pnpm-workspace.yaml')
+    if (existsSync(file)) {
+      const line = readFileSync(file, 'utf8')
+        .split('\n')
+        .find((each) => each.replace(/['"]/g, '').trim().startsWith(`${name}:`))
+      return line?.split(/:\s+/).slice(1).join(': ').replace(/['"]/g, '').trim()
+    }
+    if (dirname(at_dir) === at_dir) return undefined
+    at_dir = dirname(at_dir)
+  }
+}
+const version_of = (name) => {
+  const said = pkg.dependencies?.[name] ?? pkg.devDependencies?.[name]
+  return said === 'catalog:' ? catalog_of(name) : said
+}
+
+// The core's peers, exactly: what the core is checked and tested on.
+const core = read_json(join(CORE, 'package.json'))
+const differ = ['effect', '@effect/ui'].flatMap((name) => {
+  const wants = name === '@effect/ui' ? core.devDependencies[name] : core.peerDependencies[name]
+  const has = version_of(name)
+  return has === wants ? [] : [`${name}: the core is on ${wants}, ${relative(product, manifest)} on ${has ?? 'nothing'}`]
+})
+if (differ.length > 0) fail(`move these first, then adopt:\n  ${differ.join('\n  ')}`)
+
+// What changed between the two versions, newest first, as CHANGES.md says it.
+const older = (a, b) => {
+  const [x, y] = [a, b].map((v) => v.split('.').map(Number))
+  return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]
+}
+const sections = readFileSync(join(CORE, 'CHANGES.md'), 'utf8').split(/^(?=## )/m)
+const read = sections.filter((section) => {
+  const said = /^## v(\d+\.\d+\.\d+)/.exec(section)?.[1]
+  return said !== undefined && older(said, before) > 0 && older(said, version) <= 0
+})
+say(`replay-core ${before} → ${version} in ${relative(product, manifest) || 'package.json'}\n`)
+say(read.length === 0 ? '(CHANGES.md says nothing between them)\n' : read.join('\n'))
+
+pkg.dependencies['replay-core'] = PIN(version)
+writeFileSync(manifest, `${JSON.stringify(pkg, null, 2)}\n`)
+
+const run = (command, cwd) => {
+  say(`\n$ ${command}`)
+  execSync(command, { cwd, stdio: 'inherit' })
+}
+const conformance_file = () => {
+  const tests = join(dirname(manifest), 'test')
+  if (!existsSync(tests)) return undefined
+  const file = readdirSync(tests).find((name) => /\.test\.ts$/.test(name) && readFileSync(join(tests, name), 'utf8').includes('replay-core/conformance'))
+  return file === undefined ? undefined : join('test', file)
+}
+try {
+  run('pnpm install', product)
+  const file = conformance_file()
+  if (test !== undefined) run(test, product)
+  else if (file !== undefined) run(`npx vitest run ${file}`, dirname(manifest))
+  else fail('no test imports replay-core/conformance: a product runs it against its seams (DESIGN.md, "Conformance")')
+} catch {
+  fail('the install or the conformance run failed: the pin is moved, nothing else is; read the output above')
+}
+say(`\nOn v${version}. Commit package.json and the lockfile with what CHANGES.md asked of you.`)
