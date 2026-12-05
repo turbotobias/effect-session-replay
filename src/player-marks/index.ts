@@ -18,6 +18,8 @@
  *
  * @see ../marks — the events and the tally
  */
+import * as Option from 'effect/Option'
+
 import { events_of, type TMarkEvent, type TMarkOf } from '../marks/format'
 import { new_tally, rrweb_time, tally_rrweb, type TMarksMoment, type TMarksPage } from '../marks/tally'
 import type { TMarksSummary } from '../marks/visit'
@@ -221,7 +223,9 @@ export const summary_pages = (summary: TMarksSummary | null): Array<TMarksPage> 
   })
 }
 
-const url_of = (href: string): URL | undefined => (URL.canParse(href) ? new URL(href) : undefined)
+/** An address, read; none when it is not one. Not `URL.canParse`: Safari before 17 has none. */
+const parse_url = Option.liftThrowable((href: string) => new URL(href))
+const url_of = (href: string): URL | undefined => Option.getOrUndefined(parse_url(href))
 
 /** A moment, as the player's words say it. */
 export const moment_said = (moment: TMarksMoment, words: TMarksWords = MARKS_WORDS_EN): string => {
