@@ -97,6 +97,8 @@ writeFileSync(join(CORE, MANIFEST), `${JSON.stringify({ version, files }, null, 
 
 // 3. The core's own checks.
 try {
+  // A release may bring new dev dependencies: the lockfile's, as it is.
+  loud('pnpm install --frozen-lockfile')
   loud('pnpm run check')
   loud('pnpm test')
 } catch {
