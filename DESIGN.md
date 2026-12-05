@@ -136,6 +136,26 @@ checks. A product runs it in its own tests. It proves that:
 - the product's words cover every key;
 - a visit's first chunk is told once, and its second is not.
 
+## Did it draw: the checks, the reports and the nightly probe (v0.4.0)
+
+A replay that does not draw is a failure someone must hear of, never a page a person looks at and gives up on.
+On 2026-12-06 every Keawloon replay had played white for a day, and every test, walk and check was green, because
+none of them drew a visit. Three things stand against it now:
+
+- **Every player checks what it drew**, with its format's check (`drawn_problem`, `marks_drawn_problem`,
+  `log_problem` and `drawn_or_problem`; one list of problems, `REPLAY_PROBLEMS`), and **tells its product**
+  (`tell_drawn`, `replay-core/health`) at its watch wire's `…/drawn`. The Worker keeps each report once (a visit, a
+  player, a problem) under `drawn/`, logs it, and counts the last day at `…/health`.
+- **A probe plays a visit in every product every night** (`scripts/probe.mjs`, launchd `com.replay-core.probe`,
+  04:20). It records with the product's production recorder, sends to production's door, reads its visit back,
+  plays it in that format's player in Chromium (and in the product's own where one plays without a sign-in), reads
+  the count, and pages a person when anything is wrong. Its browser's gate cookie says `probe`: the gate records it
+  though it is a machine, and the Worker keeps its visit apart under `probe/` — listed nowhere, told to nothing of
+  the product's, read back once and gone. It opens the product's public pages, or an invented one where the product
+  records only a visit a guest shares, and types nothing.
+- **Every format plays in Chromium in the core's own tests** (`test/play.test.ts`), and both conformance suites hold
+  every product to the probe's door and the count.
+
 ## How a product uses it
 
 ```

@@ -1,5 +1,5 @@
 {
-  "$comment": "Every product on the core. scripts/release.mjs checks each against a candidate before a tag: a release that turns one red is not made. A product joins `products` in the change that moves it onto the core; `waiting` says what each other one needs first (DESIGN.md, 'Products').",
+  "$comment": "Every product on the core. scripts/release.mjs checks each against a candidate before a tag: a release that turns one red is not made. A product joins `products` in the change that moves it onto the core; `waiting` says what each other one needs first (DESIGN.md, 'Products'). A product's `probe` is what scripts/probe.mjs needs to record a visit of its own there every night, through production, and play it: its origin, its format, its gate's cookie, its ingest base, the public page it opens (or, for a product that records only a visit its guest shares, an invented page with its production recorder), its own player where one plays without a sign-in, and the edge's pass for our tooling when its zone challenges a headless browser.",
   "products": [
     {
       "name": "pace",
@@ -15,7 +15,24 @@
       "checkout": "~/code/keawloon",
       "branch": "main",
       "package": ".",
-      "test": "node scripts/build-client.mjs && npx vp test run test/replay-core.test.ts test/visits.test.ts test/visitors.test.ts test/visit-guest.test.ts test/mask.test.ts test/censor.test.ts"
+      "test": "node scripts/build-client.mjs && npx vp test run test/replay-core.test.ts test/visits.test.ts test/visitors.test.ts test/visit-guest.test.ts test/mask.test.ts test/censor.test.ts",
+      "probe": {
+        "origin": "https://keawloon.com",
+        "format": "dom",
+        "cookie": "rp_replay",
+        "base": "/api",
+        "invented": {
+          "recorder": "data-record",
+          "session": {
+            "rp-visit": {
+              "id": "$uuid",
+              "started": "$now",
+              "core": 1
+            }
+          }
+        },
+        "player": "/app/replay"
+      }
     },
     {
       "name": "turbotobias",
