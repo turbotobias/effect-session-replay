@@ -1,5 +1,5 @@
 {
-  "version": "0.5.0",
+  "version": "0.5.1",
   "files": {
     "src/api/index.ts": "62d50fab677c823847202119e9f777c40d7e946613883158496c1cc479e96874",
     "src/conformance/index.ts": "98d8b8959893bdd0c7ffd84477d78f85fdd096cb027f4cadc2d7dc53327456bc",
@@ -22,7 +22,7 @@
     "src/marks/visit.ts": "5fcb7ecc9ccac81e3c872f27a86ce8a5beb1a14c3d517d01eaec4410998bf46c",
     "src/player/index.ts": "6626ee05e10a87ca496034c5501f0db9221706f9dbb2182040323648e6ab6ff9",
     "src/player-dom/index.ts": "76d95f3353f3b7e4218cadbc103b39c5f933684c290a30bd2a63d738e6461800",
-    "src/player-marks/index.ts": "a73a87b05f9c16bf0c28b8bc43a539eab99949a8cb0edaeb707e96239003bcd4",
+    "src/player-marks/index.ts": "6d2261fb9b920ed949ab093bab73176e7ce44c3f653bb2dd3aee0cbf1432b410",
     "src/record/index.ts": "9b23dc9dc86890786c6cab8b61caf9be695a85a43da7237549c8afda2f566cf9",
     "src/record-dom/index.ts": "1974714a6842f3badb760642130d70f79a9fdd144cfb9dffedcf6d621830be58",
     "src/record-marks/index.ts": "6b332dcf41db6fd994d6a2612cf505d5205294cf224ed2576fcaaafd9a0b5d1e",
