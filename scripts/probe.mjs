@@ -66,6 +66,10 @@ if (args.includes('--install')) {
   const plist = join(homedir(), 'Library', 'LaunchAgents', `${LABEL}.plist`)
   mkdirSync(LOGS, { recursive: true })
   const string = (value) => `<string>${value.replaceAll('&', '&amp;').replaceAll('<', '&lt;')}</string>`
+  // The runtime manager's shim, not this run's own path: an upgrade of Node would leave a versioned
+  // path behind, and the night's run would fail where nobody reads.
+  const shim = join(homedir(), '.vite-plus', 'bin', 'node')
+  const node = existsSync(shim) ? shim : process.execPath
   writeFileSync(
     plist,
     `<?xml version="1.0" encoding="UTF-8"?>
@@ -74,10 +78,10 @@ if (args.includes('--install')) {
 <dict>
   <key>Label</key>${string(LABEL)}
   <key>ProgramArguments</key>
-  <array>${string(process.execPath)}${string(join(CORE, 'scripts', 'probe.mjs'))}</array>
+  <array>${string(node)}${string(join(CORE, 'scripts', 'probe.mjs'))}</array>
   <key>WorkingDirectory</key>${string(CORE)}
   <key>EnvironmentVariables</key>
-  <dict><key>PATH</key>${string(`${dirname(process.execPath)}:/usr/bin:/bin:/usr/sbin:/sbin`)}</dict>
+  <dict><key>PATH</key>${string(`${dirname(node)}:/usr/bin:/bin:/usr/sbin:/sbin`)}</dict>
   <key>StartCalendarInterval</key>
   <dict><key>Hour</key><integer>4</integer><key>Minute</key><integer>20</integer></dict>
   <key>StandardOutPath</key>${string(join(LOGS, 'launchd.log'))}
