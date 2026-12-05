@@ -17,6 +17,7 @@
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 
+import { StorySummary } from '../domain/story'
 import { MARKS_FORMAT, MARKS_MAX_CHUNKS, MAX_MS, Text } from './format'
 
 /** Odd values are left out, not refused, since they come with the recording itself. */
@@ -92,6 +93,12 @@ export const MarksSummary = Schema.Struct({
   hidden: count,
   /** Each page and how long they were on it. */
   pages: or(Schema.Array(Schema.Tuple([Text(200), Int(0, MAX_MS)])).check(Schema.isMaxLength(50)), []),
+  /**
+   * What the visit's story says so far (v0.4.0, `replay-core/story`): errors, requests failed and
+   * slow, rage (the tally's own) and dead taps, the slowest load, the product's steps reached. What a
+   * product's list filters by; a chunk from before has none.
+   */
+  story: maybe(StorySummary),
 })
 export type TMarksSummary = typeof MarksSummary.Type
 

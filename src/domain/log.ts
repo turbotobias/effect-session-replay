@@ -18,9 +18,11 @@
  *
  * @see ./shape.ts — the head every chunk travels with
  */
+import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 
 import { LOG_FORMAT } from './shape'
+import { StoryMark } from './story'
 
 /** A moment, as `Date.now()` and Effect's clock say it in a browser: ms since 1970. */
 const At = Schema.Finite
@@ -38,7 +40,11 @@ const Px = Schema.Int
  * - `Press` — a press of any pointer, where in the window;
  * - `Viewport` — the window's inner size, as the visit starts and after it changes;
  * - `Visibility` — the tab hidden or in sight again;
- * - `Page` — the page the tab is on, as the router moves it.
+ * - `Page` — the page the tab is on, as the router moves it;
+ * - `Story` — a mark of the visit's story (v0.4.0, `replay-core/story`): an error, a request
+ *   failed or slow, a rage or dead tap, the page's load, the product's step.
+ *
+ * A member a player does not know is left out, never the chunk (`log_chunk_of`).
  */
 export const Side = Schema.Union([
   Schema.TaggedStruct('Scroll', { at: At, x: Px, y: Px }),
@@ -47,6 +53,7 @@ export const Side = Schema.Union([
   Schema.TaggedStruct('Viewport', { at: At, width: Px, height: Px }),
   Schema.TaggedStruct('Visibility', { at: At, visible: Schema.Boolean }),
   Schema.TaggedStruct('Page', { at: At, path: Schema.String }),
+  Schema.TaggedStruct('Story', { at: At, mark: StoryMark }),
 ])
 export type TSide = typeof Side.Type
 
@@ -74,6 +81,22 @@ export type TLogChunk = typeof LogChunk.Type
 
 /** A chunk as its bytes say it, unzipped: JSON. */
 export const LogChunkJson = Schema.fromJsonString(LogChunk)
+
+const decode_shell = Schema.decodeUnknownOption(
+  Schema.Struct({ format: Schema.Literal(LOG_FORMAT), wire: Schema.Int, build: Schema.String, frames: Schema.Array(Schema.Unknown), side: Schema.Array(Schema.Unknown) }),
+)
+const decode_side = Schema.decodeUnknownOption(Side)
+
+/**
+ * A chunk read as a player reads it (v0.4.0): the chunk, its side samples one by one, so one a
+ * newer recorder sent that this player does not know is left out, never the chunk. None for what
+ * is not a chunk.
+ */
+export const log_chunk_of = (value: unknown): Option.Option<TLogChunk> =>
+  Option.map(decode_shell(value), (shell) => ({
+    ...shell,
+    side: shell.side.flatMap((item) => Option.toArray(decode_side(item))),
+  }))
 
 /** A frame's field, whatever the frame is. */
 const field_of = (frame: unknown, key: string): unknown =>

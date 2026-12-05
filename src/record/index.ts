@@ -79,11 +79,15 @@ import { choice_cookie, choice_in } from '../gate'
 import {
   ReplayGate,
   ReplayIdentity,
+  ReplayMask,
   ReplayPages,
+  ReplayStory,
   ReplayTransport,
   chunk_path,
   forget_path,
 } from '../seams'
+import { collect_story, type TStoryCollector } from '../story/collect'
+import { STORY_NONE, story_counted, type TStoryMark } from '../story/mark'
 
 /** How often what the tab has gathered is sent. */
 export const FLUSH_MS = 10_000
@@ -313,6 +317,8 @@ export const start_recording = Effect.fn('replay.start')(function* (options: TRe
   const { base } = yield* ReplayTransport
   const pages = yield* ReplayPages
   const gate = yield* ReplayGate
+  const story = yield* ReplayStory
+  const mask = yield* ReplayMask
   const tab = options.tab ?? browser_tab(pages.here)
   const BUILD = clip(options.build ?? '', BUILD_KEPT)
   const key = options.visit_key ?? VISIT_KEY
@@ -559,12 +565,34 @@ export const start_recording = Effect.fn('replay.start')(function* (options: TRe
     run(flush(true))
   }
 
+  /**
+   * A mark of the visit's story (v0.4.0): counted on the head, and sampled beside the log as a
+   * `Story` — on a page that records, while the tab records.
+   */
+  const story_mark = (mark: TStoryMark, kept: boolean) => {
+    if (done || is_private(tab.path())) return
+    visit = { ...visit, head: { ...visit.head, story: story_counted(visit.head.story ?? STORY_NONE, mark) } }
+    keep()
+    if (kept) side.push({ _tag: 'Story', at: mark.at, mark })
+  }
+  let collector: TStoryCollector | null = null
+
   const listen = { capture: true, passive: true } as const
   yield* Effect.acquireRelease(
     Effect.sync(() => {
       at_page()
       sample({ _tag: 'Viewport', at: now, width: win.innerWidth, height: win.innerHeight })
       sample({ _tag: 'Scroll', at: now, x: rounded(win.scrollX), y: rounded(win.scrollY) })
+      if (story.on)
+        collector = collect_story({
+          win,
+          now: tab.now,
+          path: tab.path,
+          own: [`${base}/replay/`],
+          unnamed: [mask.personal, mask.blocked].filter((selector) => selector !== '').join(', '),
+          cut: story.cut,
+          emit: story_mark,
+        })
       win.addEventListener('scroll', scrolled, listen)
       win.addEventListener('pointermove', moved, listen)
       win.addEventListener('pointerdown', pressed, listen)
@@ -573,6 +601,7 @@ export const start_recording = Effect.fn('replay.start')(function* (options: TRe
     }),
     () =>
       Effect.sync(() => {
+        collector?.stop()
         win.removeEventListener('scroll', scrolled, listen)
         win.removeEventListener('pointermove', moved, listen)
         win.removeEventListener('pointerdown', pressed, listen)

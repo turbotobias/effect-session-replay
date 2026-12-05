@@ -57,6 +57,9 @@ export const DOM_NODE = {
  */
 export const ALIVE_TAG = 'alive'
 
+/** The custom event a mark of the visit's story is kept as (v0.4.0): `{ tag: 'story', payload: TStoryMark }`. */
+export const STORY_TAG = 'story'
+
 /** A field of an event's data, whatever the data is. */
 export const data_field = (event: TDomEvent, key: string): unknown =>
   typeof event.data === 'object' && event.data !== null ? Reflect.get(event.data, key) : undefined

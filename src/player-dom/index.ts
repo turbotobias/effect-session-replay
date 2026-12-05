@@ -29,6 +29,7 @@ import {
   DOM_NODE,
   DOM_SOURCE,
   DOM_WORDS_EN,
+  STORY_TAG,
   data_field,
   is_dom_event,
   is_left_out,
@@ -36,6 +37,9 @@ import {
   type TDomEvent,
   type TDomWords,
 } from '../domain/dom'
+
+import { mark_of } from '../story/mark'
+import { story_moments, type TStoryMoment } from '../story/model'
 
 export * from '../domain/dom'
 
@@ -123,6 +127,22 @@ export const marks_of = (events: ReadonlyArray<TDomEvent>): TDomMarks => {
       }),
     ),
   }
+}
+
+/**
+ * The visit's story on its line (v0.4.0): each mark the recorder kept as a custom event
+ * (`story`), at its moment in ms from the first event — a dead tap at the tap, not a second
+ * later when it was found dead. A visit recorded before v0.4.0 has none.
+ */
+export const story_of_dom = (events: ReadonlyArray<TDomEvent>): ReadonlyArray<TStoryMoment> => {
+  const first = events[0]?.timestamp ?? 0
+  return story_moments(
+    events.flatMap((event) => {
+      if (event.type !== DOM_EVENT.Custom || data_field(event, 'tag') !== STORY_TAG) return []
+      const mark = mark_of(data_field(event, 'payload'))
+      return mark === undefined ? [] : [{ at: Math.max(0, mark.at - first), mark }]
+    }),
+  )
 }
 
 /**

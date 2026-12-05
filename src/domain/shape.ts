@@ -30,6 +30,8 @@
  */
 import * as Schema from 'effect/Schema'
 
+import { StorySummary } from './story'
+
 import {
   BUILD_KEPT,
   FORMATS,
@@ -186,6 +188,12 @@ export const ReplayHead = Schema.Struct({
    * product's `ReplayVisits`, and keeps on the head only those it says to.
    */
   tags: Schema.optionalKey(Tags),
+  /**
+   * What the visit's story says so far (v0.4.0, `replay-core/story`): its errors, requests failed
+   * and slow, rage and dead taps, its slowest load and the product's steps reached. What a list
+   * filters by. A head from before has none.
+   */
+  story: Schema.optionalKey(StorySummary),
 })
 export type TReplayHead = typeof ReplayHead.Type
 

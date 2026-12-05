@@ -33,6 +33,10 @@
  *   inside the frame (`left_out`, v0.3.3).
  * - **A key in a link**: the product's `cut` runs over each chunk's JSON as it
  *   is sent.
+ * - **Of its story** (v0.4.0, `../story`) only marks: our own script's error,
+ *   a request's method, path with keys cut, status and time, a tap's place and
+ *   the page's words of what was tapped — each a custom event (`story`), and
+ *   counted on the head (`story`).
  * - **Anything, until a person's own touch** proves one is here — a press, a
  *   key, a wheel, a touch, a mouse moving, each `isTrusted`, which a script's
  *   events never are. Until then the page's events are held in the tab; past
@@ -64,7 +68,7 @@ import * as Data from 'effect/Data'
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 
-import { ALIVE_TAG, left_out, type TDomEvent } from '../domain/dom'
+import { ALIVE_TAG, STORY_TAG, left_out, type TDomEvent } from '../domain/dom'
 import { masked_text } from '../domain/mask'
 import {
   BUILD_KEPT,
@@ -85,11 +89,14 @@ import {
   ReplayMask,
   ReplayPages,
   ReplayShare,
+  ReplayStory,
   ReplayTags,
   ReplayTransport,
   chunk_path,
   type TShareNow,
 } from '../seams'
+import { collect_story } from '../story/collect'
+import { STORY_NONE, story_counted, summary_of, type TStoryMark } from '../story/mark'
 
 /** How often what the page did is sent, while it does something. */
 export const FLUSH_MS = 2_500
@@ -168,6 +175,7 @@ export const visit_kept = (text: string | null): Option.Option<TDomVisit> => {
   if (id === undefined || !REPLAY_ID.test(id) || seq === undefined || started === undefined || last === undefined)
     return Option.none()
   if (text_in(head, 'format') !== RRWEB_FORMAT) return Option.none()
+  const story = summary_of(typeof head === 'object' && head !== null ? Reflect.get(head, 'story') : undefined)
   return Option.some({
     id,
     seq,
@@ -185,6 +193,7 @@ export const visit_kept = (text: string | null): Option.Option<TDomVisit> => {
       referrer: clip(text_in(head, 'referrer') ?? '', 80),
       format: RRWEB_FORMAT,
       build: clip(text_in(head, 'build') ?? '', BUILD_KEPT),
+      ...(story === undefined ? {} : { story }),
     },
   })
 }
@@ -277,6 +286,7 @@ export const start_dom_recording = /* @__PURE__ */ Effect.fn('replay.dom.start')
   const share = yield* ReplayShare
   const mask = yield* ReplayMask
   const tags = yield* ReplayTags
+  const story = yield* ReplayStory
   const now = options.now ?? (() => Date.now())
   const send_with = options.fetch ?? ((input: string, init: RequestInit) => fetch(input, init))
   const person = options.person ?? ((event: Event) => event.isTrusted)
@@ -484,6 +494,21 @@ export const start_dom_recording = /* @__PURE__ */ Effect.fn('replay.dom.start')
     if (Option.isSome(visit) && typeof CompressionStream === 'function') begin(visit.value)
   }
 
+  /**
+   * A mark of the visit's story (v0.4.0): counted on the visit's head, and kept as rrweb's custom
+   * event while this page records it. A mark on a page that records nothing is dropped.
+   */
+  const story_mark = (mark: TStoryMark, kept: boolean) => {
+    const was = current
+    if (was === null || was.over) return
+    was.visit = {
+      ...was.visit,
+      head: { ...was.visit.head, story: story_counted(was.visit.head.story ?? STORY_NONE, mark) },
+    }
+    keep(was.visit)
+    if (kept) Option.liftThrowable(() => record.addCustomEvent(STORY_TAG, mark))()
+  }
+
   /** A person's own input: the visit is theirs from now on, and what was held goes. */
   const proved = (event: Event) => {
     const was = current
@@ -503,6 +528,18 @@ export const start_dom_recording = /* @__PURE__ */ Effect.fn('replay.dom.start')
   yield* Effect.acquireRelease(
     Effect.sync(() => {
       sync()
+      const told = story.on
+        ? collect_story({
+            win: window,
+            now,
+            path: pages.here,
+            own: [`${base}/replay/`],
+            unnamed: [mask.personal, mask.blocked].filter((selector) => selector !== '').join(', '),
+            cut: story.cut,
+            trusted: person,
+            emit: story_mark,
+          })
+        : null
       const unheard = share.heard(sync)
       const timer = setInterval(() => flush(false), FLUSH_MS)
       const alive = setInterval(() => {
@@ -511,10 +548,11 @@ export const start_dom_recording = /* @__PURE__ */ Effect.fn('replay.dom.start')
       for (const type of PROOF) addEventListener(type, proved, listen)
       document.addEventListener('visibilitychange', hidden)
       addEventListener('pagehide', leaving)
-      return { unheard, timer, alive }
+      return { unheard, timer, alive, told }
     }),
-    ({ unheard, timer, alive }) =>
+    ({ unheard, timer, alive, told }) =>
       Effect.sync(() => {
+        told?.stop()
         unheard()
         clearInterval(timer)
         clearInterval(alive)

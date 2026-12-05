@@ -149,7 +149,8 @@ export class IngestApi extends HttpApiGroup.make('ingest').add(
 export class WatchApi extends HttpApiGroup.make('watch')
   .add(
     HttpApiEndpoint.get('list', '/replays', {
-      query: { cursor: Schema.optional(Schema.String) },
+      // `story` (v0.4.0): only visits whose story says it — `problem`, `error`, `rage`, `reached:<step>`… (`story_filter_of`).
+      query: { cursor: Schema.optional(Schema.String), story: Schema.optional(Schema.String.check(Schema.isMaxLength(60))) },
       success: ReplayList,
       error: ReplayUnavailable,
     }),

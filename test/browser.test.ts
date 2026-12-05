@@ -14,7 +14,7 @@ import { describe, expect, it } from 'vitest'
 const SRC = resolve(dirname(fileURLToPath(import.meta.url)), '../src')
 
 /** The subpaths a product's page imports. */
-const BROWSER_ENTRIES = ['record-dom/index.ts', 'player-dom/index.ts', 'seams/index.ts', 'gate/index.ts']
+const BROWSER_ENTRIES = ['record-dom/index.ts', 'player-dom/index.ts', 'seams/index.ts', 'gate/index.ts', 'say/index.ts', 'story/index.ts']
 
 /** Every specifier a file imports or re-exports at run time (not `import type`, not `export type`). */
 const imports_of = (text: string): ReadonlyArray<string> =>

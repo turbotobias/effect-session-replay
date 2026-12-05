@@ -31,6 +31,7 @@ import {
   type TReplayOpened,
 } from '../domain/shape'
 import { ReplayStorage, type TReplayBucket } from '../seams'
+import { story_filter_said, story_matches, type TStoryFilter } from '../story/model'
 import { memory_bucket } from '../testing/bucket'
 
 export type { TReplayBucket } from '../seams'
@@ -54,6 +55,9 @@ export class ErrorReplays extends Schema.TaggedError<ErrorReplays>()('ErrorRepla
 
 /** How many rows a page of the console's list holds. */
 export const LIST_PAGE = 50
+
+/** How many heads a filtered page reads through at most before it answers with what it found. */
+export const SCAN_MOST = 1_000
 
 const decode_head = Schema.decodeUnknownOption(HeadStored)
 const encode_head = Schema.encodeSync(HeadStored)
@@ -84,10 +88,15 @@ export class Replays extends Context.Service<
       readonly body: ArrayBuffer
       readonly head: Omit<TReplay, 'name'>
     }) => Effect.Effect<void, ErrorReplays>
-    /** A page of the list, newest first, from where the last page stopped: `size` rows at most. */
+    /**
+     * A page of the list, newest first, from where the last page stopped: `size` rows at most —
+     * with a filter (v0.4.0), only visits whose story says it, read through at most
+     * {@link SCAN_MOST} heads a page, so a page may hold fewer with a cursor to go on from.
+     */
     readonly list: (
       cursor: string | null,
       size?: number,
+      filter?: TStoryFilter,
     ) => Effect.Effect<TReplayList, ErrorReplays>
     /** One replay's row and the numbers of its chunks, in order. */
     readonly open: (name: string) => Effect.Effect<TReplayOpened, ErrorReplays>
@@ -152,11 +161,14 @@ const make = (bucket: TReplayBucket): Replays['Service'] => {
       )
     }),
 
-    list: Effect.fn('replays.list')(function* (cursor, size = LIST_PAGE) {
+    list: Effect.fn('replays.list')(function* (cursor, size = LIST_PAGE, filter) {
       const replays: Array<TReplay> = []
       let at: string | undefined = cursor ?? undefined
+      let read = 0
+      if (filter !== undefined) yield* Effect.annotateCurrentSpan({ 'replay.filter': story_filter_said(filter) })
       // R2 may answer a listing that asks for metadata with fewer than it was
       // asked for, and say it is truncated: so ask again until the page is full.
+      // Never more than the page still needs, so the cursor never steps past a row a filter would keep.
       do {
         const page = yield* store('replays.list.heads', () =>
           bucket.list({
@@ -167,11 +179,12 @@ const make = (bucket: TReplayBucket): Replays['Service'] => {
           }),
         )
         for (const object of page.objects) {
+          read += 1
           const row = row_of(object.key, object.customMetadata)
-          if (Option.isSome(row)) replays.push(row.value)
+          if (Option.isSome(row) && (filter === undefined || story_matches(row.value.story, filter))) replays.push(row.value)
         }
         at = page.truncated ? page.cursor : undefined
-      } while (at !== undefined && replays.length < size)
+      } while (at !== undefined && replays.length < size && read < SCAN_MOST)
       return { replays, cursor: at ?? null }
     }),
 

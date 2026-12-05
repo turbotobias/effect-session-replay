@@ -46,6 +46,8 @@ a core release before it is a product's bump.
 | `replay-core/player` | The player's model: a visit's chunks as one log, its span, its parts, a part's state at a moment, the moments on its line, the stage (window, page, scroll, pointer, presses, hidden), the build notice, the clock | Plain functions (R1) |
 | `replay-core/record-dom` | The DOM recorder (v0.2.0): a page recorded as rrweb's events, on the same gate, visit, transport and head; masked, held until a person's touch, sent in chunks, stopped at 2 h or a 410 | `Effect.fn` on every send, `Scope`; no Schema, no `HttpClient` |
 | `replay-core/player-dom` | The DOM player's model (v0.2.0): chunks to events, the line, where a live follow starts, what was kept back drawn as kept back | Plain functions, one `Effect.fn` (unzip) |
+| `replay-core/story` | A visit's story (v0.4.0): its marks (our errors, requests failed or slow, rage and dead taps, loads, the product's steps), the collector every recorder runs, the summary a list filters by, and what a console says of them | Plain functions, no Schema |
+| `replay-core/say` | What a product's page says of itself (v0.4.0): `say_step`, `say_problem`, `hear_early` | Plain, a few hundred bytes |
 | `replay-core/seams` | The seams below, each a service with the core's default where one is safe | `Context.Service`, `Context.Reference` |
 | `replay-core/conformance` | The suite a product runs against its own seams | Effect |
 | `replay-core/testing` | A bucket in memory, a sample product's seams | Layers |
@@ -114,6 +116,7 @@ A product implements the core by providing Layers; the compiler names whatever i
 | `ReplayShare` | **Which visit the DOM recorder records** (v0.2.0): its own, the product's by its id (a reader who ticked "share my visit"), or none; and when the product changes its mind | `Context.Reference`, default its own | — (Keawloon: the chat's box) |
 | `ReplayMask` | **What a DOM recording never shows:** the reader's own details (`personal`), the parts left out (`blocked`), the keys cut from each chunk's JSON (`cut`) | `Context.Reference`, default `[data-replay-mask]`, `[data-replay-block]`, nothing cut | — |
 | `ReplayTags` | **What the tab tells beside its head**: whose visit, its language | `Context.Reference`, default none | — |
+| `ReplayStory` | **A visit's story** (v0.4.0): whether its recorders collect it, and how a request's path is cut | `Context.Reference`, default on, `cut_path` | — (Keawloon: its `cutPath`) |
 | `ReplayVisits` | **The product's say over each chunk at its Worker**: before it is kept (`over` answers 410 and the tab stops), after, which tags the store keeps, and a visit a tab forgot | `Context.Reference`, default keeps all | — (Keawloon: its `visit` rows, its caps, its robots) |
 
 What the core reads off the request — the browser, the device, the country and town, the network — is the core's
@@ -319,6 +322,53 @@ the console or the admin. Its privacy notice says what is recorded and for how l
   English (`ReplayMarksWords` from its dictionaries).
 - `test/replay-core.test.ts`: `conformance_marks` through its whole router (a registry made from its migrations, a
   bucket in memory), and `untouched`.
+
+## A visit's story (v0.4.0)
+
+The owner asked (2026-12-06) what would make a replay most useful to collect and to play. A recording shows *what* a
+guest saw; it does not say *where it went wrong*, and a console with a hundred visits has no way to find the ones that
+did. So every recorder now collects a visit's **story** beside its format, and every player puts it on its line.
+
+**What is collected** (`replay-core/story`, plain, no Schema), each a mark at its moment:
+
+| Mark | When | What it keeps |
+| --- | --- | --- |
+| `error` | a script **of ours** throws (by its file, or by its stack for a promise nobody caught), or the product says it caught one (`say_problem`) | the message (emails and long numbers masked), `path:line:column` |
+| `request` | a request to **our own site** fails (≥ 400, or no answer) or takes 3 s or more | method, path with keys cut (`cut_path`, or the product's `ReplayStory.cut`), status, ms — never the query, never a body |
+| `rage` | 3 taps or more on one spot within a second | where |
+| `dead` | a tap on something that looks tappable (a link, a button, a pointer cursor) after which, for a second, nothing changed: no change to the page, no new page, no request, no scroll, no focus moved | where, the tag, a few words of the page's (never a field's, nor what the product masks) |
+| `load` | the page loaded | path, ms to its load event |
+| `step` | the product's own step (`say_step('deposit-asked')`, `replay-core/say`) | its name: the product's word, never a guest's |
+
+Another site's script, a browser extension, a request elsewhere, an aborted request and the recorder's own sends are
+never marks. At most 120 marks a page and the same error three times; past either a mark is only counted.
+
+**How each format keeps it**, so a player that does not know a mark leaves it out, never the chunk:
+
+- **rrweb**: a custom event, `{ tag: 'story', payload: mark }` (`STORY_TAG`);
+- **the log**: a side sample, `{ _tag: 'Story', at, mark }`, beside Effect UI's log. `log_chunk_of` reads a chunk's
+  side samples one by one, so the next new sample never drops a chunk;
+- **`tt1`**: the marks' own kinds, `error`, `request`, `dead`, `load`, `step`; rage is the clicks' own, counted from
+  them as the tally always has, so older visits have theirs too.
+
+**The summary**: each recorder counts the visit's marks (`story_counted`) into `TStorySummary` — errors, requests
+failed and slow, rage, dead taps, the slowest load, the steps reached in order — and sends it with every chunk: on the
+head (`ReplayHead.story`) for the log and rrweb, in the address (`MarksSummary.story`) for `tt1`. The newest chunk kept
+says the whole visit so far. A product keeps it where its list is: the core's store has it on the head (Pace), a
+product with its own rows keeps it there (`ReplayVisits.kept`, `ReplayMarksVisits.kept`).
+
+**What a console makes of it** (`replay-core/story`'s model, and each player's reader: `story_of_log`, `story_of_dom`,
+`story_of_marks`): the marks on the line in the player's own clock, each said in the console's words
+(`story_said`, `STORY_WORDS_EN`, the product's step names), `first_problem` and `next_problem` to skip to, and the
+list's filters (`TStoryFilter`: had a problem, an error, a request failed or slow, rage, a dead tap, reached a step,
+left at a step), in an address as `?story=problem`, `?story=reached:booked`, `?story=left:deposit-asked`. The core's
+store filters its list by them (`Replays.list(cursor, size, filter)`, the watch wire's `story` query).
+
+**What it costs a guest's tab**, measured by `scripts/bench.mjs` (Chromium at a 4× slower CPU, one scripted visit of
+12 s with 40 taps, 13 requests and an error, 7 runs each, interleaved with v0.3.3's): about 6 ms more script over the
+whole visit for the DOM and the marks recorders, and 2.6–2.9 kB more gzipped code in each recorder's chunk. Listeners,
+not polling: one each for clicks and errors, `fetch` wrapped so the page gets the very promise it would have, and a
+`MutationObserver` that lives one second, only after a tap on something tappable.
 
 ## Rules for anyone changing the core
 

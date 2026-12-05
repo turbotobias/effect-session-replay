@@ -3,6 +3,46 @@
 Every change to the core gets a line here (DESIGN.md, "Rules for anyone changing the core"). The log only grows: a console on a newer
 core reads a visit an older one recorded. `adopt.mjs` prints what lies between a product's pin and the new one.
 
+## v0.4.0 — 2026-12-06 · A visit's story: what went wrong, on the line, and visits found by it
+
+Every recorder now collects a visit's **story** beside its format, and every player reads it back: our own script
+errors, a request to our site that failed or was slow (its path with keys cut, its status, its ms — never a body),
+rage taps (3+ within a second on one spot), dead taps (a tap on something tappable after which nothing changed for a
+second), each page's load time, and the product's own steps. Each visit's summary of them goes with every chunk, so a
+list can be filtered by what happened (DESIGN.md, "A visit's story").
+
+- **`replay-core/story`** (new): the marks, the collector, the summary (`TStorySummary`, `story_counted`), and the
+  console's model: `story_said` and `STORY_WORDS_EN`, `first_problem`, `next_problem`, the filters (`TStoryFilter`,
+  `story_filter_of`, `story_matches`, `problems_of`).
+- **`replay-core/say`** (new, a few hundred bytes): `say_step(name)`, `say_problem(what)`, and `hear_early()` for a
+  page's errors before its recorder has loaded. Said before the recorder listens, it waits in the tab.
+- **Each format keeps the marks**: rrweb a custom event (`story`); the log a `Story` side sample; `tt1` the kinds
+  `error`, `request`, `dead`, `load`, `step` (rage stays the clicks' own). A player that does not know one leaves it
+  out, never the chunk: `log_chunk_of` reads a log chunk's side samples one by one.
+- **The summary**: `ReplayHead.story` (rrweb, the log) and `MarksSummary.story` (`tt1`), both optional.
+- **Players**: `story_of_log` (`player`), `story_of_dom` (`player-dom`), `story_of_marks` (`player-marks`, rage
+  from the clicks, so visits before v0.4.0 have theirs).
+- **The store's list filters** by a visit's story: `Replays.list(cursor, size, filter)` and the watch wire's
+  `?story=` (`problem`, `error`, `failed`, `slow`, `rage`, `dead`, `reached:<step>`, `left:<step>`), reading through
+  at most 1,000 heads a page.
+- **`ReplayStory`** (new seam, default on): whether to collect, and how a request's path is cut (`cut_path`).
+- **What it costs a guest's tab** (`scripts/bench.mjs`, new; Chromium at 4× slower CPU, a 12 s scripted visit with 40
+  taps and 13 requests, interleaved with v0.3.3, median of 7): script time 31 → 37 ms for the DOM recorder and 57 →
+  63 ms for the marks recorder over the whole visit; each recorder's own code +2.6–2.9 kB gzipped (DOM 5.1 → 7.8 kB,
+  marks 6.8 → 9.7, log 6.7 → 9.5); bytes sent +13 % (the marks themselves).
+- **Tested** in happy-dom (`test/story.test.ts`: the collector, each recorder, each player, the store's filter) and in
+  Chromium with real taps (`test/play.test.ts`: our error and not another site's, the failed request, rage, a dead tap
+  and not a live one, the step, the head's summary).
+
+**A product must:** nothing but the pin for its recorder to collect (on by default). To show it and find visits by it:
+
+- **Pace:** read chunks with `log_chunk_of`; draw `story_of_log` on the player's line with "Skip to the first
+  problem" (a new piece goes into `/design` first, D501); filter the list by `?story=`; say its steps with `say_step`.
+- **Keawloon:** give `ReplayStory` its `cutPath`; say its booking steps; keep `head.story` in its `visit` rows
+  (`ReplayVisits.kept`) beside its outcomes, and filter its list by them; draw `story_of_dom` on its players' lines.
+- **turbotobias, Setyang:** keep `address.s.story` in their `replays` rows (`ReplayMarksVisits.kept`) and filter by
+  it; draw `story_of_marks` on their players' lines.
+
 ## v0.3.3 — 2026-12-06 · A left-out frame holds nothing: no more white replays
 
 Keawloon's every visit played white from v0.2.0 on (29 of its 32 recorded visits on their first chunk alone). rrweb

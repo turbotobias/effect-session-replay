@@ -64,7 +64,11 @@ export const Text = (max: number) => Schema.String.check(Schema.isMaxLength(max)
  * - `link` — a link to another site;
  * - `chat`, `wrote` — opened the product's chat; wrote in it (never what);
  * - `copy` — copied: the words, unless out of a field;
- * - `depth` — how far down the page they have seen, in %.
+ * - `depth` — how far down the page they have seen, in %;
+ * - `error`, `request`, `dead`, `load`, `step` — the visit's story (v0.4.0, `replay-core/story`):
+ *   our own script's error, a request to our site failed or slow (its method, its path with keys
+ *   cut, its status, its ms — never its query or a body), a tap on what looked tappable and did
+ *   nothing, the page's load time, the product's own step. Rage is the clicks' own (`./tally.ts`).
  */
 export const MarkEvent = Schema.Union([
   Schema.Struct({ k: Schema.Literal('start'), t: Ms, format: Schema.Literal(MARKS_FORMAT) }),
@@ -87,6 +91,18 @@ export const MarkEvent = Schema.Union([
     path: Text(300),
     pct: Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 100 })),
   }),
+  Schema.Struct({ k: Schema.Literal('error'), t: Ms, what: Text(300), where: Text(200) }),
+  Schema.Struct({
+    k: Schema.Literal('request'),
+    t: Ms,
+    method: Text(10),
+    path: Text(200),
+    status: Schema.Number.check(Schema.isInt(), Schema.isBetween({ minimum: 0, maximum: 999 })),
+    ms: Size,
+  }),
+  Schema.Struct({ k: Schema.Literal('dead'), t: Ms, x: Px, y: Px, tag: Text(20), text: Text(60) }),
+  Schema.Struct({ k: Schema.Literal('load'), t: Ms, path: Text(200), ms: Size }),
+  Schema.Struct({ k: Schema.Literal('step'), t: Ms, name: Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9-]{0,39}$/)) }),
 ])
 export type TMarkEvent = typeof MarkEvent.Type
 export type TMarkOf<K extends TMarkEvent['k']> = Extract<TMarkEvent, { readonly k: K }>

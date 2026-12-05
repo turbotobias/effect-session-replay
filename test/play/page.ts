@@ -9,7 +9,9 @@ import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 
 import { censor_rules, censorer, drawn_problem, events_in, unzipped, type TDomEvent } from '../../src/player-dom'
+import { HEAD_HEADER } from '../../src/domain'
 import { start_dom_recording } from '../../src/record-dom'
+import { say_step } from '../../src/say'
 import { ReplayMask, ReplayShare, ReplayTags } from '../../src/seams'
 import { SAMPLE_MASK, sample_seams } from '../../src/testing/sample'
 
@@ -77,6 +79,7 @@ const play = (events: ReadonlyArray<TDomEvent>, drawing: TDrawing, moments: Read
 /** Record this page with the core's recorder and the sample's seams; what it sends, gathered. */
 const record = () => {
   const sent: Array<Promise<string>> = []
+  const heads: Array<string> = []
   const seams = Layer.mergeAll(
     sample_seams(),
     Layer.succeed(ReplayShare, { now: () => ({ _tag: 'Shared', id: 'f'.repeat(32), started: Date.now() }), heard: () => () => {} }),
@@ -91,6 +94,8 @@ const record = () => {
           build: 'play-test',
           person: () => true,
           fetch: async (_url, init) => {
+            const head = init.headers === undefined ? undefined : new Headers(init.headers).get(HEAD_HEADER)
+            if (head !== null && head !== undefined) heads.push(head)
             const body = init.body
             const bytes = body instanceof ArrayBuffer ? new Uint8Array(body) : body instanceof Uint8Array ? body : new Uint8Array(0)
             sent.push(Effect.runPromise(unzipped(bytes)))
@@ -105,7 +110,8 @@ const record = () => {
   return {
     flush: (leaving: boolean) => flush(leaving),
     events: async (): Promise<ReadonlyArray<TDomEvent>> => (await Promise.all(sent)).flatMap((text) => events_in(text)),
+    heads: (): ReadonlyArray<string> => heads,
   }
 }
 
-Object.assign(globalThis, { rp_play: play, rp_record: record })
+Object.assign(globalThis, { rp_play: play, rp_record: record, rp_say: say_step })

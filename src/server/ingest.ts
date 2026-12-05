@@ -58,6 +58,7 @@ import {
 } from '../domain/shape'
 import { choice_in } from '../gate'
 import { ReplayEvents, ReplayGate, ReplayVisits, type TChunkComing, type TReplayVisits } from '../seams'
+import { story_filter_of } from '../story/model'
 import { ErrorReplays, Replays } from './store'
 
 /** How far ahead of the Worker a tab's clock may say its visit started. */
@@ -247,11 +248,11 @@ export const forget_endpoint = HttpApiBuilder.endpoint(ReplayApi, 'ingest', 'for
 
 /* ── Watch ───────────────────────────────────────────────────────────────── */
 
-/** A page of the replays, newest first; `cursor` from the page before. */
+/** A page of the replays, newest first; `cursor` from the page before; `story` a filter (v0.4.0), one that is not none. */
 export const list_endpoint = HttpApiBuilder.endpoint(ReplayApi, 'watch', 'list', ({ query }) =>
   Effect.gen(function* () {
     const replays = yield* Replays
-    return yield* replays.list(query.cursor ?? null)
+    return yield* replays.list(query.cursor ?? null, undefined, story_filter_of(query.story))
   }).pipe(Effect.mapError(() => new ReplayUnavailable()), Effect.withSpan('replay.watch.list', { kind: 'server' })),
 )
 

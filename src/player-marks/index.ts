@@ -24,6 +24,8 @@ import { events_of, type TMarkEvent, type TMarkOf } from '../marks/format'
 import { new_tally, rrweb_time, tally_rrweb, type TMarksMoment, type TMarksPage } from '../marks/tally'
 import type { TMarksSummary } from '../marks/visit'
 import { MARKS_WORDS_EN, type TMarksWords } from '../seams'
+import { RAGE_MS, RAGE_PX, RAGE_TAPS, type TStoryMark } from '../story/mark'
+import { story_moments, type TStoryMoment } from '../story/model'
 
 /** A gap longer than this, with skipping on, is jumped over. */
 export const SKIP_MS = 3000
@@ -254,4 +256,45 @@ export const moment_said = (moment: TMarksMoment, words: TMarksWords = MARKS_WOR
     case 'rage':
       return words.rage
   }
+}
+
+/* ── The visit's story (v0.4.0) ──────────────────────────────────────────── */
+
+/**
+ * The visit's story on its line: the marks' own kinds (`error`, `request`, `dead`, `load`,
+ * `step`), and rage from the clicks themselves — as the tally counts it, so a visit from before
+ * v0.4.0 has its rage too — each at its `t`, the marks player's clock.
+ */
+export const story_of_marks = (events: ReadonlyArray<TMarkEvent>): ReadonlyArray<TStoryMoment> => {
+  const marks: Array<{ readonly at: number; readonly mark: TStoryMark }> = []
+  let recent: Array<readonly [number, number, number]> = []
+  for (const event of events) {
+    const at = event.t
+    switch (event.k) {
+      case 'error':
+        marks.push({ at, mark: { k: 'error', at, what: event.what, where: event.where } })
+        break
+      case 'request':
+        marks.push({ at, mark: { k: 'request', at, method: event.method, path: event.path, status: event.status, ms: event.ms } })
+        break
+      case 'dead':
+        marks.push({ at, mark: { k: 'dead', at, x: event.x, y: event.y, tag: event.tag, text: event.text } })
+        break
+      case 'load':
+        marks.push({ at, mark: { k: 'load', at, path: event.path, ms: event.ms } })
+        break
+      case 'step':
+        marks.push({ at, mark: { k: 'step', at, name: event.name } })
+        break
+      case 'click': {
+        recent = recent.filter(([when, x, y]) => at - when < RAGE_MS && Math.hypot(x - event.x, y - event.y) < RAGE_PX)
+        recent.push([at, event.x, event.y])
+        if (recent.length === RAGE_TAPS) marks.push({ at, mark: { k: 'rage', at, x: event.x, y: event.y } })
+        break
+      }
+      default:
+        break
+    }
+  }
+  return story_moments(marks)
 }

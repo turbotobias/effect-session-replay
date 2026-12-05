@@ -22,6 +22,7 @@
  */
 import { filled, stand_ins, type TLogChunk, type TSide } from '../domain/log'
 import { WORDS_EN, type TReplayWords } from '../seams'
+import { story_moments, type TStoryMoment } from '../story/model'
 
 /** A visit's log, every chunk's frames and samples in order, and the build that recorded it. */
 export type TVisitLog = {
@@ -262,3 +263,10 @@ export const play_said = (
   total: number,
   words: TReplayWords = WORDS_EN,
 ): string => (playing ? words.pause : time >= total && total > 0 ? words.play_again : words.play)
+
+/**
+ * The visit's story on its line (v0.4.0): each mark sampled beside the log (`Story`), at its
+ * moment, in the log's own clock (ms since 1970, as `span_of`). A visit from before has none.
+ */
+export const story_of_log = (log: TVisitLog): ReadonlyArray<TStoryMoment> =>
+  story_moments(log.side.flatMap((item) => (item._tag === 'Story' ? [{ at: item.at, mark: item.mark }] : [])))

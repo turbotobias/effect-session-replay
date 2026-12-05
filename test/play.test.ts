@@ -20,6 +20,8 @@ import type { Browser, Page } from 'playwright-core'
 import { afterAll, assert, beforeAll, describe, it } from 'vitest'
 
 import type { TDomEvent } from '../src/domain/dom'
+import { story_of_dom } from '../src/player-dom'
+import { summary_of } from '../src/story'
 import { FRAME_VISIT } from './fixtures/frame'
 import type { TDrawing, TDrawn } from './play/page'
 
@@ -137,6 +139,83 @@ describe('a visit played in Chromium', () => {
       assert.isNull(drawn.problem, `at ${drawn.at} ms`)
       assert.include(drawn.text, 'Hello')
     }
+    await page.close()
+  }, 30_000)
+
+  it('keeps a visit’s story (v0.4.0): real taps, our own error, a failed request, a step — and nothing else’s', async () => {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+    const STORY_PAGE = `<!doctype html><html><head><meta charset="utf-8"></head><body>
+<h1>Book a table</h1>
+<button id="dead" style="padding:30px">Pay now</button>
+<button id="boom" style="padding:30px">Confirm</button>
+<button id="live" style="padding:30px">Next</button>
+<p id="out"></p>
+<script src="/app.js"></script>
+<script src="https://ads.example/tag.js"></script>
+</body></html>`
+    await page.route(`${ORIGIN}/**`, (route) => {
+      const path = new URL(route.request().url()).pathname
+      if (path === '/app.js')
+        return route.fulfill({
+          status: 200,
+          contentType: 'text/javascript',
+          body: `document.getElementById('boom').addEventListener('click', () => { throw new Error('the booking broke') })
+document.getElementById('live').addEventListener('click', () => { document.getElementById('out').textContent = 'next' })`,
+        })
+      if (path === '/api/book') return route.fulfill({ status: 502, body: 'down' })
+      return route.fulfill({ status: 200, contentType: 'text/html', body: STORY_PAGE })
+    })
+    await page.route('https://ads.example/**', (route) =>
+      route.fulfill({ status: 200, contentType: 'text/javascript', body: `setTimeout(() => { throw new Error('not ours') })` }),
+    )
+    await page.goto(`${ORIGIN}/book`)
+    await page.addScriptTag({ content: script })
+    await page.evaluate(() => Reflect.set(globalThis, 'rp_recording', (Reflect.get(globalThis, 'rp_record') as () => unknown)()))
+    await page.waitForTimeout(100)
+    const centre = async (selector: string) => {
+      const box = (await page.locator(selector).boundingBox()) ?? assert.fail(selector)
+      return [box.x + box.width / 2, box.y + box.height / 2] as const
+    }
+    const [dx, dy] = await centre('#dead')
+    for (let i = 0; i < 3; i += 1) await page.mouse.click(dx, dy, { delay: 20 })
+    // Any change to the page within its second is a reaction, whatever made it: a dead tap is watched alone.
+    await page.waitForTimeout(1_200)
+    await page.mouse.click(...(await centre('#boom')))
+    await page.mouse.click(...(await centre('#live')))
+    await page.evaluate(() => fetch('/api/book', { method: 'POST' }).then((response) => response.status))
+    await page.evaluate(() => (Reflect.get(globalThis, 'rp_say') as (name: string) => void)('deposit-asked'))
+    await page.waitForTimeout(1_300)
+    const { events, heads } = await page.evaluate(async () => {
+      const recording = Reflect.get(globalThis, 'rp_recording') as {
+        flush: (leaving: boolean) => void
+        events: () => Promise<unknown>
+        heads: () => ReadonlyArray<string>
+      }
+      recording.flush(false)
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      return { events: await recording.events(), heads: recording.heads() }
+    })
+    const story = story_of_dom(events as ReadonlyArray<TDomEvent>)
+    const said = story.map(({ mark }) =>
+      mark.k === 'error'
+        ? `error ${mark.what} ${mark.where.replace(/:\d+:\d+$/, '')}`
+        : mark.k === 'request'
+          ? `request ${mark.method} ${mark.path} ${mark.status}`
+          : mark.k === 'dead'
+            ? `dead ${mark.text}`
+            : mark.k === 'step'
+              ? `step ${mark.name}`
+              : mark.k,
+    )
+    for (const expected of ['rage', 'dead Pay now', 'error Uncaught Error: the booking broke /app.js', 'request POST /api/book 502', 'step deposit-asked'])
+      assert.include(said, expected, said.join(' | '))
+    assert.isFalse(said.some((line) => line.includes('not ours')), said.join(' | '))
+    assert.isFalse(said.some((line) => line.includes('Next')), 'a tap that changed the page is not dead')
+    assert.isTrue(story.find((moment) => moment.mark.k === 'rage')?.problem)
+    const head = JSON.parse(heads.at(-1) ?? assert.fail('no head')) as unknown
+    const summary = summary_of(typeof head === 'object' && head !== null ? Reflect.get(head, 'story') : undefined)
+    assert.deepInclude(summary, { errors: 1, failed: 1, rage: 1, steps: ['deposit-asked'] })
+    assert.isAtLeast(summary?.dead ?? 0, 1)
     await page.close()
   }, 30_000)
 })

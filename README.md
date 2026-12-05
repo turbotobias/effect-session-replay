@@ -10,13 +10,14 @@ typed seams. It never edits the core.
 **Read [DESIGN.md](DESIGN.md) first.** It covers what the core owns, the log and its versions, the seams,
 conformance, how a product adopts it, and how a change reaches every product.
 
-Status (2026-12-05): **v0.3.2** ([CHANGES.md](CHANGES.md)). Pace records the log; Keawloon records the rrweb format
+Status (2026-12-06): **v0.4.0** ([CHANGES.md](CHANGES.md)). Pace records the log; Keawloon records the rrweb format
 into its D1; turbotobias.com and Setyang record marks (`tt1`). `products.json` lists them, and what Desk waits for.
 
 ```bash
 pnpm install && pnpm check && pnpm test                       # types, every test (the sample product's conformance too)
 node scripts/adopt.mjs 0.2.0 ../pace                          # move a product's pin, check its peers, run its conformance
 node scripts/release.mjs 0.2.0                                # a release, tagged only when every product is green
+node scripts/bench.mjs --base ../replay-core                  # what recording costs a guest's tab, against another checkout
 ```
 
 ```ts
@@ -27,4 +28,6 @@ import { moments_of, stage_at } from 'replay-core/player' // the console: the vi
 import { record_page } from 'replay-core/record-dom'     // a page that is not an Effect UI app: rrweb's events
 import { censorer } from 'replay-core/player-dom'        // its console: events as rrweb's Replayer should draw them
 import { conformance } from 'replay-core/conformance'    // a product's test, over its own seams
+import { say_step } from 'replay-core/say'               // any page: a step of the product's own, for the visit's story
+import { first_problem } from 'replay-core/story'        // a console: what went wrong in a visit, and lists filtered by it
 ```

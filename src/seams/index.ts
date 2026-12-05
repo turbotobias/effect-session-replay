@@ -12,6 +12,7 @@ import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 
 import type { TReplayHead, TReplayTags, TReplayWhere } from '../domain/shape'
+import { cut_path } from '../story/mark'
 
 /** The page's address, as `ReplayPages`' default reads it: said here, so a Worker's types (no DOM) read the seams too. */
 declare const location: { readonly pathname: string }
@@ -334,6 +335,20 @@ export const replay_visits = (given: Partial<TReplayVisits>): TReplayVisits => (
   kept: given.kept ?? (() => Effect.void),
   stored: given.stored ?? ((tags) => tags),
   forgotten: given.forgotten ?? (() => Effect.void),
+})
+
+/* ── A visit's story (v0.4.0) ────────────────────────────────────────────── */
+
+/**
+ * What the product says of its visits' stories (`replay-core/story`): whether its recorders
+ * collect them (`on`, yes by default), and how a request's path is cut before it is kept (`cut`;
+ * the core's `cut_path` by default, which cuts every part that looks like a key). A product whose
+ * paths carry a key the core would not see gives its own (Keawloon: a booking's token).
+ */
+export type TStorySeam = { readonly on: boolean; readonly cut: (path: string) => string }
+
+export const ReplayStory = /* @__PURE__ */ Context.Reference<TStorySeam>('replay-core/ReplayStory', {
+  defaultValue: () => ({ on: true, cut: cut_path }),
 })
 
 /** What a DOM player draws in words (`../domain/dom`). */

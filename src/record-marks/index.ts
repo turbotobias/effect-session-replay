@@ -39,7 +39,10 @@ import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http'
 import { MARKS_FORMAT, MARKS_MAX_CHUNKS, MAX_RECORDING_MS, type TMarkEvent } from '../marks/format'
 import { MarksTallyState, new_tally, type TMarksTally } from '../marks/tally'
 import { marks_path, type MarksClient } from '../marks/visit'
-import { ReplayMarksBlocks, ReplayPages, ReplayMarksTags, ReplayTransport } from '../seams'
+import { StorySummary } from '../domain/story'
+import { ReplayMarksBlocks, ReplayPages, ReplayMarksTags, ReplayStory, ReplayTransport } from '../seams'
+import { collect_story, type TStoryCollector } from '../story/collect'
+import { STORY_NONE, story_counted, type TStoryMark } from '../story/mark'
 
 /** A chunk goes up every 5 seconds, or sooner if it grows. */
 export const MARKS_FLUSH_MS = 5000
@@ -75,6 +78,8 @@ export const MarksVisit = Schema.Struct({
   openedChat: Schema.Boolean,
   wrote: Schema.Boolean,
   stopped: Schema.Boolean,
+  /** What the visit's story says so far (v0.4.0): a visit kept by an older recorder has none yet. */
+  story: Schema.optionalKey(StorySummary),
 })
 export type TMarksVisit = typeof MarksVisit.Type
 
@@ -231,6 +236,7 @@ export const start_marks = Effect.fn('replay.marks.start')(function* (options: T
   const pages = yield* ReplayPages
   const blocks = yield* ReplayMarksBlocks
   const tags = yield* ReplayMarksTags
+  const story = yield* ReplayStory
   const tab = options.tab ?? marks_tab(pages.here)
   const key = options.visit_key ?? MARKS_VISIT_KEY
   const { window: win, document: doc } = tab
@@ -308,6 +314,34 @@ export const start_marks = Effect.fn('replay.marks.start')(function* (options: T
     push({ k: 'wrote', t: now() })
   }
 
+  /** What they did so far, with the story's summary: its rage is the tally's, counted from the clicks. */
+  const summary_now = () => {
+    const said = tally.summary()
+    return { ...said, story: { ...(visit.story ?? STORY_NONE), rage: Math.min(100_000, said.rage) } }
+  }
+
+  /** A mark of the visit's story (v0.4.0): counted, and kept as the marks' own kind. */
+  const story_mark = (mark: TStoryMark, kept: boolean) => {
+    if (!recording) return
+    visit = { ...visit, story: story_counted(visit.story ?? STORY_NONE, mark) }
+    if (!kept) return
+    const t = Math.max(0, mark.at - visit.startedAt)
+    switch (mark.k) {
+      case 'error':
+        return push({ k: 'error', t, what: mark.what, where: mark.where })
+      case 'request':
+        return push({ k: 'request', t, method: mark.method, path: mark.path, status: mark.status, ms: mark.ms })
+      case 'dead':
+        return push({ k: 'dead', t, x: mark.x, y: mark.y, tag: mark.tag, text: mark.text })
+      case 'load':
+        return push({ k: 'load', t, path: mark.path, ms: mark.ms })
+      case 'step':
+        return push({ k: 'step', t, name: mark.name })
+      case 'rage':
+        return
+    }
+  }
+
   const chunk_url = () => {
     const last = events.at(-1)?.t ?? now()
     const query = new URLSearchParams({
@@ -315,7 +349,7 @@ export const start_marks = Effect.fn('replay.marks.start')(function* (options: T
       seq: String(visit.seq),
       d: String(Math.round(last)),
       paths: paths.join(','),
-      s: JSON.stringify(tally.summary()),
+      s: JSON.stringify(summary_now()),
       f: MARKS_FORMAT,
     })
     if (visit.seq === 0) {
@@ -488,10 +522,14 @@ export const start_marks = Effect.fn('replay.marks.start')(function* (options: T
     unlisten.push(() => win.removeEventListener(chat_opened, mark_chat))
   }
 
+  const unnamed_story = blocks.chat === null ? blocks.unnamed : `${blocks.unnamed}, ${blocks.chat.within}`
+  let collector: TStoryCollector | null = null
+
   /** At 30 minutes, or as many chunks as the Worker takes: the rest of the visit is not recorded. */
   const stop = () => {
     if (!recording) return
     mark_depth()
+    collector?.stop()
     recording = false
     clearInterval(timer)
     for (const off of unlisten.splice(0)) off()
@@ -502,6 +540,18 @@ export const start_marks = Effect.fn('replay.marks.start')(function* (options: T
   }
 
   opened()
+  // After the page's first events: what the page said and its load come after `start` and `page`.
+  if (story.on)
+    collector = collect_story({
+      win,
+      now: tab.now,
+      path: tab.path,
+      own: [marks_path(base)],
+      unnamed: unnamed_story,
+      cut: story.cut,
+      rage: false,
+      emit: story_mark,
+    })
   return {
     id: () => visit.id,
     pending: () => events.length,
