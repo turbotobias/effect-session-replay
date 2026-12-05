@@ -163,7 +163,7 @@ none of them drew a visit. Three things stand against it now:
 ## How a product uses it
 
 ```
-replay-core/                github.com/turbotobias/replay-core (private)
+replay-core/                github.com/turbotobias/replay-core (public, Apache-2.0)
   package.json              one TS package; effect and @effect/ui as exact peer dependencies; subpath exports
   src/domain gate record api server player seams conformance testing
   products.json             every product on the core, and what each other one waits for

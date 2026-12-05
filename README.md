@@ -1,33 +1,164 @@
 # replay-core
 
-One session replay for Pace, Keawloon, Setyang and Desk. It records a reader's visit in one of two formats: as
-`@effect/ui`'s message log (each update with its Model and what changed, plus the pointer, presses, the window and the
-scroll), played back as each part's state over time; or, for a page that is not an Effect UI app, as rrweb's events
-(v0.2.0), masked in the tab and played back as the page. A product's Worker keeps the visit in its bucket or its own
-database. It is written in Effect 4. A product pins a version and adds its gate, sign-in, storage, address, pages and words through
-typed seams. It never edits the core.
+Session replay built as [Effect](https://effect.website) services. Record a visit in the tab, keep it in your own
+bucket, and play it back in your own console. Each visit carries a **story**: failed requests, script errors and rage
+taps, marked at the moment they happened. Every player also **checks its own drawing**, and tells you when a replay
+came out white.
 
-**Read [DESIGN.md](DESIGN.md) first.** It covers what the core owns, the log and its versions, the seams,
-conformance, how a product adopts it, and how a change reaches every product.
+![A booking page on the left, its replay a moment behind on the right, and the visit's story below: load, POST /api/book · 500, error, rage tap](docs/replay.gif)
 
-Status (2026-12-06): **v0.4.0** ([CHANGES.md](CHANGES.md)). Pace records the log; Keawloon records the rrweb format
-into its D1; turbotobias.com and Setyang record marks (`tt1`). `products.json` lists them, and what Desk waits for.
+`effect@4.1.5` · TypeScript source with no build step · Apache-2.0 · **v0.5.1** · runs in production for four
+products, in three formats
 
-```bash
-pnpm install && pnpm check && pnpm test                       # types, every test (the sample product's conformance too)
-node scripts/adopt.mjs 0.2.0 ../pace                          # move a product's pin, check its peers, run its conformance
-node scripts/release.mjs 0.2.0                                # a release, tagged only when every product is green
-node scripts/bench.mjs --base ../replay-core                  # what recording costs a guest's tab, against another checkout
+## Why Effect
+
+- **Every product decision is a seam, and every seam is a service.** You implement the core by providing Layers, and
+  the compiler names whatever is missing: `record_page()` is an `Effect<never, never, ReplayTransport | ReplayPages |
+  ReplayGate>` until you give it those three.
+- **Every boundary is a span.** The send, the unzip, the store, the ingest and the drawn report are each an
+  `Effect.fn`, so a visit shows up in your traces without extra code.
+- **The wire is `HttpApi` and `Schema`.** The `ingest` and `watch` groups use typed endpoints, failures are
+  `Schema.TaggedError`s with HTTP statuses, and chunks are versioned Schemas that only grow. Mount the groups with
+  `HttpApiBuilder`, or use the ready routes with `HttpRouter`.
+- **Conformance runs on your Layers.** `replay-core/conformance` runs the core's promises through your own gate,
+  bucket and words in your own tests. `untouched` fails if your installed copy differs from the release by a byte.
+- **Plain code where it must be.** The gate runs on every first page load, so it is a few hundred bytes of plain
+  functions, with no Effect runtime and no Schema. The players' models are total, synchronous functions.
+
+## Three formats, one store
+
+| Format | Records | Recorder → player model | For |
+| --- | --- | --- | --- |
+| `eui-log` | An `@effect/ui` app's message log: states, not pixels | `record` → `player` | Apps built on Effect UI |
+| DOM | Any page, as rrweb events, every field masked | `record-dom` → `player-dom` | Everything else |
+| marks (`tt1`) | Pointer, scroll and taps; the page itself is drawn from your site | `record-marks` → `player-marks` | Static sites |
+
+All three share the gate, the visit, the transport, the head, the story and the store.
+
+## Install
+
+```jsonc
+// package.json: pin a release tag. The lockfile pins its commit.
+"replay-core": "github:turbotobias/replay-core#v0.5.1",
+"effect": "4.1.5",            // exact peer
+"@rrweb/record": "2.1.7"      // exact, only for the DOM format (or @effect/ui for eui-log)
 ```
+
+There is no build step and no install script. Imports carry no file extension, so your `tsc` checks the core as your
+own source.
+
+## Wire it in four parts
+
+**1 · In the tab** ([`examples/tab.ts`](examples/tab.ts)): the gate decides first, and only then is the recorder fetched.
 
 ```ts
-import { not_recorded } from 'replay-core/gate'          // first load: never imports Effect
-import { recorded } from 'replay-core/record'            // the browser: the recorder, after the gate said yes
-import { chunk_route, Replays } from 'replay-core/server' // the Worker: ingest, the console's routes, the store
-import { moments_of, stage_at } from 'replay-core/player' // the console: the visit as states over time
-import { record_page } from 'replay-core/record-dom'     // a page that is not an Effect UI app: rrweb's events
-import { censorer } from 'replay-core/player-dom'        // its console: events as rrweb's Replayer should draw them
-import { conformance } from 'replay-core/conformance'    // a product's test, over its own seams
-import { say_step } from 'replay-core/say'               // any page: a step of the product's own, for the visit's story
-import { first_problem } from 'replay-core/story'        // a console: what went wrong in a visit, and lists filtered by it
+const RULES: TGateRules = { cookie: 'shop_replay', private: /^\/(account|checkout)/ }
+const seams = Layer.mergeAll(
+  ReplayGate.layer({ cookie: RULES.cookie }),
+  ReplayPages.layer({ private: RULES.private }),
+  ReplayTransport.layer('/api'),
+)
+if (not_recorded(tab_now(), RULES) === null) {
+  const { record_page } = await import('replay-core/record-dom')
+  Effect.runFork(record_page({ build: 'shop@2026-12-06' }).pipe(Effect.provide(seams)))
+}
 ```
+
+**2 · At the Worker** ([`examples/worker.ts`](examples/worker.ts)): the ingest a tab sends to, and the watch routes a
+console reads, behind your own sign-in.
+
+```ts
+const seams = Layer.mergeAll(
+  Replays.layer.pipe(Layer.provideMerge(ReplayStorage.layer(env.REPLAYS))), // R2, or sql_storage over a SqlClient
+  ReplayGate.layer({ cookie: 'shop_replay', admits: rate_limit }),
+  signed_in(console_key), // your ReplayWatcher: an HttpApiMiddleware
+)
+HttpRouter.addAll([
+  HttpRouter.route('POST', '/api/replay/:id/:seq([0-9]+)', chunk_route.pipe(Effect.provide(seams))),
+  HttpRouter.route('GET', '/api/admin/replays', list_route.pipe(Effect.provide(seams))),
+  // forget, open, a chunk, drawn: the whole list is in examples/worker.ts
+])
+```
+
+**3 · In the console:** read a visit with the format's player model (`events_in`, `censorer`, `story_of_dom`, …), draw
+it with your own components, and say it in your own `ReplayWords`. The core ships the model, never a UI.
+
+**4 · In your tests:** `assert.deepStrictEqual(failures(yield* conformance(PRODUCT)), [])`, plus
+`untouched({ package_dir })`. [`src/testing/door.ts`](src/testing/door.ts) is a complete sample product, and
+[`test/door.test.ts`](test/door.test.ts) runs conformance on it.
+
+## The seams
+
+| Service | What you decide | Default |
+| --- | --- | --- |
+| `ReplayGate` | Your opt-out cookie, and how much an address may send (`admits`) | Required |
+| `ReplayPages` | Where the tab is, which pages are never recorded, what the console calls a page | Required |
+| `ReplayTransport` | The ingest's base path | Required |
+| `ReplayStorage` | Where replays are kept: an R2 binding, or your SQL (`sql_storage`) | Required at the Worker |
+| `ReplayWatcher` | Who may watch: your console's sign-in (`HttpApiMiddleware`) | Required at the Worker |
+| `ReplayMask` | What a DOM recording never shows | `[data-replay-mask]`, `[data-replay-block]` |
+| `ReplayStory` | Whether the story is collected, and how a request path is cut | On |
+| `ReplayVisits` | Your say over each chunk: keep it, or `over` (410, and the tab stops) | Keep all |
+| `ReplayShare` | Which visit the DOM recorder records: its own, one a reader shared, or none | Its own |
+| `ReplayEvents` · `ReplayIdentity` · `ReplayTags` · `ReplayWords` | A visit begun · who is signed in · tags on the head · the player's words, per language | No-op / English |
+
+Each seam is a `Context.Service` (required) or a `Context.Reference` (with a safe default). The table in
+[DESIGN.md](DESIGN.md#the-seams-as-services) gives the full contract of each.
+
+## A visit's story
+
+Every recorder collects the same marks beside its format: our script's errors, requests to your site that failed or
+were slow, rage taps (three within a second), dead taps (a tap on something tappable that changed nothing), page
+loads, and your own steps (`say_step('paid')`, `say_problem(what)` from `replay-core/say`). The head counts them, so a
+console can list "visits with a failed request" without opening any.
+
+## When a replay draws nothing, it says so
+
+![The replay goes white mid-visit; the player names the problem, drawn_problem → 'blank', and tells the site](docs/white.gif)
+
+Each player checks what it drew against the visit: `drawn_problem` (DOM), `marks_drawn_problem` and `log_problem`.
+It then reports to your watch routes with `tell_drawn` (`POST …/replays/:name/drawn`), and the store keeps the report.
+`scripts/probe.mjs` records and plays one real visit in each product every night, through production, and pages a
+person if any player drew nothing.
+
+## Privacy, by construction
+
+- **Not recorded at all:** machines, readers who sent GPC or DNT, your private pages, and your own browser (the cookie).
+- **What is typed is always masked** (`maskAllInputs`), and blocked parts are left out of the recording entirely.
+  `Schema.Redacted` fields leave the tab as `{ "~redacted": true }`.
+- **Your own bucket**, never a public one. Thirty days, by a lifecycle rule or `Replays.sweep`.
+- **The core never stores a postal code or coordinates.** It reads the browser, the device, the country and the
+  town (`where_of`).
+
+## Subpaths
+
+`domain` `gate` `seams` `api` `server` · `record` `player` (eui-log) · `record-dom` `player-dom` · `marks`
+`record-marks` `player-marks` `server-marks` · `story` `say` `health` · `conformance` `conformance-marks` `untouched`
+`testing` (a bucket in memory and a sample product's seams). [DESIGN.md](DESIGN.md#what-the-core-owns) says what each
+one owns.
+
+## For agents
+
+1. Read [`examples/`](examples) first: both files type-check with the core (`pnpm check`). Then read
+   [DESIGN.md](DESIGN.md) for the why, and [CHANGES.md](CHANGES.md) for what each version asks of a product.
+2. **Never write an Effect API from memory.** Use `node_modules/effect/AGENTS.md`, `ai-docs/src/` and
+   `dist/*.d.ts`.
+3. If something can fail, block or touch the outside world, it is an Effect with a named `Effect.fn` span. If it is
+   total and synchronous, it stays a plain function.
+4. **Nothing of a product goes in the core.** If a product needs something, add a seam with a default. A product
+   never edits its pinned copy.
+5. The log and the wire only grow: a console on a newer core must read what an older one recorded.
+
+## Develop
+
+```bash
+pnpm install
+pnpm check                      # tsc over src, tests, examples and scripts, then the Worker's view
+pnpm test                       # vitest, Chromium for the players
+node scripts/film.mjs           # the films above: the core's own recorder and player, filmed with scrawl
+node scripts/release.mjs 0.5.2  # tags only if every product in products.json stays green on it
+```
+
+## License
+
+[Apache-2.0](LICENSE)

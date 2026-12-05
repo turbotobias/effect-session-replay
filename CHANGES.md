@@ -3,6 +3,28 @@
 Every change to the core gets a line here (DESIGN.md, "Rules for anyone changing the core"). The log only grows: a console on a newer
 core reads a visit an older one recorded. `adopt.mjs` prints what lies between a product's pin and the new one.
 
+## 2026-12-06 · The core is open source, with a README to build from and two films of what it does
+
+![A booking page on the left, its replay a moment behind on the right, the visit's story below](docs/replay.gif)
+
+No file a product runs changed, so there is no tag, and a product needs nothing. The next release's tag carries the
+`LICENSE`.
+
+- **Public, under Apache-2.0** (`LICENSE`). `package.json` says so. It stays `private`, so there is no npm package:
+  a product pins a tag, as before.
+- **README.md, rewritten for whoever implements it next, a person or an agent.** It covers why Effect (seams as
+  services, spans, `HttpApi`, conformance), the three formats, the pin, the four parts of wiring, the seams, the
+  story, the drawn check and privacy. Its code is in `examples/tab.ts` and `examples/worker.ts`, which `pnpm check`
+  now type-checks (`tsconfig.json` includes `examples`).
+- **Two films, made by the core itself** (`node scripts/film.mjs`, filmed with scrawl, in `docs/`):
+  - a booking page recorded by `record-dom`, played by rrweb's `Replayer` through `censorer` half a second behind.
+    The story's marks (load, `POST /api/book · 500`, the error, a rage tap) appear as the replay reaches them.
+  - the probe's drill: a player that draws white, `drawn_problem` naming it `blank`, and `tell_drawn` telling the
+    film's own door.
+
+  Each take is kept only if it shows what it is for: the marks, or the problem named.
+- DESIGN.md's tree says the repository is public.
+
 ## v0.5.1 — 2026-12-06 · Every source file reads as a module to a product's bundler
 
 v0.5.0's `marks_problem` had its return type written inline (`Extract<…> | undefined =>`). es-module-lexer cannot
