@@ -18,7 +18,8 @@
  * - **the installed copy** is the release's, byte for byte: every file
  *   `MANIFEST.json` lists has its hash, and nothing is added beside them;
  * - **no fork**: no file of the product's declares one of the core's services
- *   (`…)('replay-core/…'`), which only a copy of the core would.
+ *   (`…)('replay-core/…'`), which only a copy of the core would; what the
+ *   product builds into a folder git ignores is the pin bundled, not a copy.
  */
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs'
@@ -82,6 +83,39 @@ export const files_under = (root: string, dir: string, skip: (name: string) => b
   }
   if (existsSync(join(root, dir))) walk(join(root, dir))
   return found
+}
+
+/**
+ * What git ignores of a product's package, as its `.gitignore` files (the package's own and each up
+ * to its repository's) name folders: what it builds, never its own code. Keawloon's guest scripts
+ * are bundled into `public/v/`, the core's code in them, and that is the pin at work, not a fork
+ * (2026-12-05). Only folder lines (`name/`, `/path/to/`) are read; a pattern with a wildcard or a
+ * `!` is left alone, so a folder is skipped only when it is named.
+ */
+export const ignored_by_git = (package_dir: string): ((path: string) => boolean) => {
+  const rules: Array<{ readonly anchored: boolean; readonly path: string }> = []
+  let dir = package_dir
+  while (true) {
+    const file = join(dir, '.gitignore')
+    const prefix = relative(dir, package_dir).split('\\').join('/')
+    if (existsSync(file))
+      for (const raw of read(file).split('\n')) {
+        const line = raw.trim()
+        if (line === '' || line.startsWith('#') || line.startsWith('!') || !line.endsWith('/') || /[*?[\]]/.test(line))
+          continue
+        const body = line.replace(/^\/+|\/+$/g, '')
+        const anchored = line.startsWith('/') || body.includes('/')
+        if (!anchored) rules.push({ anchored, path: body })
+        else if (prefix === '') rules.push({ anchored, path: body })
+        else if (body.startsWith(`${prefix}/`)) rules.push({ anchored, path: body.slice(prefix.length + 1) })
+      }
+    if (existsSync(join(dir, '.git')) || dirname(dir) === dir) break
+    dir = dirname(dir)
+  }
+  return (path) =>
+    rules.some((rule) =>
+      rule.anchored ? path.startsWith(`${rule.path}/`) : path.split('/').slice(0, -1).includes(rule.path),
+    )
 }
 
 /** The folder that holds the workspace: the nearest with `pnpm-workspace.yaml` or `.git`, else the package. */
@@ -177,9 +211,10 @@ export const untouched_problems = (options: TUntouched): Array<string> => {
     }
   }
 
-  // No fork.
+  // No fork: in the product's own code, not in what it builds (what git ignores).
+  const built = ignored_by_git(package_dir)
   for (const path of files_under(package_dir, '.', (name) => NOT_OURS.includes(name) || name.startsWith('.')))
-    if (CODE.test(path) && FORK.test(read(join(package_dir, path))))
+    if (CODE.test(path) && !built(path) && FORK.test(read(join(package_dir, path))))
       problems.push(`${path} declares a service of the core's: a copy of the core is a fork; use the pin and its seams`)
 
   return problems

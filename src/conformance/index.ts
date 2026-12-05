@@ -277,8 +277,10 @@ export const conformance = Effect.fn('Conformance.run')(function* (product: TCon
     }
     const events = [{ type: 4, timestamp: started, data: { href: `${origin}/`, width: 390, height: 844 } }]
     const at = product.door(true)
-    const zipped = yield* Effect.promise(() =>
-      new Response(new Blob([JSON.stringify(events)]).stream().pipeThrough(new CompressionStream('gzip'))).bytes(),
+    const zipped = new Uint8Array(
+      yield* Effect.promise(() =>
+        new Response(new Blob([JSON.stringify(events)]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer(),
+      ),
     )
     const first = yield* send(at, chunk_path(product.base, CONFORMANCE_ID, 0), { head: head_header(rrweb_head), body: zipped })
     const plain = yield* Effect.promise(() =>

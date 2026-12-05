@@ -106,6 +106,18 @@ describe('untouched', () => {
     }),
   )
 
+  it.effect('a bundle the product builds into a folder git ignores is the pin at work, not a fork', () =>
+    Effect.gen(function* () {
+      const { root } = product()
+      write(join(root, '.gitignore'), 'node_modules/\npublic/v/\n# a note\n*.log\n')
+      write(join(root, 'public', 'v', 'record.abc.js'), SERVICE)
+      write(join(root, 'public', 'own.js'), SERVICE)
+      assert.deepStrictEqual(yield* problems(root), [
+        "public/own.js declares a service of the core's: a copy of the core is a fork; use the pin and its seams",
+      ])
+    }),
+  )
+
   it.effect('a manifest that does not read fails the check, never passes it', () =>
     Effect.gen(function* () {
       const { root, core } = product()
