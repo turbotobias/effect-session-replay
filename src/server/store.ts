@@ -34,6 +34,8 @@ import { ReplayStorage, type TReplayBucket } from '../seams'
 import { memory_bucket } from '../testing/bucket'
 
 export type { TReplayBucket } from '../seams'
+/** The bucket `layerTest` keeps in memory, paged two at a time: a product's tests build on it. */
+export { memory_bucket } from '../testing/bucket'
 
 /** How long a replay is kept, in days: a lifecycle rule on R2, `sweep` elsewhere. */
 export const RETENTION_DAYS = 30
