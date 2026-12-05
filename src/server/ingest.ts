@@ -237,8 +237,11 @@ export const forget_endpoint = HttpApiBuilder.endpoint(ReplayApi, 'ingest', 'for
   Effect.gen(function* () {
     if (!(yield* admitted)) return yield* new ReplayTooMany()
     const replays = yield* Replays
-    const forgotten = yield* Effect.result(replays.forget(replay_name(query.started, params.id)))
+    const name = replay_name(query.started, params.id)
+    const forgotten = yield* Effect.result(replays.forget(name))
     if (Result.isFailure(forgotten)) return yield* new ReplayUnavailable()
+    // What the product kept of the visit itself goes with it.
+    yield* (yield* ReplayVisits).forgotten({ id: params.id, name })
   }).pipe(Effect.withSpan('replay.forget', { kind: 'server' })),
 )
 

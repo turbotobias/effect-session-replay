@@ -13,7 +13,7 @@ import { HttpApiClient } from 'effect/http-api'
 import { replay_api } from '../src/api'
 import { conformance, failures } from '../src/conformance'
 import { HEAD_HEADER, head_header, replay_name, type TReplayHead } from '../src/domain/shape'
-import { chunk_path } from '../src/seams'
+import { chunk_path, forget_path } from '../src/seams'
 import { where_of } from '../src/server'
 import { SAMPLE_BASE, SAMPLE_PRODUCT, sample_door } from '../src/testing'
 
@@ -49,6 +49,22 @@ const send = (
   if (cf !== undefined) Object.defineProperty(request, 'cf', { value: cf })
   return door.fetch(request)
 }
+
+describe('a tab forgetting its replay', () => {
+  it.effect('forgets it in the store, and the product hears it, by its name', () =>
+    Effect.gen(function* () {
+      const door = sample_door()
+      const started = Date.now() - 60_000
+      assert.strictEqual((yield* Effect.promise(() => send(door, chunk_path(SAMPLE_BASE, ID, 0), head(started)))).status, 204)
+      const forgot = yield* Effect.promise(() =>
+        door.fetch(new Request(`http://sample.test${forget_path(SAMPLE_BASE, ID, started)}`, { method: 'POST' })),
+      )
+      assert.strictEqual(forgot.status, 204)
+      assert.deepStrictEqual(door.forgot, [replay_name(started, ID)])
+      assert.lengthOf((yield* Effect.promise(() => door.bucket.list({ prefix: '' }))).objects, 0)
+    }),
+  )
+})
 
 describe('conformance', () => {
   it.effect('the sample product is the core', () =>

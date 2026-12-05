@@ -307,7 +307,9 @@ export type TChunkSaid = 'keep' | 'over'
  * - `kept` — after it is kept: what the product keeps of the visit itself
  *   (its own row, whose visit it is);
  * - `stored` — which of the head's tags the store keeps on the head: the rest
- *   are told to the two above and never kept (a key that opens something).
+ *   are told to the two above and never kept (a key that opens something);
+ * - `forgotten` — after a tab forgot its replay (`forget`): what the product
+ *   kept of the visit itself goes too.
  *
  * By default every chunk is kept, nothing more is done, and every tag is kept.
  * None fails: what a product cannot answer, it keeps.
@@ -316,6 +318,7 @@ export type TReplayVisits = {
   readonly coming: (chunk: TChunkComing) => Effect.Effect<TChunkSaid>
   readonly kept: (chunk: TChunkComing) => Effect.Effect<void>
   readonly stored: (tags: TReplayTags) => TReplayTags
+  readonly forgotten: (visit: { readonly id: string; readonly name: string }) => Effect.Effect<void>
 }
 
 export const ReplayVisits = Context.Reference<TReplayVisits>('replay-core/ReplayVisits', {
@@ -327,6 +330,7 @@ export const replay_visits = (given: Partial<TReplayVisits>): TReplayVisits => (
   coming: given.coming ?? (() => Effect.succeed('keep')),
   kept: given.kept ?? (() => Effect.void),
   stored: given.stored ?? ((tags) => tags),
+  forgotten: given.forgotten ?? (() => Effect.void),
 })
 
 /** What a DOM player draws in words: the panel where a part was left out. */

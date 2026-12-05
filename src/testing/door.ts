@@ -31,11 +31,12 @@ import { SAMPLE_BASE, SAMPLE_DOM_WORDS, SAMPLE_MASK, SAMPLE_RULES, sample_seams,
 export const sample_door = (
   admits = true,
   bucket: TReplayBucket = memory_bucket(),
-): TConformanceDoor & { readonly begun: ReadonlyArray<TVisitBegun> } => {
+): TConformanceDoor & { readonly begun: ReadonlyArray<TVisitBegun>; readonly forgot: ReadonlyArray<string> } => {
   const begun: Array<TVisitBegun> = []
   const ended: Array<string> = []
+  const forgot: Array<string> = []
   const seams = Replays.layer.pipe(
-    Layer.provideMerge(sample_seams({ bucket, admits, told: begun, visits: sample_visits(ended) })),
+    Layer.provideMerge(sample_seams({ bucket, admits, told: begun, visits: sample_visits(ended, forgot) })),
   )
   const served = <E, R>(route: Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>) =>
     route.pipe(Effect.provide(Layer.mergeAll(seams, watched_behind)))
@@ -55,6 +56,7 @@ export const sample_door = (
     bucket,
     told: () => begun.length,
     begun,
+    forgot,
     end: async (id) => void ended.push(id),
   }
 }

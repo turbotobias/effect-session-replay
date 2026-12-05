@@ -10,8 +10,10 @@
  *
  * 1. finds the package.json under the product dir that depends on `replay-core` (the dir's own,
  *    or one of its workspace's packages) and moves its pin to `github:turbotobias/replay-core#v<version>`;
- * 2. refuses unless that package is on the core's `effect` and `@effect/ui` exactly (its own
- *    version, or its workspace catalog's when it says `catalog:`): the core's peers are exact;
+ * 2. refuses unless that package is on the core's `effect` exactly, and on its `@effect/ui` and
+ *    `@rrweb/record` exactly when it uses them (its own version, or its workspace catalog's when
+ *    it says `catalog:`): the core's peers are exact, the last two optional (v0.2.0: a product
+ *    that records the rrweb format has no `@effect/ui`, one that records the log has no rrweb);
  * 3. prints CHANGES.md from the product's version up to the new one — what to read before moving;
  * 4. installs, and runs the product's conformance test: `--test` names the command, or the test
  *    file under the package's `test/` that imports `replay-core/conformance` is run with vitest;
@@ -84,11 +86,13 @@ const version_of = (name) => {
   return said === 'catalog:' ? catalog_of(name) : said
 }
 
-// The core's peers, exactly: what the core is checked and tested on.
+// The core's peers, exactly: what the core is checked and tested on. An optional one only when used.
 const core = read_json(join(CORE, 'package.json'))
-const differ = ['effect', '@effect/ui'].flatMap((name) => {
+const optional = core.peerDependenciesMeta ?? {}
+const differ = Object.keys(core.peerDependencies).flatMap((name) => {
   const wants = name === '@effect/ui' ? core.devDependencies[name] : core.peerDependencies[name]
   const has = version_of(name)
+  if (has === undefined && optional[name]?.optional === true) return []
   return has === wants ? [] : [`${name}: the core is on ${wants}, ${relative(product, manifest)} on ${has ?? 'nothing'}`]
 })
 if (differ.length > 0) fail(`move these first, then adopt:\n  ${differ.join('\n  ')}`)

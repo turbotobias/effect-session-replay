@@ -2,7 +2,7 @@
 /**
  * Make a release, only if every product stays green on it:
  *
- *   node scripts/release.mjs <x.y.z> [--only <product>] [--keep]
+ *   node scripts/release.mjs <x.y.z> [--only <product>] [--keep] [--branch <product>=<branch>]
  *
  * 1. refuses unless the core is on `main`, clean, level with origin, and CHANGES.md has a
  *    `## v<x.y.z>` section above every older one;
@@ -19,7 +19,9 @@
  *    on the candidate branch: fix the core, or the product's seam first, and run it again.
  *
  * `--only` checks one product and makes no tag (a look before a release); `--keep` leaves the
- * scratch worktrees under `.release/` to read. Then the release's maker opens one pull request in
+ * scratch worktrees under `.release/` to read. `--branch` checks a product on another of its
+ * branches than products.json's: a product that joins with this release, on the branch that moves
+ * it onto the core, since its main has no core to move yet (Keawloon, v0.2.0). Then the release's maker opens one pull request in
  * each product, the same `adopt.mjs` run, merged by that product's own routine; its own test keeps
  * it honest after. Exit 0 released, 1 not.
  */
@@ -41,7 +43,10 @@ const value_of = (flag) => {
 }
 const only = value_of('--only')
 const keep = args.includes('--keep')
-const version = args.find((arg, i) => !arg.startsWith('--') && args[i - 1] !== '--only')
+const branches = Object.fromEntries(
+  args.flatMap((arg, i) => (args[i - 1] === '--branch' ? [arg.split('=')] : [])).filter((pair) => pair.length === 2),
+)
+const version = args.find((arg, i) => !arg.startsWith('--') && !['--only', '--branch'].includes(args[i - 1]))
 const say = (line) => process.stdout.write(`${line}\n`)
 const fail = (line) => {
   process.stderr.write(`release: ${line}\n`)
@@ -73,10 +78,12 @@ const changes = readFileSync(join(CORE, 'CHANGES.md'), 'utf8')
 const said = [...changes.matchAll(/^## v(\d+\.\d+\.\d+)/gm)].map((match) => match[1])
 if (said[0] !== version) fail(`CHANGES.md's first section is v${said[0] ?? 'nothing'}: write v${version}'s, what a product must do, first`)
 
-const products = JSON.parse(readFileSync(join(CORE, 'products.json'), 'utf8')).products.filter(
-  (product) => only === undefined || product.name === only,
-)
+const products = JSON.parse(readFileSync(join(CORE, 'products.json'), 'utf8'))
+  .products.filter((product) => only === undefined || product.name === only)
+  .map((product) => ({ ...product, branch: branches[product.name] ?? product.branch }))
 if (only !== undefined && products.length === 0) fail(`products.json names no "${only}"`)
+for (const name of Object.keys(branches))
+  if (!products.some((product) => product.name === name)) fail(`--branch names "${name}", which products.json does not`)
 
 // 2. The release's commit: its version and its manifest.
 const pkg_path = join(CORE, 'package.json')

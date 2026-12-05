@@ -72,10 +72,11 @@ export const SAMPLE_MASK: TDomMask = {
  * The sample's say over its visits: a visit it was told is over keeps
  * nothing more, and its `key` tag is never stored.
  */
-export const sample_visits = (ended: ReadonlyArray<string>): TReplayVisits =>
+export const sample_visits = (ended: ReadonlyArray<string>, forgot: Array<string> = []): TReplayVisits =>
   replay_visits({
     coming: (chunk) => Effect.succeed(ended.includes(chunk.id) ? 'over' : 'keep'),
     stored: (tags) => Object.fromEntries(Object.entries(tags).filter(([name]) => name !== 'key')),
+    forgotten: ({ name }) => Effect.sync(() => void forgot.push(name)),
   })
 
 /** The sample's DOM player speaks English. */
