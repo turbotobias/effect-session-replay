@@ -244,6 +244,12 @@ Keawloon is the second product (v0.2.0), as chat-core's step 1 was. It keeps onl
 Visits recorded before the move stay in R2 (`keawloon-visits`) and stay watchable until they age out (14 days,
 2026-12-19). Its staff's JSON endpoints and the iPhone app's (`/app/replay`, protocol v1) read both.
 
+**A left-out frame holds nothing** (v0.3.3). rrweb records a blocked frame's page once it loads, attached to the
+frame; the players draw the frame as a panel, so that page was built into the replay's own and every visit played
+white. `left_out` drops it in the recorder and in the `censorer`, and `test/play.test.ts` plays visits in Chromium
+through rrweb's own player, as Keawloon's draw them. A player asks `drawn_problem` once rrweb has drawn and reports a
+white page to the product's telemetry; it never shows one quietly.
+
 Setyang followed on marks instead (v0.3.2, below): its pages are the same for every visitor, so the marks say all.
 
 ## turbotobias.com: marks (`tt1`, v0.3.0)

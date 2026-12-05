@@ -28,7 +28,9 @@
  *   or more (`../domain/mask.ts`).
  * - **What the product leaves out**: its `blocked` elements and every frame
  *   are sent as their size alone, and a player draws them as hidden
- *   (`../player-dom`).
+ *   (`../player-dom`). Nor a frame's page: rrweb records a blocked frame's
+ *   document once it loads, and that is dropped here with everything after it
+ *   inside the frame (`left_out`, v0.3.3).
  * - **A key in a link**: the product's `cut` runs over each chunk's JSON as it
  *   is sent.
  * - **Anything, until a person's own touch** proves one is here — a press, a
@@ -62,7 +64,7 @@ import * as Data from 'effect/Data'
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 
-import { ALIVE_TAG, type TDomEvent } from '../domain/dom'
+import { ALIVE_TAG, left_out, type TDomEvent } from '../domain/dom'
 import { masked_text } from '../domain/mask'
 import {
   BUILD_KEPT,
@@ -438,10 +440,13 @@ export const start_dom_recording = /* @__PURE__ */ Effect.fn('replay.dom.start')
     const started: TCurrent = { visit, events: [], over: false, stop: () => {} }
     current = started
     keep(visit)
+    const parts = left_out()
     const stop_rrweb = Option.liftThrowable(() =>
       record<TEvent>({
-        emit: (event) => {
+        emit: (recorded) => {
           if (started.over) return
+          const event = parts.kept(recorded)
+          if (event === undefined) return
           started.events.push(event)
           if (event.timestamp - started.visit.head.started > MAX_MS) stop(true)
           else if (started.events.length >= FLUSH_EVENTS) flush(false)

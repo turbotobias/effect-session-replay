@@ -3,6 +3,32 @@
 Every change to the core gets a line here (DESIGN.md, "Rules for anyone changing the core"). The log only grows: a console on a newer
 core reads a visit an older one recorded. `adopt.mjs` prints what lies between a product's pin and the new one.
 
+## v0.3.3 — 2026-12-06 · A left-out frame holds nothing: no more white replays
+
+Keawloon's every visit played white from v0.2.0 on (29 of its 32 recorded visits on their first chunk alone). rrweb
+leaves out a blocked element's children, but not a blocked frame's page: once a same-origin frame loads, it records
+the frame's document as a change attaching it to the frame (`isAttachIframe`). The player's `censorer` draws the
+frame as a panel, a `div`, so rrweb had no frame to put that document in and built it into the replay's own page:
+the page gone, white. Nothing said so: the players draw quietly, and no check drew a visit.
+
+- **`left_out`** (`replay-core/domain`, re-exported by `player-dom`): what lies inside a left-out part, followed
+  through a recording. The **recorder** never sends it (a frame's page was being sent, against "every frame is sent
+  as its size alone"), and the **`censorer`** never draws it, so every visit already recorded plays.
+- **`drawn_problem(doc, events)`** (`player-dom`): what is wrong with what a player drew — `no-picture`,
+  `no-page`, `blank` — for a product's player to report to its own telemetry, never to show a white page quietly.
+- **Played in a real browser** (`test/play.test.ts`): Chromium through Playwright, rrweb's own `Replayer`, the
+  `censorer`, as a console draws a visit. A visit with a recorded frame page is drawn at every moment; one recorded
+  here by the core's recorder sends nothing of its frame and plays drawn; and v0.3.2's drawing of it is caught
+  white. Every release runs it (`release.mjs` runs the core's tests). Dev dependencies, for that test only:
+  `@rrweb/replay` 2.1.7 (Keawloon's player), `playwright-core` 1.63.0 (Pace's), `esbuild` 0.28.2 (Keawloon's).
+
+**A product must:**
+
+- **Keawloon:** the pin (`adopt.mjs 0.3.3`), then deploy: its players and its recorder change. Its players
+  should ask `drawn_problem` once rrweb has drawn (`fullsnapshot-rebuilded`), after a jump and while playing, and
+  report what they hear.
+- **Pace, turbotobias, Setyang:** nothing but the pin; none draws the DOM format.
+
 ## v0.3.2 — 2026-12-05 · Setyang joins, on marks
 
 Setyang, the fourth product, records its marketing site as marks (`tt1`): its pages are server-drawn and the same for

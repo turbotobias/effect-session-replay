@@ -76,3 +76,112 @@ export type TDomWords = {
 
 /** The core's English. */
 export const DOM_WORDS_EN: TDomWords = { hidden: 'Hidden for privacy' }
+
+/* ── Inside a left-out part ──────────────────────────────────────────────── */
+
+/** An object's own field, whatever the object is. */
+const field_of = (value: unknown, key: string): unknown =>
+  typeof value === 'object' && value !== null ? Reflect.get(value, key) : undefined
+
+/** The objects in a list field, or none. */
+const list_of = (value: unknown, key: string): ReadonlyArray<object> => {
+  const list = field_of(value, key)
+  return Array.isArray(list) ? list.filter((one): one is object => typeof one === 'object' && one !== null) : []
+}
+
+/** Did the recorder leave this serialised node out (rrweb's `blockSelector`): only its class and its size came. */
+export const is_left_out = (node: unknown): boolean => {
+  const attributes = field_of(node, 'attributes')
+  return typeof attributes === 'object' && attributes !== null && ('rr_width' in attributes || 'rr_height' in attributes)
+}
+
+/** What `left_out` knows of a recording so far. */
+export type TLeftOut = {
+  /** Is this node a left-out part: drawn as a panel, nothing ever in it. */
+  readonly panel: (id: unknown) => boolean
+  /**
+   * The event with everything inside a left-out part taken out: the same event when nothing of
+   * it was, a copy of it when some was, `undefined` when nothing of it is left.
+   */
+  readonly kept: <E extends TDomEvent>(event: E) => E | undefined
+}
+
+/**
+ * What lies inside a left-out part, followed through a recording, so nothing of it is sent or
+ * drawn (2026-12-06). rrweb leaves out a blocked element's children, but not a blocked frame's
+ * page: once a same-origin frame has loaded, it records the frame's document as a change that
+ * attaches it to the frame (`isAttachIframe`), and every change in it after. A player that draws
+ * the left-out frame as a panel (`censorer`) has no frame to put that document in, and rrweb builds
+ * it into the replay's own page instead: the whole page white. Keawloon's every visit played white
+ * from v0.2.0 to v0.3.2, its pages holding a blank frame; the recorder had sent the frame's page.
+ *
+ * One per recording or player, given every event in order: it learns the left-out parts from each
+ * full snapshot and each addition, and what was added into them after. A full snapshot starts it
+ * again, as it starts rrweb's own record of the page.
+ */
+export const left_out = (): TLeftOut => {
+  /** Ids as keys: a plain object, so neither a `Map` nor Effect's collections reach a guest's page. */
+  let panels: Record<number, true> = {}
+  let inside: Record<number, true> = {}
+  const id_of = (node: unknown): number | undefined => {
+    const id = field_of(node, 'id')
+    return typeof id === 'number' ? id : undefined
+  }
+  const has = (ids: Record<number, true>, id: unknown): boolean => typeof id === 'number' && id in ids
+  const held = (id: unknown): boolean => has(panels, id) || has(inside, id)
+  /** A node and all it holds, as it came: each left-out part in it, a panel. */
+  const learn = (node: unknown): void => {
+    const id = id_of(node)
+    if (id !== undefined && is_left_out(node)) panels[id] = true
+    for (const child of list_of(node, 'childNodes')) learn(child)
+  }
+  /** A node added into a left-out part, and all it holds: never sent, never drawn. */
+  const bury = (node: unknown): void => {
+    const id = id_of(node)
+    if (id !== undefined) inside[id] = true
+    for (const child of list_of(node, 'childNodes')) bury(child)
+  }
+  const kept = <E extends TDomEvent>(event: E): E | undefined => {
+    if (event.type === DOM_EVENT.FullSnapshot) {
+      panels = {}
+      inside = {}
+      learn(data_field(event, 'node'))
+      return event
+    }
+    if (event.type !== DOM_EVENT.IncrementalSnapshot) return event
+    if (data_field(event, 'source') === DOM_SOURCE.Mutation) {
+      const adds = list_of(event.data, 'adds').filter((add) => {
+        if (!held(field_of(add, 'parentId'))) {
+          learn(field_of(add, 'node'))
+          return true
+        }
+        bury(field_of(add, 'node'))
+        return false
+      })
+      const removes = list_of(event.data, 'removes').filter(
+        (remove) => !held(field_of(remove, 'parentId')) && !has(inside, field_of(remove, 'id')),
+      )
+      const texts = list_of(event.data, 'texts').filter((change) => !has(inside, field_of(change, 'id')))
+      const attributes = list_of(event.data, 'attributes').filter((change) => !has(inside, field_of(change, 'id')))
+      const before = ['adds', 'removes', 'texts', 'attributes'].reduce((n, key) => n + list_of(event.data, key).length, 0)
+      const after = adds.length + removes.length + texts.length + attributes.length
+      if (after === before) return event
+      if (after === 0) return undefined
+      return { ...event, data: { ...(typeof event.data === 'object' ? event.data : {}), adds, removes, texts, attributes } }
+    }
+    // Any other change aimed at a node inside a left-out part: a scroll, a field, a click, a move.
+    if (has(inside, data_field(event, 'id'))) return undefined
+    for (const key of ['positions', 'ranges']) {
+      const said = data_field(event, key)
+      if (!Array.isArray(said)) continue
+      const left = list_of(event.data, key).filter(
+        (one) => !has(inside, field_of(one, 'id')) && !has(inside, field_of(one, 'start')) && !has(inside, field_of(one, 'end')),
+      )
+      if (left.length === said.length) return event
+      if (left.length === 0) return undefined
+      return { ...event, data: { ...(typeof event.data === 'object' ? event.data : {}), [key]: left } }
+    }
+    return event
+  }
+  return { panel: (id) => has(panels, id), kept }
+}

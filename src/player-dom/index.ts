@@ -31,6 +31,8 @@ import {
   DOM_WORDS_EN,
   data_field,
   is_dom_event,
+  is_left_out,
+  left_out,
   type TDomEvent,
   type TDomWords,
 } from '../domain/dom'
@@ -194,19 +196,21 @@ const objects_of = (value: unknown): ReadonlyArray<Record<string, unknown>> =>
 
 /**
  * Every event as a player should draw it, each a copy (the recorded ones stay
- * as they came), of the type it came as. One per player built: it remembers
- * which parts it hid, so a later change to one keeps it hidden.
+ * as they came), of the type it came as. One per player built, given every
+ * event in order: it remembers which parts it hid (`left_out`), so a later
+ * change to one keeps it hidden, and nothing added into one is drawn: a
+ * recording made before v0.3.3 holds a left-out frame's page, and drawn into
+ * the panel it would take the whole replayed page with it.
  */
 export const censorer = (): (<E extends TDomEvent>(event: E) => E) => {
-  const hidden: Array<number> = []
+  const parts = left_out()
   const node = (n: TNode): TNode => {
     if (n.type === DOM_NODE.Text)
       return n.isStyle === true || typeof n.textContent !== 'string' ? n : { ...n, textContent: barred(n.textContent) }
     if (n.type !== DOM_NODE.Element && n.type !== DOM_NODE.Document) return n
     const attributes = n.attributes ?? {}
     // Left out by the recorder: only its class and its size came; a panel of that size.
-    if ('rr_width' in attributes || 'rr_height' in attributes) {
-      if (typeof n.id === 'number') hidden.push(n.id)
+    if (is_left_out(n)) {
       const kept = typeof attributes['class'] === 'string' ? `${attributes['class']} ` : ''
       return { ...n, tagName: 'div', isSVG: false, attributes: { ...attributes, class: `${kept}${CENSORED}` }, childNodes: [] }
     }
@@ -217,7 +221,23 @@ export const censorer = (): (<E extends TDomEvent>(event: E) => E) => {
       ...(n.childNodes === undefined ? {} : { childNodes: n.childNodes.map(node) }),
     }
   }
-  const drawn = (event: TDomEvent): TDomEvent => {
+  const drawn = (recorded: TDomEvent): TDomEvent => {
+    const event = parts.kept(recorded)
+    // Nothing of it may be drawn. A change: the same change, empty. Anything else (a scroll, a
+    // click, a move in it) names a node the player never built, which rrweb passes over.
+    if (event === undefined)
+      return data_field(recorded, 'source') === DOM_SOURCE.Mutation
+        ? {
+            ...recorded,
+            data: {
+              ...Object.fromEntries(Object.entries(record_of(recorded.data)).filter(([key]) => key !== 'isAttachIframe')),
+              adds: [],
+              removes: [],
+              texts: [],
+              attributes: [],
+            },
+          }
+        : recorded
     if (event.type === DOM_EVENT.FullSnapshot) {
       const root = data_field(event, 'node')
       return is_node(root) ? { ...event, data: { ...record_of(event.data), node: node(root) } } : event
@@ -242,7 +262,7 @@ export const censorer = (): (<E extends TDomEvent>(event: E) => E) => {
         attributes: objects_of(data_field(event, 'attributes')).map((change) => {
           const next = record_of(change['attributes'])
           if (typeof next['value'] === 'string') next['value'] = barred(next['value'])
-          if (typeof change['id'] === 'number' && hidden.includes(change['id']) && typeof next['class'] === 'string')
+          if (parts.panel(change['id']) && typeof next['class'] === 'string')
             next['class'] = `${next['class']} ${CENSORED}`
           return { ...change, attributes: next }
         }),
@@ -252,4 +272,60 @@ export const censorer = (): (<E extends TDomEvent>(event: E) => E) => {
   // A copy of the event it was given with its data drawn: the same kind of event, its data of the
   // same shape with only its letters and left-out parts changed, so of the type it came as.
   return <E extends TDomEvent>(event: E): E => ({ ...event, ...drawn(event) }) as E
+}
+
+/* ── Did it draw ─────────────────────────────────────────────────────────── */
+
+/** What can be wrong with what a player drew. */
+export type TDrawnProblem =
+  /** The visit holds no full picture of a page: nothing to draw from. */
+  | 'no-picture'
+  /** The player has no page in its frame: rrweb never built one, or something took it away. */
+  | 'no-page'
+  /** The page it drew has nothing in its body, where the visit's page had something. */
+  | 'blank'
+
+/** The replayed document, as far as `drawn_problem` reads one: a `Document`. */
+export type TDrawnDocument = {
+  readonly documentElement: unknown
+  readonly body: { readonly childElementCount: number } | null
+}
+
+/** Has any full picture in these events a body with something in it? */
+const pictured = (events: ReadonlyArray<TDomEvent>): boolean | undefined => {
+  let any: boolean | undefined
+  for (const event of events) {
+    if (event.type !== DOM_EVENT.FullSnapshot) continue
+    any ??= false
+    const body = (function find(node: unknown): unknown {
+      if (!is_node(node)) return undefined
+      if (node.type === DOM_NODE.Element && node.tagName === 'body') return node
+      for (const child of node.childNodes ?? []) {
+        const found = find(child)
+        if (found !== undefined) return found
+      }
+      return undefined
+    })(data_field(event, 'node'))
+    if (is_node(body) && (body.childNodes ?? []).some((child) => child.type === DOM_NODE.Element)) return true
+  }
+  return any
+}
+
+/**
+ * What is wrong with what a player drew from these events, or nothing (v0.3.3). A player asks it
+ * once rrweb has built the page (its `fullsnapshot-rebuilded` event), after each jump, and every
+ * few seconds while it plays, with `replayer.iframe.contentDocument` and the events it was given;
+ * and it reports what it hears, once a visit, to the product's own telemetry: a white page is a
+ * failure someone is told of, never a page a member of staff looks at and gives up on (Keawloon,
+ * 2026-12-06: every visit played white for a day, and nothing said so).
+ */
+export const drawn_problem = (
+  doc: TDrawnDocument | null | undefined,
+  events: ReadonlyArray<TDomEvent>,
+): TDrawnProblem | undefined => {
+  const had = pictured(events)
+  if (had === undefined) return 'no-picture'
+  if (doc === null || doc === undefined || doc.documentElement === null || doc.documentElement === undefined) return 'no-page'
+  if (had && (doc.body === null || doc.body.childElementCount === 0)) return 'blank'
+  return undefined
 }
