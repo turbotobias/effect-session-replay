@@ -212,17 +212,19 @@ const probe_one = async (product) => {
     visit_path = `${OWN}/visit`
     pages[visit_path] = { body: invented_page(recorder, session) }
   }
+  // Every chunk as it goes out: the request event always fires. An answer is read where the browser reports
+  // one; a chunk sent as the page goes, or one whose answer the core's fetch client aborts once it has it
+  // (Playwright then calls it failed), has none, and the read-back below decides whether the door kept it.
   const sent = []
+  const answers = []
   const recording = await context_for(probe, pass, pages, true)
-  recording.on('requestfinished', async (request) => {
+  recording.on('request', (request) => {
     const chunk = chunk_of(probe, request.url())
-    if (chunk === null || request.method() !== 'POST') return
-    const response = await request.response()
-    sent.push({ ...chunk, status: response?.status() ?? 0, head: request.headers()[HEAD_HEADER] })
+    if (chunk !== null && request.method() === 'POST') sent.push({ ...chunk, head: request.headers()[HEAD_HEADER] })
   })
-  recording.on('requestfailed', (request) => {
-    const chunk = chunk_of(probe, request.url())
-    if (chunk !== null) sent.push({ ...chunk, status: 0, failure: request.failure()?.errorText ?? 'failed' })
+  recording.on('response', (response) => {
+    const chunk = chunk_of(probe, response.url())
+    if (chunk !== null && response.request().method() === 'POST') answers.push({ ...chunk, status: response.status() })
   })
   const page = await recording.newPage()
   try {
@@ -243,7 +245,14 @@ const probe_one = async (product) => {
     await wait(1_000)
     await page.mouse.wheel(0, -250)
     await wait(2_500)
-    // Leaving sends the last chunk, as a reader's closing tab does.
+    // The tab hidden, as a reader switching away: each recorder sends what it holds while the page is still
+    // here, so its answer is seen. Then leaving sends anything after, as a closing tab does.
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true })
+      Object.defineProperty(document, 'hidden', { value: true, configurable: true })
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    await wait(2_500)
     await page.goto('about:blank')
     await wait(3_000)
   } catch (error) {
@@ -252,10 +261,10 @@ const probe_one = async (product) => {
   await recording.close()
 
   if (sent.length === 0) return [...problems, 'the recorder sent nothing (is the gate on v0.5.0, and the cookie its own?)']
-  const refused = sent.filter((chunk) => chunk.status < 200 || chunk.status > 299)
-  if (refused.length > 0) problems.push(`the door answered ${refused.map((chunk) => chunk.status || chunk.failure).join(', ')}`)
+  const refused = answers.filter((answer) => answer.status < 200 || answer.status > 299)
+  if (refused.length > 0) problems.push(`the door answered ${refused.map((answer) => answer.status).join(', ')}`)
   const id = sent[0].id
-  const seqs = [...new Set(sent.filter((chunk) => chunk.id === id && chunk.status >= 200 && chunk.status <= 299).map((chunk) => chunk.seq))]
+  const seqs = [...new Set(sent.filter((chunk) => chunk.id === id).map((chunk) => chunk.seq))]
   const started = (() => {
     try {
       return JSON.parse(sent.find((chunk) => chunk.head !== undefined)?.head ?? '{}').started
@@ -279,7 +288,7 @@ const probe_one = async (product) => {
       problems.push('a chunk read back is not gzip')
     }
   }
-  if (texts.length < seqs.length) problems.push(`it kept ${texts.length} of the ${seqs.length} chunks the door took`)
+  if (texts.length < seqs.length) problems.push(`it kept ${texts.length} of the ${seqs.length} chunks the recorder sent`)
 
   // 3. Play, in the format's player: on the probe's own page at the product's origin.
   const playing = await context_for(probe, pass, pages, false)
