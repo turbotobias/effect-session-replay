@@ -415,11 +415,20 @@ export const start_marks = Effect.fn('replay.marks.start')(function* (options: T
       text: words(link.textContent || link.getAttribute('aria-label'), 60),
     })
   }
-  // What they copied, unless it was out of a field, which is theirs.
+  // What they copied, unless it was out of a field, which is theirs, or out of what names nothing: the product's
+  // marked parts and its chat (v0.3.2), where a reader's own words or details are shown outside any field.
+  const unnamed = blocks.chat === null ? `${FIELDS}, ${blocks.unnamed}` : `${FIELDS}, ${blocks.unnamed}, ${blocks.chat.within}`
+  const element_of = (node: Node | null | undefined): Element | null =>
+    node === null || node === undefined ? null : node instanceof Element ? node : node.parentElement
   const on_copy = () => {
     const active = doc.activeElement
     const field = active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement
-    const text = field ? '' : words(win.getSelection()?.toString(), 80)
+    const selection = win.getSelection()
+    const kept_back = [selection?.anchorNode, selection?.focusNode].some((node) => {
+      const element = element_of(node)
+      return element !== null && element.closest(unnamed) !== null
+    })
+    const text = field || kept_back ? '' : words(selection?.toString(), 80)
     push(text ? { k: 'copy', t: now(), text } : { k: 'copy', t: now() })
   }
   const on_visibility = () => {

@@ -146,6 +146,41 @@ describe('the marks recorder', () => {
     }).pipe(Effect.provide(fake.layer))
   })
 
+  it.effect('keeps what was copied from the page, never from a field, a marked part or the chat', () => {
+    const fake = worker()
+    const wrote = { value: false }
+    return Effect.gen(function* () {
+      document.body.innerHTML = `
+        <p id="page">Plans from 750 baht a month</p>
+        <div data-replay-block><span id="secret">kari.nordmann@example.test</span></div>
+        <div data-chat><p id="said">Call me on 0812345678</p></div>`
+      const { tab } = tab_of(fake.sent)
+      const recording = yield* start_marks({ tab }).pipe(Effect.provide(seams(wrote)))
+      const copy = (id: string) => {
+        const range = document.createRange()
+        range.selectNodeContents(document.getElementById(id) ?? assert.fail(`no ${id}`))
+        const selection = window.getSelection() ?? assert.fail('no selection')
+        selection.removeAllRanges()
+        selection.addRange(range)
+        window.dispatchEvent(new Event('copy'))
+      }
+      copy('page')
+      copy('secret')
+      copy('said')
+      recording.flush(false)
+      yield* wait(20)
+      const { events, text } = yield* read(fake.sent[0])
+      const copies = events.filter((event): event is Extract<TMarkEvent, { k: 'copy' }> => event.k === 'copy')
+      assert.deepStrictEqual(
+        copies.map((each) => each.text),
+        ['Plans from 750 baht a month', undefined, undefined],
+      )
+      assert.notInclude(text, 'nordmann')
+      assert.notInclude(text, '0812345678')
+      recording.stop()
+    }).pipe(Effect.provide(fake.layer))
+  })
+
   it.effect('says once that they wrote in the chat, and sends a closing page’s last chunk by beacon', () => {
     const fake = worker()
     const wrote = { value: false }
