@@ -224,13 +224,17 @@ const probe_one = async (product) => {
   const recording = await context_for(probe, pass, pages, true)
   recording.on('request', (request) => {
     const chunk = chunk_of(probe, request.url())
-    if (chunk !== null && request.method() === 'POST') sent.push({ ...chunk, head: request.headers()[HEAD_HEADER] })
+    if (chunk === null || request.method() !== 'POST') return
+    // What the visit's story says so far (v0.4.0) goes with every chunk: the head's `story`, a marks address's `s`.
+    const summary = probe.format === 'marks' ? new URL(request.url()).searchParams.get('s') : request.headers()[HEAD_HEADER]
+    sent.push({ ...chunk, head: request.headers()[HEAD_HEADER], summary })
   })
   recording.on('response', (response) => {
     const chunk = chunk_of(probe, response.url())
     if (chunk !== null && response.request().method() === 'POST') answers.push({ ...chunk, status: response.status() })
   })
   const page = await recording.newPage()
+  let tapped = false
   try {
     await page.goto(`${probe.origin}${visit_path}`, { waitUntil: 'load', timeout: 30_000 })
     await wait(1_500)
@@ -244,7 +248,11 @@ const probe_one = async (product) => {
       }
       return null
     })
-    if (plain !== null) await page.mouse.click(plain.x, plain.y)
+    // Three on the same spot within a second: the story's rage (v0.4.0), on something that does nothing.
+    tapped = plain !== null
+    if (plain !== null) for (let tap = 0; tap < 3; tap += 1) await page.mouse.click(plain.x, plain.y, { delay: 40 })
+    // A request to the product's own origin that fails: the probe's own missing page, answered here, never the product.
+    await page.evaluate((path) => fetch(path).then(() => undefined, () => undefined), `${OWN}/gone`)
     await page.mouse.wheel(0, 500)
     await wait(1_000)
     await page.mouse.wheel(0, -250)
@@ -307,6 +315,29 @@ const probe_one = async (product) => {
     for (const one of heard) if (one.problem !== null) problems.push(`the ${probe.format} player: ${one.problem} at ${one.at}`)
   } catch (error) {
     problems.push(`the ${probe.format} player did not play: ${String(error).split('\n')[0]}`)
+  }
+
+  // The visit's story (v0.4.0): what the probe did comes back, as the format's player reads it, and counted in
+  // the summary that went with the chunks (and, for a DOM or log visit, the head the Worker kept).
+  try {
+    const story = await player.evaluate(([format, texts]) => globalThis.probe_story(format, texts), [probe.format, texts])
+    const kinds = new Set(story.map((mark) => mark.k))
+    if (!story.some((mark) => mark.k === 'request' && mark.path === `${OWN}/gone` && mark.status === 404))
+      problems.push(`its story is missing the failed request (it holds: ${[...kinds].join(', ') || 'nothing'})`)
+    if (tapped && !kinds.has('rage')) problems.push(`its story is missing the three taps (it holds: ${[...kinds].join(', ') || 'nothing'})`)
+    if (!tapped) problems.push('the probe found nothing plain to tap, so the story’s taps went unchecked')
+    const said = (() => {
+      try {
+        return JSON.parse(sent.filter((chunk) => chunk.id === id).at(-1)?.summary ?? '{}').story
+      } catch {
+        return undefined
+      }
+    })()
+    const kept = probe.format === 'marks' ? said : taken.replay?.story
+    if (kept === undefined) problems.push(`its story's summary did not ${probe.format === 'marks' ? 'go with the chunks' : 'reach the kept head'}`)
+    else if (kept.failed < 1 || (tapped && kept.rage < 1)) problems.push(`its story's summary counts ${kept.failed} failed and ${kept.rage} rage`)
+  } catch (error) {
+    problems.push(`its story did not read: ${String(error).split('\n')[0]}`)
   }
 
   // …and in the product's own player, where one can be driven without a sign-in.

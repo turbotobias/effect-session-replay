@@ -7,6 +7,7 @@
  *   probe_dom(texts, broken)      rrweb's Replayer through the core's `censorer`; the check at moments
  *   probe_marks(texts, instead)   each page in a frame, the marks over it; the check on each
  *   probe_log(texts, broken)      the log read, every part's state drawn at every moment; the check
+ *   probe_story(format, texts)    the visit's story (v0.4.0), as that format's player reads it back
  *
  * `broken` and `instead` are the drill: a deliberately broken drawing, to prove a page reaches a
  * person (`probe.mjs --break`).
@@ -17,9 +18,10 @@ import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 
 import { LogChunkJson, type TLogChunk } from '../../src/domain/log'
-import { drawn_or_problem, log_problem, moments_of, parts_of, stage_at, state_at, visit_log_of } from '../../src/player'
-import { censor_rules, censorer, drawn_problem, events_in } from '../../src/player-dom'
-import { frame_at, marks_drawn_problem, marks_visit_of, stage_of } from '../../src/player-marks'
+import { drawn_or_problem, log_problem, moments_of, parts_of, stage_at, state_at, story_of_log, visit_log_of } from '../../src/player'
+import { censor_rules, censorer, drawn_problem, events_in, story_of_dom } from '../../src/player-dom'
+import { frame_at, marks_drawn_problem, marks_visit_of, stage_of, story_of_marks } from '../../src/player-marks'
+import type { TStoryMoment } from '../../src/story'
 
 /** What the probe hears from one format's player: each moment or page, and what was wrong. */
 export type TProbeHeard = ReadonlyArray<{ readonly at: string; readonly problem: string | null }>
@@ -93,4 +95,21 @@ const probe_log = (texts: ReadonlyArray<string>, broken: boolean): TProbeHeard =
   return [{ at: `${chunks.length} of ${texts.length} chunks`, problem: problem ?? ('problem' in drawn ? drawn.problem : null) }]
 }
 
-Object.assign(globalThis, { probe_dom, probe_marks, probe_log })
+/**
+ * The visit's story (v0.4.0) as its format's player reads it back: each mark's kind, and a request's
+ * path and status. Only what the probe itself did is asked about: its taps and its own missing page.
+ */
+const probe_story = (
+  format: 'dom' | 'marks' | 'log',
+  texts: ReadonlyArray<string>,
+): ReadonlyArray<{ readonly k: string; readonly path?: string; readonly status?: number }> => {
+  const moments: ReadonlyArray<TStoryMoment> =
+    format === 'dom'
+      ? story_of_dom(texts.flatMap((text) => events_in(text)).toSorted((a, b) => a.timestamp - b.timestamp))
+      : format === 'marks'
+        ? story_of_marks(marks_visit_of(texts.map((text) => JSON.parse(text))).events)
+        : story_of_log(visit_log_of(texts.flatMap((text) => Option.toArray(decode_chunk(text)))))
+  return moments.map(({ mark }) => (mark.k === 'request' ? { k: mark.k, path: mark.path, status: mark.status } : { k: mark.k }))
+}
+
+Object.assign(globalThis, { probe_dom, probe_marks, probe_log, probe_story })

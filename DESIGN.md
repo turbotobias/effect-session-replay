@@ -153,6 +153,10 @@ none of them drew a visit. Three things stand against it now:
   though it is a machine, and the Worker keeps its visit apart under `probe/` — listed nowhere, told to nothing of
   the product's, read back once and gone. It opens the product's public pages, or an invented one where the product
   records only a visit a guest shares, and types nothing.
+- **It checks the visit's story too** (v0.4.0's): three taps on a heading and a request to the probe's own missing
+  page (answered by the probe, never the product) must come back as `rage` and a failed `request` in the story its
+  format's player reads, and be counted in the summary that went with the chunks (for DOM and log, the head the
+  Worker kept). A recorder that stopped collecting, or a door that dropped the summary, pages like a white page.
 - **Every format plays in Chromium in the core's own tests** (`test/play.test.ts`), and both conformance suites hold
   every product to the probe's door and the count.
 
