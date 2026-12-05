@@ -3,6 +3,22 @@
 Every change to the core gets a line here (DESIGN.md, "Rules for anyone changing the core"). The log only grows: a console on a newer
 core reads a visit an older one recorded. `adopt.mjs` prints what lies between a product's pin and the new one.
 
+## v0.5.2 — 2026-12-06 · A tap's words read apart, and a Worker reads the story and `say`
+
+Found by Setyang's console (its PR #10). A product needs nothing but the pin; one that typed around the story in its
+Worker can drop the workaround.
+
+- **A dead tap, a click and a link say their words apart.** Each read `textContent`, which runs child elements
+  together: a plan button of `<b>Yearly</b><span>2 months free</span>` was kept as "Yearly2 months free". They read
+  `spaced_text` now (`src/story/collect.ts`): a space between child elements, layout-free (no reflow on a tap, as
+  `innerText` would force), and no further than the first 200 characters, so a big tappable card costs no more than
+  its first words. Visits recorded before keep their words as they were.
+- **`replay-core/story` has no DOM in it.** It re-exported the collector, which listens to a tab and named `Window`
+  through `say`, so a product's Worker that only read a summary (`story_filter_of`, `summary_of`) failed to type
+  without the DOM's types. The collector is the recorders' own now, exported by no entry (no product imported it).
+- **`replay-core/say` types in a Worker.** `hear_early` listens on a `TEarlyTab` of its own shape, not the DOM's
+  `Window`, and in a Worker (no `location`) hears nothing. `tsconfig.worker.json` checks `story` and `say` both.
+
 ## 2026-12-06 · The core is open source, with a README to build from and two films of what it does
 
 ![A booking page on the left, its replay a moment behind on the right, the visit's story below](docs/replay.gif)

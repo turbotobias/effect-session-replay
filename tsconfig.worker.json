@@ -15,6 +15,8 @@
     "src/marks/index.ts",
     "src/seams/index.ts",
     "src/server/index.ts",
-    "src/server-marks/index.ts"
+    "src/server-marks/index.ts",
+    "src/story/index.ts",
+    "src/say/index.ts"
   ]
 }
