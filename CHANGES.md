@@ -11,6 +11,11 @@ every visitor, so its console draws today's page under the marks, as turbotobias
 - **`record-marks`**: a copy out of a field, out of the product's `ReplayMarksBlocks.unnamed` or out of its chat
   names nothing (a `copy` mark with no text), as a click there already did. Setyang's hero shows the address a typed
   shop name makes; a copy of it said what was typed. `test/record-marks.test.ts` holds the three.
+- **The server half type-checks without the DOM.** A Worker's own `tsconfig` (no `dom` lib) failed on the gate and
+  the seams (`document`, `location`, `sessionStorage`) and on `masked_text`'s `Element`. The gate and the seams
+  declare the little of the page they read, `masked_text` takes any `TMaskedIn` (`closest`), and the core's own
+  `check` now proves the Worker's entry points under `tsconfig.worker.json` (no DOM). Types only: nothing runs
+  differently.
 - **`products.json`** lists Setyang, checked for this release on the branch that moves it
   (`--branch setyang=claude/replay-core-fc29a9`).
 

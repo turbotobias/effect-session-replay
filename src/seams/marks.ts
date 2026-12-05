@@ -18,6 +18,9 @@ import type { HttpServerRequest } from 'effect/http'
 
 import type { TMarksAddress } from '../marks/visit'
 
+/** The page, as `ReplayMarksTags`' default reads it: said here, so a Worker's types (no DOM) read the seams too. */
+declare const document: { readonly documentElement: { readonly lang: string } }
+
 /* ── Blocks: what the recorder leaves out ────────────────────────────────── */
 
 /**

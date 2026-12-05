@@ -25,7 +25,7 @@
     "./player-dom": "./src/player-dom/index.ts"
   },
   "scripts": {
-    "check": "tsc --noEmit -p tsconfig.json",
+    "check": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.worker.json",
     "test": "vitest run"
   },
   "peerDependencies": {

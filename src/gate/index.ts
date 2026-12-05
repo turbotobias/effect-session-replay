@@ -26,6 +26,15 @@
  */
 
 /**
+ * The page's own, as much of each as the gate reads: said here, not taken from
+ * the DOM's types, so a product's Worker, whose types have none, reads this
+ * file too (the door's `choice_in` is here; `tsconfig.worker.json`). In a
+ * browser they are the page's; on a Worker nothing reads them.
+ */
+declare const document: { readonly cookie: string }
+declare const location: { readonly pathname: string }
+
+/**
  * What a product says to the gate: the cookie a browser's choice is kept in —
  * `off`, never recorded, `on`, recorded all the same — and the pages nothing
  * is recorded on. Its `ReplayGate` and `ReplayPages`, as plain values, because
@@ -132,7 +141,7 @@ export const tab_now = (path: string = location.pathname): TTab => {
   const said = Object(nav['userAgentData'])['brands']
   let able = typeof CompressionStream === 'function'
   try {
-    able &&= globalThis.sessionStorage !== undefined
+    able &&= Reflect.get(globalThis, 'sessionStorage') !== undefined
   } catch {
     able = false
   }

@@ -13,6 +13,9 @@ import * as Layer from 'effect/Layer'
 
 import type { TReplayHead, TReplayTags, TReplayWhere } from '../domain/shape'
 
+/** The page's address, as `ReplayPages`' default reads it: said here, so a Worker's types (no DOM) read the seams too. */
+declare const location: { readonly pathname: string }
+
 /* ── Gate: who may record ────────────────────────────────────────────────── */
 
 /**

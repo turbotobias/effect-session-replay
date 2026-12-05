@@ -31,7 +31,7 @@
       "checkout": "~/code/setyang",
       "branch": "main",
       "package": ".",
-      "test": "pnpm exec vp test --run test/replay-core.test.ts test/platform-ops.test.ts"
+      "test": "pnpm exec tsc --noEmit -p tsconfig.worker.json && pnpm exec vp test --run test/replay-core.test.ts test/platform-ops.test.ts"
     }
   ],
   "waiting": [

@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json.schemastore.org/tsconfig",
+  // The core as a product's Worker reads it: what a Worker imports (the wire, the door and the store, the seams, the
+  // gate's rules, the formats), typed with no DOM, as a Worker's own types have none (Setyang's tsconfig.worker.json).
+  // Node's types stand in for the runtime's web globals (Request, Response, CompressionStream). `pnpm check` runs it.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "lib": ["esnext"],
+    "types": ["node"]
+  },
+  "include": [
+    "src/api/index.ts",
+    "src/domain/index.ts",
+    "src/gate/index.ts",
+    "src/marks/index.ts",
+    "src/seams/index.ts",
+    "src/server/index.ts",
+    "src/server-marks/index.ts"
+  ]
+}

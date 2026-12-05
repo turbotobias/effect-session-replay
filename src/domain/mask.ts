@@ -32,10 +32,18 @@ export const contacts_masked = (text: string): string =>
     .replace(PHONE, (run) => (run.replace(/\D/g, '').length >= PHONE_DIGITS ? stars(run) : run))
 
 /**
+ * As much of an element as masking asks of it: whether it stands inside one
+ * of the product's. Said here, not as the DOM's `HTMLElement`, so a Worker,
+ * whose types have no DOM, reads this file too (`tsconfig.worker.json`); a
+ * page's element is one.
+ */
+export type TMaskedIn = { readonly closest: (selectors: string) => unknown }
+
+/**
  * rrweb's `maskTextFn` for the product's `personal` elements: inside one,
  * every letter; elsewhere, emails and phone numbers.
  */
 export const masked_text =
   (personal: string) =>
-  (text: string, element: HTMLElement | null): string =>
+  (text: string, element: TMaskedIn | null): string =>
     element?.closest(personal) ? stars(text) : contacts_masked(text)
