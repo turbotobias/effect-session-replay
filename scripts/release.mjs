@@ -19,8 +19,9 @@
  *    on the candidate branch: fix the core, or the product's seam first, and run it again.
  *
  * `--only` checks one product and makes no tag (a look before a release); `--keep` leaves the
- * scratch worktrees under `.release/` to read. Products are told nothing: each moves its own pin
- * when it is ready, with `adopt.mjs`, and its own test keeps it honest. Exit 0 released, 1 not.
+ * scratch worktrees under `.release/` to read. Then the release's maker opens one pull request in
+ * each product, the same `adopt.mjs` run, merged by that product's own routine; its own test keeps
+ * it honest after. Exit 0 released, 1 not.
  */
 import { execSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -147,5 +148,5 @@ if (only !== undefined) {
 sh('git push -q origin HEAD:main')
 sh(`git tag -a v${version} -m "replay-core v${version}: every product green on it (${results.map((r) => r.name).join(', ')})"`)
 sh(`git push -q origin v${version}`)
-say(`\nReleased v${version} (${commit.slice(0, 7)}). Each product moves when it is ready:`)
+say(`\nReleased v${version} (${commit.slice(0, 7)}). Now one pull request in each product, by its own routine:`)
 for (const product of products) say(`  ${product.name}: node ../replay-core/scripts/adopt.mjs ${version} . --test "${product.test}"`)

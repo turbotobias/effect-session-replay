@@ -168,8 +168,10 @@ every product the same way, and no change made for one product can break another
 
   Two sessions changing the core at once cannot both release blind: a release is made level with `origin/main`, so
   the second rebases onto the first and its release checks every product again, with both changes in it.
-- **A product moves when it is ready.** It runs `adopt.mjs <x.y.z>` in its own branch, reads what `CHANGES.md` asks
-  of it, and merges and deploys by its own routine. Nobody moves another product's pin.
+- **Every product moves, by its own routine.** The release's maker opens one pull request in each product: the
+  same `adopt.mjs <x.y.z>` the release's check ran there, with what `CHANGES.md` asks of that product. Each is merged
+  and deployed by that product's own rules (its gate, its deploy, its other sessions' order). A product whose pull
+  request cannot merge says why in it, and stays on its tag until it can: it is never left on something untested.
 - **A product changes the core only through seams.** Its rules, words, storage and events are Layers in its own
   files. Its own test runs `untouched` (`replay-core/untouched`), which fails when:
   - the pin is not a release's tag (a branch, a commit, a fork or a folder);
