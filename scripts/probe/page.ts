@@ -18,28 +18,15 @@ import * as Schema from 'effect/Schema'
 
 import { LogChunkJson, type TLogChunk } from '../../src/domain/log'
 import { drawn_or_problem, log_problem, moments_of, parts_of, stage_at, state_at, visit_log_of } from '../../src/player'
-import { censor_rules, censorer, drawn_problem, events_in, type TDomEvent } from '../../src/player-dom'
+import { censor_rules, censorer, drawn_problem, events_in } from '../../src/player-dom'
 import { frame_at, marks_drawn_problem, marks_visit_of, stage_of } from '../../src/player-marks'
 
 /** What the probe hears from one format's player: each moment or page, and what was wrong. */
 export type TProbeHeard = ReadonlyArray<{ readonly at: string; readonly problem: string | null }>
 
-/** A full picture with nothing in its body: the drill's white page. */
-const emptied = (event: TDomEvent): TDomEvent => {
-  if (event.type !== 2) return event
-  const strip = (node: unknown): unknown => {
-    if (typeof node !== 'object' || node === null) return node
-    const children: unknown = Reflect.get(node, 'childNodes')
-    if (Reflect.get(node, 'tagName') === 'body') return { ...node, childNodes: [] }
-    return Array.isArray(children) ? { ...node, childNodes: children.map(strip) } : node
-  }
-  const data: unknown = event.data
-  return typeof data === 'object' && data !== null ? { ...event, data: { ...data, node: strip(Reflect.get(data, 'node')) } } : event
-}
-
 const probe_dom = (texts: ReadonlyArray<string>, broken: boolean): TProbeHeard => {
   const events = texts.flatMap((text) => events_in(text)).toSorted((a, b) => a.timestamp - b.timestamp)
-  const given = broken ? events.map(emptied) : events.map(censorer())
+  const given = events.map(censorer())
   const first = given[0]?.timestamp ?? 0
   const pictured = given.find((event) => event.type === 2)
   if (pictured === undefined) return [{ at: 'the visit', problem: drawn_problem(null, given) ?? null }]
@@ -51,7 +38,11 @@ const probe_dom = (texts: ReadonlyArray<string>, broken: boolean): TProbeHeard =
   const replayer = new Replayer(rrweb_events, { root, showWarning: false, mouseTail: false, insertStyleRules: [...censor_rules()] })
   const heard = moments.map((at) => {
     replayer.pause(at)
-    return { at: `${at} ms`, problem: drawn_problem(replayer.iframe.contentDocument, given) ?? null }
+    const drawn = replayer.iframe.contentDocument
+    // The drill: a player that drew a white page where the visit had one, as Keawloon's did for a day.
+    // Breaking the visit instead would prove nothing: the check compares the drawing with the visit.
+    if (broken) drawn?.body?.replaceChildren()
+    return { at: `${at} ms`, problem: drawn_problem(drawn, given) ?? null }
   })
   replayer.destroy()
   root.remove()
