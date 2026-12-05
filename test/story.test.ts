@@ -20,11 +20,11 @@ import { story_of_dom } from '../src/player-dom'
 import { start_recording, type TTabWindow } from '../src/record'
 import { start_marks, type TMarksTab } from '../src/record-marks'
 import { listen_said, say_problem, say_step } from '../src/say'
+import { collect_story, spaced_text } from '../src/story/collect'
 import { Replays } from '../src/server'
 import {
   STORY_NONE,
   STORY_WORDS_EN,
-  collect_story,
   cut_path,
   first_problem,
   had_problem,
@@ -238,7 +238,7 @@ describe('the collector', () => {
 
   it('marks rage on one spot, and a tap on what looks tappable that changed nothing, once a burst', async () => {
     document.body.innerHTML = `
-      <button id="dead">Pay now</button>
+      <button id="dead"><b>Pay</b><span>now</span></button>
       <button id="live">Next</button>
       <p id="text">Words</p>
       <div data-replay-mask><button id="mine">Kari Nordmann</button></div>`
@@ -271,6 +271,15 @@ describe('the collector', () => {
       ],
     )
   }, 8_000)
+
+  it('reads a tapped control’s words apart, as they read, and no further than its first ones', () => {
+    document.body.innerHTML = '<button id="plan"><b>Yearly</b><span>2 months free</span></button>'
+    const plan = document.getElementById('plan') ?? assert.fail('plan')
+    assert.strictEqual(plan.textContent, 'Yearly2 months free')
+    assert.strictEqual(spaced_text(plan).replace(/\s+/g, ' ').trim(), 'Yearly 2 months free')
+    document.body.innerHTML = `<div id="card">${'<p>word</p>'.repeat(500)}</div>`
+    assert.ok(spaced_text(document.getElementById('card') ?? assert.fail('card'), 40).length < 60)
+  })
 })
 
 /* ── Each recorder keeps them in its format ─────────────────────────────── */

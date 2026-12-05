@@ -41,7 +41,7 @@ import { MarksTallyState, new_tally, type TMarksTally } from '../marks/tally'
 import { marks_path, type MarksClient } from '../marks/visit'
 import { StorySummary } from '../domain/story'
 import { ReplayMarksBlocks, ReplayPages, ReplayMarksTags, ReplayStory, ReplayTransport } from '../seams'
-import { collect_story, type TStoryCollector } from '../story/collect'
+import { collect_story, spaced_text, type TStoryCollector } from '../story/collect'
 import { STORY_NONE, story_counted, type TStoryMark } from '../story/mark'
 
 /** A chunk goes up every 5 seconds, or sooner if it grows. */
@@ -425,7 +425,7 @@ export const start_marks = Effect.fn('replay.marks.start')(function* (options: T
   const clicked_text = (target: Element): string => {
     if (target.closest(`${FIELDS}, ${blocks.unnamed}`)) return ''
     const control = target.closest('a, button, [role="button"], label, summary') ?? target
-    return words(control.getAttribute('aria-label') || control.textContent, 60)
+    return words(control.getAttribute('aria-label') || spaced_text(control), 60)
   }
 
   // The product's chat, whose clicks come from inside its own root; links to other sites.
@@ -446,7 +446,7 @@ export const start_marks = Effect.fn('replay.marks.start')(function* (options: T
       k: 'link',
       t: now(),
       href: link.href.slice(0, 300),
-      text: words(link.textContent || link.getAttribute('aria-label'), 60),
+      text: words(spaced_text(link).trim() || link.getAttribute('aria-label'), 60),
     })
   }
   // What they copied, unless it was out of a field, which is theirs, or out of what names nothing: the product's

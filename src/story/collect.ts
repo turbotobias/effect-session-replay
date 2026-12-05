@@ -85,6 +85,34 @@ const address_of = (input: RequestInfo | URL): string =>
   typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
 
 /** Collect this page's story until `stop`. */
+/**
+ * An element's words as they read: each child element's apart. `textContent` runs them together, so a
+ * button of `<b>Yearly</b><span>2 months free</span>` said "Yearly2 months free"; this says "Yearly 2 months
+ * free" (spaces are squeezed by whoever keeps it). Walks no further than `most` characters, so a big
+ * tappable card costs no more than its first words. Layout-free, unlike `innerText`: a tap forces no reflow.
+ */
+export const spaced_text = (node: Node, most = 200): string => {
+  let text = ''
+  const walk = (at: Node): void => {
+    for (let i = 0; i < at.childNodes.length && text.length < most; i++) {
+      const child = at.childNodes[i]
+      if (child === undefined) continue
+      if (child.nodeType === TEXT_NODE) text += child.nodeValue ?? ''
+      else if (child.nodeType === ELEMENT_NODE) {
+        text += ' '
+        walk(child)
+        text += ' '
+      }
+    }
+  }
+  walk(node)
+  return text
+}
+
+/** Node types by number, so this reads the same in a tab and in a test's window. */
+const TEXT_NODE = 3
+const ELEMENT_NODE = 1
+
 export const collect_story = (options: TStoryCollect): TStoryCollector => {
   const { win, now, emit } = options
   const doc = win.document
@@ -153,7 +181,7 @@ export const collect_story = (options: TStoryCollect): TStoryCollector => {
   let watching = 0
   let away = 0
   const tapped_words = (target: Element, control: Element): string =>
-    target.closest(unnamed) !== null ? '' : words_kept(control.getAttribute('aria-label') || control.textContent || '', 40)
+    target.closest(unnamed) !== null ? '' : words_kept(control.getAttribute('aria-label') || spaced_text(control), 40)
   const looks_tappable = (target: Element): Element | null =>
     target.closest(TAPPABLE) ?? (win.getComputedStyle(target).cursor === 'pointer' ? target : null)
 

@@ -107,11 +107,30 @@ export const error_said = (event: TErrorEvent | TRejection, origin: string, at: 
 }
 
 /**
+ * What `hear_early` listens on: a browser's window, or a test's. Its own shape, not the DOM's
+ * `Window`, so a product's Worker can type a module that imports this one (it says a step).
+ */
+export type TEarlyTab = {
+  readonly location: { readonly origin: string }
+  addEventListener(type: 'error' | 'unhandledrejection', heard: (event: TErrorEvent | TRejection) => void): void
+  removeEventListener(type: 'error' | 'unhandledrejection', heard: (event: TErrorEvent | TRejection) => void): void
+}
+
+/** The page's own window, where there is one: a Worker has no `location`, and hears nothing. */
+const tab_here = (): TEarlyTab | undefined => {
+  const here: unknown = globalThis
+  return typeof here === 'object' && here !== null && 'location' in here && 'addEventListener' in here
+    ? (here as TEarlyTab)
+    : undefined
+}
+
+/**
  * Keep the page's own script errors from now on, until the recorder takes over (`listen_said`
  * hears what waited). What `stop` gives back. Call it once the gate lets the tab record.
  */
-export const hear_early = (win: Window = window): (() => void) => {
-  const heard = (event: ErrorEvent | PromiseRejectionEvent) => {
+export const hear_early = (win: TEarlyTab | undefined = tab_here()): (() => void) => {
+  if (win === undefined) return () => {}
+  const heard = (event: TErrorEvent | TRejection) => {
     if (holder()[EAR] !== undefined) return
     const item = error_said(event, win.location.origin, Date.now())
     if (item !== null) said(item)
