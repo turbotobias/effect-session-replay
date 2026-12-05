@@ -1,0 +1,23 @@
+{
+  "version": "0.1.1",
+  "files": {
+    "src/api/index.ts": "085acb0bd29d75e24d52772bdc7ce0182311ae204418b8db96d0abf2fba4e9f9",
+    "src/conformance/index.ts": "c1ef01a282db987c067653a2fe1cdd96275ca8235725882d892507d166b967cb",
+    "src/conformance/untouched.ts": "76be511013860136d1a260fc6b408b207bf87b2eead49e70562f8322fef4bd7e",
+    "src/domain/index.ts": "36967901dbeb6a6235349277c009eee6c4c70ce93c3e7c6f47b7fd8bdeb72899",
+    "src/domain/log.ts": "6eb9325faa7012b8d07ad38ed737c48560476b503fbe299b5a621e8d064da59a",
+    "src/domain/shape.ts": "ab76fabe17862e6ecc2cdca063340938dee8df6c2233f872dc212464aa8709a6",
+    "src/domain/trim.ts": "b6832ed15654da76ea051ac66da682f4e83650e8cfeb6efe2c939f0c5a4d3c4f",
+    "src/gate/index.ts": "dad3b2db6ca45ade39529be3e1c405cf867bda4347717a7db385157ffd81829c",
+    "src/player/index.ts": "80322dff1c6acc8167c4cb6d7652d71e20e83807267b47b488fc36d6536b4f85",
+    "src/record/index.ts": "50aacc7fc8138283492523543299871ebbc35ba52eb5fd78f5b4e6e841185c9c",
+    "src/seams/index.ts": "2bde6d96c06a0b08f296fe290d799a1e08e805674c1d68cb01ca8a154aae5860",
+    "src/server/index.ts": "b3759096e930740c7b0f7386abbb9e5153eeded52298dcf18f4d4ddcb4758f5c",
+    "src/server/ingest.ts": "02eae64f28385fed4948b94f78084ea6a6a01037e293f068c1dcc7bba8bf5ddd",
+    "src/server/store.ts": "cad9295cd715bf64dcc88aaa43bc931a9b57b72f4f58021cc7feefcad0e796cf",
+    "src/testing/bucket.ts": "d965c8489e2d30562c3b1e0100cffeaae3de330cf7014da3f29fa3129a97bee0",
+    "src/testing/door.ts": "11b539432ad5bbe85e9d2c72a21e8fa3d96e808e73af79528edb600d9afdb934",
+    "src/testing/index.ts": "958bd4948a41e791854c644ec7e1e52173a6010960adbd6a14e0501337187189",
+    "src/testing/sample.ts": "8d50d022d7d3e93b347bd0873a3344dea63dc16d8feba8fd11dd4df275d34533"
+  }
+}
