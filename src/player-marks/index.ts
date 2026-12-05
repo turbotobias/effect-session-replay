@@ -206,12 +206,20 @@ export const played_to = (stage: TMarksStage, from: number, elapsed: number, ski
 /** What can be wrong with a marks visit as a player draws it: one of every format's problems (`../domain/drawn.ts`). */
 export type TMarksProblem = Extract<TReplayProblem, 'no-marks' | 'unplaced' | 'no-page' | 'blank'>
 
+/** The marks' own problems, before any page: `marks_problem`'s answer. */
+export type TMarksOwnProblem = Extract<TMarksProblem, 'no-marks' | 'unplaced'>
+
 /**
  * What is wrong with the marks themselves, before any page is drawn: none at
  * all (`no-marks`), or nothing to place them on — no page they were on, or no
  * window with a size (`unplaced`).
+ *
+ * Its return type is the alias, not `Extract<…> | undefined` written inline: a
+ * product's Vite reads this file's exports with es-module-lexer, which stops at
+ * `> | undefined =>`, and the JSX it tries next fails on TypeScript
+ * (`test/lexed.test.ts`).
  */
-export const marks_problem = (stage: TMarksStage): Extract<TMarksProblem, 'no-marks' | 'unplaced'> | undefined => {
+export const marks_problem = (stage: TMarksStage): TMarksOwnProblem | undefined => {
   if (stage.times.length === 0) return 'no-marks'
   const page = stage.pages.events[0]
   if (page === undefined) return 'unplaced'

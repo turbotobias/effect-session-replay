@@ -3,6 +3,18 @@
 Every change to the core gets a line here (DESIGN.md, "Rules for anyone changing the core"). The log only grows: a console on a newer
 core reads a visit an older one recorded. `adopt.mjs` prints what lies between a product's pin and the new one.
 
+## v0.5.1 — 2026-12-06 · Every source file reads as a module to a product's bundler
+
+v0.5.0's `marks_problem` had its return type written inline (`Extract<…> | undefined =>`). es-module-lexer cannot
+read that line. A product's Vite reads each dependency's exports with that lexer, and retries a file it cannot read
+as JSX, which fails on TypeScript. Setyang's deploy stopped at its link previews, a Vite server over the console's
+pages; nothing had shipped.
+
+- `marks_problem` returns the new `TMarksOwnProblem | undefined`. The answers are the same.
+- `test/lexed.test.ts` lexes every file under `src/` with vitest's own es-module-lexer, the one Vite's optimizer
+  runs. It fails on v0.5.0's file.
+- A product needs nothing more than the pin.
+
 ## v0.5.0 — 2026-12-06 · Every player says when it did not draw, and a probe plays one every night
 
 v0.3.3 ended Keawloon's white replays, but not what let a day of them go unseen: no player said it drew nothing,
