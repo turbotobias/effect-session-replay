@@ -7,7 +7,18 @@
       "checkout": "~/code/pace",
       "branch": "main",
       "package": "apps/web",
-      "test": "./pace test apps/web/test/replay-core.test.ts apps/web/test/replay.test.ts apps/web/test/replay-log.test.ts apps/web/test/replay-privacy.test.ts apps/web/test/replay-record.test.ts apps/web/test/yes-replays.test.ts"
+      "test": "./pace test apps/web/test/replay-core.test.ts apps/web/test/replay.test.ts apps/web/test/replay-log.test.ts apps/web/test/replay-privacy.test.ts apps/web/test/replay-record.test.ts apps/web/test/yes-replays.test.ts",
+      "probe": {
+        "origin": "https://pacepacepace.com",
+        "format": "log",
+        "cookie": "pace_replay",
+        "base": "/api",
+        "page": "/",
+        "pass": {
+          "header": "x-pace-pass",
+          "keychain": "pace-edge-pass"
+        }
+      }
     },
     {
       "name": "keawloon",
