@@ -8,7 +8,8 @@
  * (`../gate`, and the product's own `ReplayShare`): a tab that is not
  * recorded never fetches rrweb. It carries Effect's core and nothing more of
  * it — no Schema, no `HttpClient`: it sends with the browser's `fetch`, each
- * send its own span, so it costs a page about 14 kB gzipped beside rrweb's 23.
+ * send its own span, so it costs a page about 14 kB gzipped beside rrweb's 23
+ * (measured in Keawloon's bundle, 2026-12-05).
  *
  * ## When it records
  *
@@ -57,9 +58,9 @@
  * @see ../player-dom — how a console reads what it sent
  */
 import { record } from '@rrweb/record'
+import * as Data from 'effect/Data'
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
-import * as Schema from 'effect/Schema'
 
 import { ALIVE_TAG, type TDomEvent } from '../domain/dom'
 import { masked_text } from '../domain/mask'
@@ -115,10 +116,13 @@ export const DOM_VISIT_KEY = 'replay-core-dom-visit'
 /** How rrweb samples what moves: the mouse, the scroll, media, a field typed in. */
 const SAMPLING = { mousemove: 50, scroll: 150, media: 800, input: 'last' } as const
 
-/** A send that did not land: the Worker refused it, or did not answer. */
-export class ErrorReplayDomSend extends Schema.TaggedError<ErrorReplayDomSend>()('ErrorReplayDomSend', {
-  reason: Schema.String,
-}) {}
+/**
+ * A send that did not land: the Worker refused it, or did not answer. A `Data` error, not a
+ * Schema one: this chunk carries no Schema (a guest's page pays for every kilobyte).
+ */
+export class ErrorReplayDomSend extends Data.TaggedError('ErrorReplayDomSend')<{
+  readonly reason: 'gzip' | 'unreachable'
+}> {}
 
 /* ── The visit ───────────────────────────────────────────────────────────── */
 
@@ -261,7 +265,7 @@ type TOutgoing = {
  * `ReplayTransport`, `ReplayPages` and `ReplayGate`; `ReplayShare`,
  * `ReplayMask` and `ReplayTags` are the core's unless the product gives its own.
  */
-export const start_dom_recording = Effect.fn('replay.dom.start')(function* (options: TDomOptions = {}) {
+export const start_dom_recording = /* @__PURE__ */ Effect.fn('replay.dom.start')(function* (options: TDomOptions = {}) {
   const context = yield* Effect.context<never>()
   const run = Effect.runForkWith(context)
   const run_now = Effect.runSyncWith(context)

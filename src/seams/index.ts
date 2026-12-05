@@ -333,10 +333,5 @@ export const replay_visits = (given: Partial<TReplayVisits>): TReplayVisits => (
   forgotten: given.forgotten ?? (() => Effect.void),
 })
 
-/** What a DOM player draws in words: the panel where a part was left out. */
-export type TDomWords = {
-  readonly hidden: string
-}
-
-/** The core's English. */
-export const DOM_WORDS_EN: TDomWords = { hidden: 'Hidden for privacy' }
+/** What a DOM player draws in words (`../domain/dom`). */
+export { DOM_WORDS_EN, type TDomWords } from '../domain/dom'

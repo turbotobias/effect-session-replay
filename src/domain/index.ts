@@ -6,3 +6,5 @@
 export * from './shape'
 export * from './log'
 export * from './trim'
+export * from './dom'
+export * from './mask'

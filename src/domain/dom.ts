@@ -68,3 +68,11 @@ export const is_dom_event = (value: unknown): value is TDomEvent =>
   typeof Reflect.get(value, 'type') === 'number' &&
   typeof Reflect.get(value, 'timestamp') === 'number' &&
   Number.isFinite(Reflect.get(value, 'timestamp'))
+
+/** What a DOM player draws in words: the panel where a part was left out. */
+export type TDomWords = {
+  readonly hidden: string
+}
+
+/** The core's English. */
+export const DOM_WORDS_EN: TDomWords = { hidden: 'Hidden for privacy' }

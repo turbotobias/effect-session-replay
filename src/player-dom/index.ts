@@ -16,29 +16,31 @@
  * rrweb is not loaded here: the events are read as the core reads them
  * (`../domain/dom.ts`), and handed back of the type they came as.
  *
- * Plain functions (R1), and one Effect: unzipping a chunk.
+ * Plain functions (R1), and one Effect: unzipping a chunk. No Schema and no
+ * seams: a console that only draws imports none of Effect.
  */
+import * as Data from 'effect/Data'
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
-import * as Schema from 'effect/Schema'
 
 import {
   DOM_CLICK,
   DOM_EVENT,
   DOM_NODE,
   DOM_SOURCE,
+  DOM_WORDS_EN,
   data_field,
   is_dom_event,
   type TDomEvent,
+  type TDomWords,
 } from '../domain/dom'
-import { DOM_WORDS_EN, type TDomWords } from '../seams'
 
 export * from '../domain/dom'
 
-/** A chunk that does not read: not gzip, nor JSON, nor rrweb's events. */
-export class ErrorReplayChunk extends Schema.TaggedError<ErrorReplayChunk>()('ErrorReplayChunk', {
-  reason: Schema.Literals(['unzip', 'json']),
-}) {}
+/** A chunk that does not read: not gzip, nor JSON, nor rrweb's events. A `Data` error: a console's player carries no Schema. */
+export class ErrorReplayChunk extends Data.TaggedError('ErrorReplayChunk')<{
+  readonly reason: 'unzip' | 'json'
+}> {}
 
 /* ── A chunk ─────────────────────────────────────────────────────────────── */
 
@@ -49,7 +51,7 @@ const is_gzip = (bytes: Uint8Array): boolean => bytes[0] === 0x1f && bytes[1] ==
  * A chunk's text: its bytes unzipped, as every chunk is kept (the store's
  * `chunk`), or as they are when they were never zipped.
  */
-export const unzipped = Effect.fn('replay.dom.unzip')(function* (bytes: ArrayBuffer | Uint8Array) {
+export const unzipped = /* @__PURE__ */ Effect.fn('replay.dom.unzip')(function* (bytes: ArrayBuffer | Uint8Array) {
   const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)
   yield* Effect.annotateCurrentSpan({ 'replay.bytes': view.byteLength })
   if (!is_gzip(view)) return new TextDecoder().decode(view)
