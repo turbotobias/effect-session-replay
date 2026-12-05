@@ -101,7 +101,7 @@ A product implements the core by providing Layers; the compiler names whatever i
 | Service | What it decides | Kind | Pace gives |
 | --- | --- | --- | --- |
 | `ReplayGate` | **Who may record:** the cookie a browser's choice is kept in (`off`, never recorded; `on`, recorded all the same), and how much an address may send (`admits`) | `Context.Service`; its first-load half is plain `TGateRules` | `pace_replay`; `REPLAY_LIMIT`, sixty a minute an address |
-| `ReplayWatcher` | **Who may watch:** the console's sign-in, in front of every `watch` endpoint | `HttpApiMiddleware` | Its admin gate (`admin_gate`), around the endpoints |
+| `ReplayWatcher` | **Who may watch:** the console's sign-in, in front of every `watch` endpoint | `HttpApiMiddleware` | `watched_behind`: its admin gate (`run_admin`) already stands around the routes |
 | `ReplayIdentity` | **Who the page found signed in**, told to the recorder: a reader, or the owner, whose tab stops | `Context.Reference`, default hears nothing | The session read (`ReadSession`) tells it |
 | `ReplayStorage` | **Where replays are kept:** the bucket the chunks and heads go in (R2's binding, or anything shaped like it). The heads may instead go in the product's `SqlClient`, for a product whose console queries visits (Keawloon's Visitors); that layer is the next release's, not v0.1.0's | `Context.Service` | `pace-replays`, heads as R2 metadata |
 | `ReplayTransport` | **Where the tab sends:** the ingest's base path, which the product mounts the `ingest` group under, and the `HttpClient` | `Context.Service`, plus `HttpClient` | `/api` (so `/api/replay/:id/:seq`) |
@@ -154,13 +154,16 @@ replay-core/                github.com/turbotobias/replay-core (private)
 
 Pace is the first product (v0.1.0). It keeps only its seams, in `apps/web`:
 
-- `app/replay/*`: its gate rules (`pace_replay`, its private pages), its transport (`/api`), its identity (`SignedIn`,
-  which `ReadSession` tells) and the recorder bound to them; the rest re-exported from the core so its tests read as
-  they did.
-- `worker/api/replay.ts`: the core's `ingest` endpoints with its limiter and its telling of Yes.
-- `worker/replays.ts`: the core's store.
-- `worker/api/admin.ts`: the core's `watch` endpoints behind its admin gate.
-- `app/admin/replay-log.ts`: the core's player model in its words; `views/admin-detail/log-player.ts` draws it.
+- `app/replay/gate.ts`: its rules (`PACE_RULES`: the `pace_replay` cookie, its private pages), for the first load.
+- `app/replay/record.ts`: the recorder bound to its gate, pages and ingest (`REPLAY_INGEST`, `/api`, named in
+  `app/eui/seam.ts` as every address is), its build and the key a tab keeps its visit under (`pace-replay`).
+- `app/replay/signed.ts`: `ReplayIdentity` under the name its pages know (`SignedIn`), which `ReadSession` tells.
+- `worker/api/replay.ts`: the core's ingest routes behind its limiter (`REPLAY_LIMIT`), telling Yes of a visit
+  begun, unless from Google's network (D419).
+- `worker/api/admin.ts`: the core's `watch` routes behind its admin gate, over its bucket (`REPLAYS`).
+- `test/replay-core.test.ts`: conformance over all of it.
+- The rest (`app/replay/{shape,log,trim}.ts`, `worker/replays.ts`, `app/admin/replay-log.ts`, the clock in
+  `replay-said.ts`) re-exports the core under the names Pace's pages and tests already import.
 
 rrweb's player (`replay-player.ts`) and its words stay Pace's, for visits recorded before 2026-12-05, until they age
 out (about 2027-01-02).
