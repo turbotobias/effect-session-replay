@@ -40,7 +40,14 @@
       "checkout": "~/code/turbotobias",
       "branch": "main",
       "package": "apps/turbotobias",
-      "test": "cd apps/turbotobias && npx vp test --run test/replay-core.test.ts test/owner.test.ts"
+      "test": "cd apps/turbotobias && npx vp test --run test/replay-core.test.ts test/owner.test.ts",
+      "probe": {
+        "origin": "https://turbotobias.com",
+        "format": "marks",
+        "cookie": "tt-replay",
+        "base": "/api",
+        "page": "/en/me"
+      }
     },
     {
       "name": "setyang",
@@ -48,7 +55,14 @@
       "checkout": "~/code/setyang",
       "branch": "main",
       "package": ".",
-      "test": "pnpm exec tsc --noEmit -p tsconfig.worker.json && pnpm exec vp test --run test/replay-core.test.ts test/platform-ops.test.ts"
+      "test": "pnpm exec tsc --noEmit -p tsconfig.worker.json && pnpm exec vp test --run test/replay-core.test.ts test/platform-ops.test.ts",
+      "probe": {
+        "origin": "https://setyang.com",
+        "format": "marks",
+        "cookie": "setyang_replay",
+        "base": "/api/platform",
+        "page": "/"
+      }
     }
   ],
   "waiting": [
