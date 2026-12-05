@@ -56,6 +56,17 @@ export class ReplayTooMany extends Schema.TaggedError<ReplayTooMany>()(
   { httpApiStatus: 429 },
 ) {}
 
+/**
+ * The visit is over, as the product's `ReplayVisits` says (past its caps,
+ * ended, a robot's): nothing more of it is kept, and the DOM recorder stops.
+ * (v0.2.0; never answered unless a product says so.)
+ */
+export class ReplayOver extends Schema.TaggedError<ReplayOver>()(
+  'ReplayOver',
+  {},
+  { httpApiStatus: 410 },
+) {}
+
 /** No replay by that name, or no such chunk of it. */
 export class ReplayNotFound extends Schema.TaggedError<ReplayNotFound>()(
   'ReplayNotFound',
@@ -125,7 +136,7 @@ export class IngestApi extends HttpApiGroup.make('ingest').add(
     headers: { [HEAD_HEADER]: HeadInHeader },
     payload: ChunkBytes,
     success: HttpApiSchema.NoContent,
-    error: [ReplayRefused, ReplayTooLarge, ReplayTooMany, ReplayUnavailable],
+    error: [ReplayRefused, ReplayTooLarge, ReplayTooMany, ReplayOver, ReplayUnavailable],
   }).middleware(ReplayDoor),
   HttpApiEndpoint.post('forget', '/replay/:id/forget', {
     params: { id: IdParam },

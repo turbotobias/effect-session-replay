@@ -9,7 +9,7 @@ import * as Layer from 'effect/Layer'
 import { HttpRouter, type HttpServerResponse } from 'effect/http'
 
 import type { TConformanceDoor, TConformanceProduct } from '../conformance'
-import type { TVisitBegun } from '../seams'
+import type { TReplayBucket, TVisitBegun } from '../seams'
 import { WORDS_EN } from '../seams'
 import {
   chunk_route,
@@ -22,13 +22,21 @@ import {
 } from '../server/ingest'
 import { Replays } from '../server/store'
 import { memory_bucket } from './bucket'
-import { SAMPLE_BASE, SAMPLE_RULES, sample_seams } from './sample'
+import { SAMPLE_BASE, SAMPLE_DOM_WORDS, SAMPLE_MASK, SAMPLE_RULES, sample_seams, sample_visits } from './sample'
 
-/** A fresh Worker of the sample's: `admits` false turns every address away. */
-export const sample_door = (admits = true): TConformanceDoor & { readonly begun: ReadonlyArray<TVisitBegun> } => {
-  const bucket = memory_bucket()
+/**
+ * A fresh Worker of the sample's: `admits` false turns every address away;
+ * `bucket` is where it keeps replays (a fresh one in memory by default).
+ */
+export const sample_door = (
+  admits = true,
+  bucket: TReplayBucket = memory_bucket(),
+): TConformanceDoor & { readonly begun: ReadonlyArray<TVisitBegun> } => {
   const begun: Array<TVisitBegun> = []
-  const seams = Replays.layer.pipe(Layer.provideMerge(sample_seams({ bucket, admits, told: begun })))
+  const ended: Array<string> = []
+  const seams = Replays.layer.pipe(
+    Layer.provideMerge(sample_seams({ bucket, admits, told: begun, visits: sample_visits(ended) })),
+  )
   const served = <E, R>(route: Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>) =>
     route.pipe(Effect.provide(Layer.mergeAll(seams, watched_behind)))
   const app = HttpRouter.toWebHandler(
@@ -42,7 +50,13 @@ export const sample_door = (admits = true): TConformanceDoor & { readonly begun:
     ]),
     { disableLogger: true },
   )
-  return { fetch: (request) => app.handler(request), bucket, told: () => begun.length, begun }
+  return {
+    fetch: (request) => app.handler(request),
+    bucket,
+    told: () => begun.length,
+    begun,
+    end: async (id) => void ended.push(id),
+  }
 }
 
 /** The sample product, as a product hands itself to `conformance`. */
@@ -54,3 +68,19 @@ export const SAMPLE_PRODUCT: TConformanceProduct = {
   words: [WORDS_EN],
   door: sample_door,
 }
+
+/**
+ * The sample product recording its pages as rrweb's events (v0.2.0), over
+ * the buckets `bucket` makes (a fresh one in memory each, by default; a test
+ * gives one over SQL).
+ */
+export const sample_dom_product = (bucket: () => TReplayBucket = () => memory_bucket()): TConformanceProduct => ({
+  ...SAMPLE_PRODUCT,
+  door: (admits) => sample_door(admits, bucket()),
+  dom: {
+    mask: SAMPLE_MASK,
+    cuts: [{ text: '[{"data":{"href":"https://sample.test/key/abcd1234"}}]', never: 'abcd1234' }],
+    secret_tags: ['key'],
+    words: SAMPLE_DOM_WORDS,
+  },
+})

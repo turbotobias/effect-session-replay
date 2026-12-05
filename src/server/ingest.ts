@@ -36,6 +36,7 @@ import {
   ReplayApi,
   ReplayDoor,
   ReplayNotFound,
+  ReplayOver,
   ReplayRefused,
   ReplayTooLarge,
   ReplayTooMany,
@@ -52,10 +53,11 @@ import {
   os_of,
   replay_name,
   robot_network,
+  type TReplayHead,
   type TReplayWhere,
 } from '../domain/shape'
 import { choice_in } from '../gate'
-import { ReplayEvents, ReplayGate } from '../seams'
+import { ReplayEvents, ReplayGate, ReplayVisits, type TChunkComing, type TReplayVisits } from '../seams'
 import { ErrorReplays, Replays } from './store'
 
 /** How far ahead of the Worker a tab's clock may say its visit started. */
@@ -173,6 +175,32 @@ const unavailable = (error: ErrorReplays) =>
 
 /* ── Ingest ──────────────────────────────────────────────────────────────── */
 
+/** Is this gzip, by its first two bytes? */
+const is_gzip = (bytes: Uint8Array): boolean => bytes[0] === 0x1f && bytes[1] === 0x8b
+
+/**
+ * A chunk's bytes as they are kept: gzipped. A tab gzips every chunk but the
+ * one a closing page sends as it is (the DOM recorder's last, `../record-dom`),
+ * which is gzipped here, so every chunk a console reads is gzip.
+ */
+export const gzipped = Effect.fn('replay.gzip')(function* (payload: Uint8Array) {
+  const copy = payload.slice().buffer
+  if (is_gzip(payload)) return copy
+  yield* Effect.annotateCurrentSpan({ 'replay.bytes': payload.byteLength })
+  return yield* Effect.tryPromise({
+    try: () => new Response(new Blob([copy]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer(),
+    catch: () => new ReplayRefused({ reason: 'unreadable' }),
+  })
+})
+
+/** The head as the store keeps it: with only the tags the product says to keep. */
+const stored_head = (head: TReplayHead, visits: TReplayVisits): TReplayHead => {
+  const { tags, ...bare } = head
+  if (tags === undefined) return bare
+  const kept = visits.stored(tags)
+  return Object.keys(kept).length === 0 ? bare : { ...bare, tags: kept }
+}
+
 /** One chunk of a tab's replay, checked and kept; the first of a visit is told. */
 export const chunk_endpoint = HttpApiBuilder.endpoint(ReplayApi, 'ingest', 'chunk', ({ params, headers, payload }) =>
   Effect.gen(function* () {
@@ -183,19 +211,22 @@ export const chunk_endpoint = HttpApiBuilder.endpoint(ReplayApi, 'ingest', 'chun
     if (!(yield* admitted)) return yield* new ReplayTooMany()
 
     const request = yield* HttpServerRequest.HttpServerRequest
-    const where = where_of(cf_of(request), request.headers['user-agent'] ?? '')
+    const agent = request.headers['user-agent'] ?? ''
+    const where = where_of(cf_of(request), agent)
     const name = replay_name(head.started, params.id)
+    // A copy of its own, so what is kept is this chunk's bytes alone; gzipped, if the page was
+    // closing and sent it as it was.
+    const body = yield* gzipped(payload)
+    const visits = yield* ReplayVisits
+    const chunk: TChunkComing = { id: params.id, name, seq: params.seq, head, where, agent, bytes: body.byteLength }
+    // The product's say: a visit it calls over keeps nothing more, and its tab stops.
+    if ((yield* visits.coming(chunk)) === 'over') return yield* new ReplayOver()
     const replays = yield* Replays
     const kept = yield* Effect.result(
-      replays.put({
-        name,
-        seq: params.seq,
-        // A copy of its own, so what is kept is this chunk's bytes alone.
-        body: payload.slice().buffer,
-        head: { ...head, chunks: params.seq + 1, ...where },
-      }),
+      replays.put({ name, seq: params.seq, body, head: { ...stored_head(head, visits), chunks: params.seq + 1, ...where } }),
     )
     if (Result.isFailure(kept)) return yield* new ReplayUnavailable()
+    yield* visits.kept(chunk)
     // A visit's first chunk, kept: the product hears of it once (its name is the key).
     if (params.seq === 0) yield* (yield* ReplayEvents).begun({ name, head, where })
   }).pipe(Effect.withSpan('replay.chunk', { kind: 'server' })),

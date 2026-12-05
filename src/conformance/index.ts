@@ -9,10 +9,12 @@
  * one's, and forgets it at the end.
  */
 import * as Effect from 'effect/Effect'
+import type * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
 import * as Result from 'effect/Result'
 import { FetchHttpClient } from 'effect/http'
 import { HttpApiClient } from 'effect/http-api'
+import type { SqlClient, SqlError } from 'effect/sql'
 
 import { replay_api } from '../api'
 import {
@@ -23,8 +25,20 @@ import {
   replay_name,
   type TReplayHead,
 } from '../domain/shape'
+import { contacts_masked, masked_text } from '../domain/mask'
 import { not_recorded, type TGateRules, type TTab } from '../gate'
-import { chunk_path, forget_path, type TReplayBucket, type TReplayWords, WORDS_EN } from '../seams'
+import { chunk_events } from '../player-dom'
+import {
+  DOM_WORDS_EN,
+  chunk_path,
+  forget_path,
+  type TDomMask,
+  type TDomWords,
+  type TReplayBucket,
+  type TReplayWords,
+  WORDS_EN,
+} from '../seams'
+import { sql_bucket } from '../server/sql'
 import { Replays } from '../server/store'
 
 export interface TCheck {
@@ -41,6 +55,11 @@ export interface TConformanceDoor {
   readonly bucket: TReplayBucket
   /** How many visits the product's `ReplayEvents` was told of. */
   readonly told: () => number
+  /**
+   * v0.2.0, for the rrweb format's checks: make a visit over, as the product
+   * would (past its caps, ended), so its next chunk is answered 410.
+   */
+  readonly end?: (id: string) => Promise<void>
 }
 
 /** What a product hands the suite. */
@@ -56,6 +75,25 @@ export interface TConformanceProduct {
   readonly words: ReadonlyArray<TReplayWords>
   /** A fresh door: `admits` false turns every address away, as its limiter would. */
   readonly door: (admits: boolean) => TConformanceDoor
+  /** v0.2.0: a product that records its pages with the DOM recorder (`replay-core/record-dom`). */
+  readonly dom?: TConformanceDom
+  /**
+   * v0.2.0: a product whose replays are in its database: its `SqlClient`, its
+   * migrations applied (a migration that fails is a failed check).
+   */
+  readonly sql?: Layer.Layer<SqlClient.SqlClient, SqlError.SqlError>
+}
+
+/** What a product that records the rrweb format hands the suite beside the rest. */
+export interface TConformanceDom {
+  /** Its `ReplayMask`. */
+  readonly mask: TDomMask
+  /** Texts its `cut` must cut: each, and what must never be left of it. */
+  readonly cuts: ReadonlyArray<{ readonly text: string; readonly never: string }>
+  /** Tags its pages send that its store must never keep (`ReplayVisits.stored`): a key, say. */
+  readonly secret_tags: ReadonlyArray<string>
+  /** Its DOM player's words, each language its console speaks. */
+  readonly words: ReadonlyArray<TDomWords>
 }
 
 /** The invented visit's id: no tab makes one of nines. */
@@ -228,8 +266,132 @@ export const conformance = Effect.fn('Conformance.run')(function* (product: TCon
   const past = yield* send(turned, chunk_path(product.base, CONFORMANCE_ID, 0))
   check('ingest: an address past its rate is turned away', (past === 429 && (yield* kept(turned.bucket)) === 0) || `answered ${past}`)
 
+  /* ── v0.2.0: the rrweb format, for a product that records its pages ── */
+
+  const dom = product.dom
+  if (dom !== undefined) {
+    const rrweb_head: TReplayHead = {
+      ...head,
+      format: 'rrweb',
+      tags: Object.fromEntries([...dom.secret_tags.map((tag) => [tag, 'k'.repeat(22)] as const), ['conformance', 'yes'] as const]),
+    }
+    const events = [{ type: 4, timestamp: started, data: { href: `${origin}/`, width: 390, height: 844 } }]
+    const at = product.door(true)
+    const zipped = yield* Effect.promise(() =>
+      new Response(new Blob([JSON.stringify(events)]).stream().pipeThrough(new CompressionStream('gzip'))).bytes(),
+    )
+    const first = yield* send(at, chunk_path(product.base, CONFORMANCE_ID, 0), { head: head_header(rrweb_head), body: zipped })
+    const plain = yield* Effect.promise(() =>
+      at.fetch(
+        new Request(`${origin}${chunk_path(product.base, CONFORMANCE_ID, 1)}`, {
+          method: 'POST',
+          headers: { [HEAD_HEADER]: head_header(rrweb_head), 'content-type': 'application/json', 'user-agent': READER.agent },
+          body: JSON.stringify(events),
+        }),
+      ),
+    ).pipe(Effect.map((response) => response.status))
+    const stored = yield* Effect.result(
+      Effect.gen(function* () {
+        const replays = yield* Replays
+        const list = yield* replays.list(null)
+        const second = yield* replays.chunk(name, 1)
+        return { row: list.replays.find((row) => row.name === name), second: new Uint8Array(second) }
+      }).pipe(Effect.provide(Replays.layerFrom(at.bucket))),
+    )
+    const row = Result.isSuccess(stored) ? stored.success.row : undefined
+    check('rrweb: a visit in the rrweb format is kept, and listed as one', (first < 300 && row?.format === 'rrweb') || `answered ${first}, listed ${row?.format ?? 'nothing'}`)
+    check(
+      'rrweb: a tag the product keeps secret is never stored',
+      (row !== undefined && dom.secret_tags.every((tag) => row.tags?.[tag] === undefined)) || `stored: ${JSON.stringify(row?.tags ?? {})}`,
+    )
+    const read_back = Result.isSuccess(stored)
+      ? yield* Effect.result(chunk_events(stored.success.second))
+      : undefined
+    check(
+      'rrweb: a closing page’s chunk, sent as it was, is kept gzipped and reads back',
+      (plain < 300 &&
+        Result.isSuccess(stored) &&
+        stored.success.second[0] === 0x1f &&
+        read_back !== undefined &&
+        Result.isSuccess(read_back) &&
+        read_back.success.length === 1) ||
+        `answered ${plain}`,
+    )
+    const end = at.end
+    if (end === undefined) check('rrweb: a visit the product calls over is answered 410, and nothing more is kept', 'the product’s door cannot end a visit (`end`)')
+    else {
+      yield* Effect.promise(() => end(CONFORMANCE_ID))
+      const before = yield* kept(at.bucket)
+      const over = yield* send(at, chunk_path(product.base, CONFORMANCE_ID, 2), { head: head_header(rrweb_head), body: zipped })
+      check('rrweb: a visit the product calls over is answered 410, and nothing more is kept', (over === 410 && (yield* kept(at.bucket)) === before) || `answered ${over}`)
+    }
+    yield* send(at, forget_path(product.base, CONFORMANCE_ID, started))
+
+    const sample = 'Write to a.reader@example.com or call 081 234 5678, booked for 4.'
+    const personal = masked_text(dom.mask.personal)
+    check(
+      'mask: every email and phone number is masked, wherever it stands',
+      (() => {
+        const masked = contacts_masked(sample)
+        return !masked.includes('example.com') && !masked.includes('5678') && masked.includes('booked for 4') && personal(sample, null) === masked
+      })(),
+    )
+    check('mask: the product’s personal and left-out parts are named', dom.mask.personal.trim() !== '' && dom.mask.blocked.trim() !== '')
+    check(
+      'mask: the product’s cut leaves none of its keys',
+      (dom.cuts.length > 0 && dom.cuts.every((cut) => !dom.mask.cut(cut.text).includes(cut.never))) ||
+        `left: ${dom.cuts.filter((cut) => dom.mask.cut(cut.text).includes(cut.never)).map((cut) => cut.never).join(', ')}`,
+    )
+    check(
+      'words: the DOM player’s words, in each language',
+      dom.words.length > 0 &&
+        dom.words.every((words) => Object.keys(DOM_WORDS_EN).every((key) => {
+          const said: unknown = Reflect.get(words, key)
+          return typeof said === 'string' && said.trim() !== ''
+        })),
+    )
+  }
+
+  /* ── v0.2.0: the store in the product's database ── */
+
+  if (product.sql !== undefined) {
+    const sql_name = replay_name(started, SQL_ID)
+    const round = yield* Effect.result(
+      Effect.gen(function* () {
+        const bucket = yield* sql_bucket()
+        const replays = yield* Replays.pipe(Effect.provide(Replays.layerFrom(bucket)))
+        const where = { chunks: 2, country: '', device: 'phone', browser: 'Safari' } as const
+        yield* replays.put({ name: sql_name, seq: 0, body: bytes.slice().buffer, head: { ...head, ...where } })
+        yield* replays.put({ name: sql_name, seq: 1, body: bytes.slice().buffer, head: { ...head, ...where } })
+        const listed = (yield* replays.list(null)).replays.some((row) => row.name === sql_name && row.chunks === 2)
+        const opened = (yield* replays.open(sql_name)).chunks.join()
+        const read = new Uint8Array(yield* replays.chunk(sql_name, 1)).join()
+        yield* replays.forget(sql_name)
+        const left = (yield* Effect.promise(() => bucket.list({ prefix: '' }))).objects.filter((object) => object.key.includes(SQL_ID)).length
+        // A visit that ended in 1970: the sweep finds it, and no visit of the product's.
+        const old_name = replay_name(1, SQL_ID)
+        yield* replays.put({ name: old_name, seq: 0, body: bytes.slice().buffer, head: { ...head, started: 1, last: 1, ...where } })
+        const swept = yield* replays.sweep(2)
+        return { listed, opened, read, left, swept }
+      }).pipe(Effect.provide(product.sql)),
+    )
+    check(
+      'sql: a visit is kept, listed, opened, read back and forgotten in the product’s database',
+      (Result.isSuccess(round) &&
+        round.success.listed &&
+        round.success.opened === '0,1' &&
+        round.success.read === bytes.join() &&
+        round.success.left === 0) ||
+        (Result.isFailure(round) ? `failed: ${String(round.failure)}` : `found ${JSON.stringify(round.success)}`),
+    )
+    check('sql: retention sweeps an old visit from the product’s database', Result.isSuccess(round) && round.success.swept >= 1)
+  }
+
   return checks
 })
+
+/** The SQL check's invented visit: no tab makes one of eights. */
+export const SQL_ID = '8'.repeat(32)
 
 /** The checks that did not pass, as one line each: what a product's test asserts is empty. */
 export const failures = (checks: ReadonlyArray<TCheck>): ReadonlyArray<string> =>

@@ -30,8 +30,22 @@
  */
 import * as Schema from 'effect/Schema'
 
-/** A replay's id: 32 hex digits, made by the tab (a UUID without its dashes). */
-export const REPLAY_ID = /^[0-9a-f]{32}$/
+import {
+  BUILD_KEPT,
+  FORMATS,
+  PAGES_NAMED,
+  PATH_KEPT,
+  REPLAY_ID,
+  TAG_KEPT,
+  TAG_NAME,
+  TAGS_MOST,
+  UTM_KEPT,
+  UTM_KEYS,
+  clip,
+  type TDetail,
+} from './plain'
+
+export * from './plain'
 
 /** A replay's id as a value: branded, so it is never taken for another id. */
 export const ReplayId = Schema.String.check(Schema.isPattern(REPLAY_ID)).pipe(
@@ -40,45 +54,6 @@ export const ReplayId = Schema.String.check(Schema.isPattern(REPLAY_ID)).pipe(
 
 /** A replay's name in an address: its head's key after `heads/`. */
 export const REPLAY_NAME = /^(\d{13})-([0-9a-f]{32})$/
-
-/**
- * A visit away for longer than this is over: the next page starts another —
- * and a replay whose last event is older will gain no chunk (the tab's
- * `visit_at`).
- */
-export const VISIT_GAP_MS = 30 * 60 * 1000
-
-/** How many pages a head names; a visit to more counts the rest. */
-export const PAGES_NAMED = 12
-
-/** How much of a page's path a head keeps. */
-export const PATH_KEPT = 80
-
-/** The newest a chunk's number may be: a tab past it is not reading, it is stuck. */
-export const MAX_SEQ = 4_999
-
-/** The most one chunk may weigh, gzipped. A full picture of the atlas is a few hundred kB. */
-export const MAX_CHUNK_BYTES = 2 * 1024 * 1024
-
-/** The most the head's header may weigh. */
-export const MAX_HEAD_CHARS = 2_048
-
-/**
- * A replay recorded as Effect UI's message log: the head says so (`format`),
- * and every chunk does too (`./log.ts`). A head without it is a product's
- * older recorder's (Pace's rrweb, before 2026-12-05), which the core neither
- * reads nor refuses.
- */
-export const LOG_FORMAT = 'eui-log'
-
-/** How much of a build's name a head keeps: `Date.now().toString(36)` is eight. */
-export const BUILD_KEPT = 40
-
-/**
- * The header the head travels in: the core's, whatever the product. Pace's
- * tabs sent `x-pace-replay` until replay-core v0.1.0.
- */
-export const HEAD_HEADER = 'x-replay-head'
 
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 const Moment = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
@@ -89,12 +64,6 @@ const LANGUAGE_MOST = 35
 
 /** An IANA time zone's name (`Asia/Bangkok`, `Etc/GMT+7`): at most 64 characters. */
 export const TIME_ZONE = /^[A-Za-z][A-Za-z0-9_+\-/]{0,63}$/
-
-/** How much of one `utm_*` value a head keeps. */
-export const UTM_KEPT = 100
-
-/** The campaign tags a head keeps, in the order a head too heavy lets them go — last first. */
-export const UTM_KEYS = ['source', 'medium', 'campaign', 'term', 'content'] as const
 
 const UtmValue = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(UTM_KEPT))
 
@@ -129,6 +98,15 @@ export const AD_CLICKS = [
   'li_fat_id',
   'twclid',
 ] as const
+
+/** The format a head says its chunks are in: one of `FORMATS`. */
+export const ReplayFormat = Schema.Literals(FORMATS)
+
+/** A visit's tags as a head carries them (`tags_of` makes them so in the tab). */
+export const Tags = Schema.Record(
+  Schema.String.check(Schema.isPattern(TAG_NAME)),
+  Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(TAG_KEPT)),
+).check(Schema.isMaxProperties(TAGS_MOST))
 
 /** A screen's side in CSS pixels. */
 const Pixels = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 19_999 }))
@@ -195,43 +173,27 @@ export const ReplayHead = Schema.Struct({
   save_data: Schema.optionalKey(Schema.Boolean),
   ad: Schema.optionalKey(Schema.Literals(AD_CLICKS)),
   /**
-   * The format the chunks are in — Effect UI's message log — and the build
-   * that recorded them, which the player compares with its own. A head
-   * without them is a product's older recorder's (Pace's rrweb, before
-   * 2026-12-05).
+   * The format the chunks are in — Effect UI's message log, or rrweb's events
+   * (from replay-core v0.2.0) — and the build that recorded them, which the
+   * player compares with its own. A head without them is a product's older
+   * recorder's (Pace's rrweb, before 2026-12-05): rrweb too.
    */
-  format: Schema.optionalKey(Schema.Literal(LOG_FORMAT)),
+  format: Schema.optionalKey(ReplayFormat),
   build: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(BUILD_KEPT))),
+  /**
+   * The product's own words for whose visit it is (`ReplayTags`, v0.2.0): at
+   * most eight, each a short name and a value. The Worker tells them to the
+   * product's `ReplayVisits`, and keeps on the head only those it says to.
+   */
+  tags: Schema.optionalKey(Tags),
 })
 export type TReplayHead = typeof ReplayHead.Type
-
-/** What the browser's details are called on a head (D440): what a head too heavy lets go first. */
-const DETAILS = [
-  'save_data',
-  'connection',
-  'memory',
-  'cores',
-  'touch_points',
-  'pixel_ratio',
-  'standalone',
-  'reduced_motion',
-  'dark',
-  'display',
-  'languages',
-] as const satisfies ReadonlyArray<keyof TReplayHead>
-type TDetail = (typeof DETAILS)[number]
 
 /**
  * What a visit's start says of the browser, each only when it is one: the
  * three a head keeps from D433, its details and the ad click's name (D440).
  */
 export type TVisitor = Pick<TReplayHead, 'language' | 'time_zone' | 'utm' | 'ad' | TDetail>
-
-/** A value cut to `most` code units, never leaving half of a character that takes two. */
-export const clip = (value: string, most: number): string => {
-  const cut = value.slice(0, most)
-  return /[\uD800-\uDBFF]$/.test(cut) ? cut.slice(0, -1) : cut
-}
 
 /** The `utm_*` tags of a landing link's query (`?utm_source=x`), trimmed and cut: none, nothing. */
 export const utm_of = (search: string): TUtm | undefined => {
@@ -332,63 +294,6 @@ export const visitor_of = (said: TBrowserSaid): TVisitor => {
     ...(said.save_data === true ? { save_data: true } : {}),
     ...(ad === undefined ? {} : { ad }),
   }
-}
-
-/**
- * The head as its header says it: JSON, every character past ASCII written
- * `\uXXXX` — a header carries Latin-1 at most, and `fetch` throws on Thai —
- * and, while it weighs more than the Worker takes (`MAX_HEAD_CHARS`), the
- * least of what it says let go: the browser's details first (`DETAILS`, D440),
- * then the campaign tags, last first (D433). A visit is never refused for
- * what it says of the visitor.
- */
-export const head_header = (head: TReplayHead): string => {
-  let kept = head
-  let text = ascii_json(kept)
-  for (const let_go of LET_GO) {
-    if (text.length <= MAX_HEAD_CHARS) break
-    kept = let_go(kept)
-    text = ascii_json(kept)
-  }
-  return text
-}
-
-/** A head without one of the browser's details. */
-const without = (head: TReplayHead, detail: TDetail): TReplayHead => {
-  const less = { ...head }
-  delete less[detail]
-  return less
-}
-
-/** A head with only the first `keep` campaign tags it had, and none when that is none. */
-const tags_kept = (head: TReplayHead, keep: number): TReplayHead => {
-  const { utm, ...bare } = head
-  const kept = utm === undefined ? undefined : utm_with(utm, UTM_KEYS.slice(0, keep))
-  return kept === undefined ? bare : { ...bare, utm: kept }
-}
-
-/** What a head too heavy lets go, one at a time, in order: the details, then the tags, last first. */
-const LET_GO: ReadonlyArray<(head: TReplayHead) => TReplayHead> = [
-  ...DETAILS.map((detail) => (head: TReplayHead) => without(head, detail)),
-  ...UTM_KEYS.map((_, at) => (head: TReplayHead) => tags_kept(head, UTM_KEYS.length - 1 - at)),
-]
-
-/** JSON with every character past ASCII escaped: what `JSON.parse` reads back as it was. */
-const ascii_json = (value: TReplayHead): string =>
-  // Past `~`: JSON has already escaped everything below a space.
-  JSON.stringify(value).replace(
-    /[^ -~]/g,
-    (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`,
-  )
-
-/** The tags of `utm` named in `keys`: none, nothing. */
-const utm_with = (utm: TUtm, keys: ReadonlyArray<(typeof UTM_KEYS)[number]>): TUtm | undefined => {
-  const kept: Partial<Record<(typeof UTM_KEYS)[number], string>> = {}
-  for (const key of keys) {
-    const value = utm[key]
-    if (value !== undefined) kept[key] = value
-  }
-  return Object.keys(kept).length === 0 ? undefined : kept
 }
 
 /**

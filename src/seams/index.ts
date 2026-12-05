@@ -11,7 +11,7 @@ import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 
-import type { TReplayHead, TReplayWhere } from '../domain/shape'
+import type { TReplayHead, TReplayTags, TReplayWhere } from '../domain/shape'
 
 /* ── Gate: who may record ────────────────────────────────────────────────── */
 
@@ -207,3 +207,132 @@ export type TVisitBegun = {
 export const ReplayEvents = Context.Reference<{
   readonly begun: (visit: TVisitBegun) => Effect.Effect<void>
 }>('replay-core/ReplayEvents', { defaultValue: () => ({ begun: () => Effect.void }) })
+
+/* ── v0.2.0: the rrweb format's seams ────────────────────────────────────── */
+
+/**
+ * What a product's page says to the DOM recorder (`../record-dom`) of the
+ * visit it records now:
+ *
+ * - `Own` — the recorder keeps a visit of its own across the tab's pages, as
+ *   the log's recorder does: a new one after half an hour away. The default.
+ * - `Shared` — the product's visit, by its id (32 hex digits) and when it
+ *   began: a page that records only while the reader shares their visit
+ *   (Keawloon's chat) names the visit the rest of its pages know.
+ * - `Off` — nothing is recorded now; what the tab holds unsent is dropped.
+ */
+export type TShareNow =
+  | { readonly _tag: 'Own' }
+  | { readonly _tag: 'Shared'; readonly id: string; readonly started: number }
+  | { readonly _tag: 'Off' }
+
+/**
+ * When the DOM recorder records: `now` says which visit, if any, and `heard`
+ * runs `then` each time the product may have changed its mind (the reader
+ * ticked or unticked sharing), and gives back how to stop hearing. By
+ * default the recorder's own visit, always.
+ */
+export const ReplayShare = Context.Reference<{
+  readonly now: () => TShareNow
+  readonly heard: (then: () => void) => () => void
+}>('replay-core/ReplayShare', {
+  defaultValue: () => ({ now: () => ({ _tag: 'Own' }), heard: () => () => {} }),
+})
+
+/**
+ * What the DOM recorder keeps from a page, beyond what it keeps from every
+ * page (every field masked, every email and run of nine digits or more
+ * masked wherever it stands, every frame left out):
+ *
+ * - `personal` — elements whose every letter is masked: a reader's own
+ *   details shown back to them;
+ * - `blocked` — elements left out whole, drawn by a player as hidden (a chat,
+ *   a card's form);
+ * - `cut` — what is cut from each chunk's JSON as it is sent: a key that
+ *   stands in a link or an attribute. Never more than it cuts: the events
+ *   must still read.
+ */
+export type TDomMask = {
+  readonly personal: string
+  readonly blocked: string
+  readonly cut: (json: string) => string
+}
+
+/** The core's own: elements marked `data-replay-mask` and `data-replay-block`, and nothing cut. */
+export const DOM_MASK: TDomMask = {
+  personal: '[data-replay-mask]',
+  blocked: '[data-replay-block]',
+  cut: (json) => json,
+}
+
+/** What the DOM recorder masks, leaves out and cuts on the product's pages. */
+export const ReplayMask = Context.Reference<TDomMask>('replay-core/ReplayMask', {
+  defaultValue: () => DOM_MASK,
+})
+
+/**
+ * Whose visit it is, in the product's own words: tags read each time a chunk
+ * goes and sent on its head (`tags_of` keeps what a head may carry). The
+ * Worker tells them to `ReplayVisits` and keeps only those it is told to. By
+ * default none.
+ */
+export const ReplayTags = Context.Reference<{ readonly now: () => Readonly<Record<string, string>> }>(
+  'replay-core/ReplayTags',
+  { defaultValue: () => ({ now: () => ({}) }) },
+)
+
+/** A chunk at the Worker's door, past the core's own checks, before it is kept. */
+export type TChunkComing = {
+  /** The replay's id, 32 hex digits, and its name in the store. */
+  readonly id: string
+  readonly name: string
+  readonly seq: number
+  /** The head as the tab sent it, its tags whole. */
+  readonly head: TReplayHead
+  readonly where: Omit<TReplayWhere, 'chunks'>
+  /** The browser's own word for itself: a product reads more into it than the core keeps. */
+  readonly agent: string
+  /** What the chunk weighs as it is kept, gzipped. */
+  readonly bytes: number
+}
+
+/** What a product says of a chunk at its door: keep it, or the visit is over (410: the tab stops). */
+export type TChunkSaid = 'keep' | 'over'
+
+/**
+ * The product's say over each chunk of a visit, on its Worker:
+ *
+ * - `coming` — before it is kept: `over` answers 410, keeps nothing, and the
+ *   DOM recorder stops (a visit past the product's caps, ended, or a robot's);
+ * - `kept` — after it is kept: what the product keeps of the visit itself
+ *   (its own row, whose visit it is);
+ * - `stored` — which of the head's tags the store keeps on the head: the rest
+ *   are told to the two above and never kept (a key that opens something).
+ *
+ * By default every chunk is kept, nothing more is done, and every tag is kept.
+ * None fails: what a product cannot answer, it keeps.
+ */
+export type TReplayVisits = {
+  readonly coming: (chunk: TChunkComing) => Effect.Effect<TChunkSaid>
+  readonly kept: (chunk: TChunkComing) => Effect.Effect<void>
+  readonly stored: (tags: TReplayTags) => TReplayTags
+}
+
+export const ReplayVisits = Context.Reference<TReplayVisits>('replay-core/ReplayVisits', {
+  defaultValue: () => replay_visits({}),
+})
+
+/** A product's `ReplayVisits` from what it gives: the core's default for the rest. */
+export const replay_visits = (given: Partial<TReplayVisits>): TReplayVisits => ({
+  coming: given.coming ?? (() => Effect.succeed('keep')),
+  kept: given.kept ?? (() => Effect.void),
+  stored: given.stored ?? ((tags) => tags),
+})
+
+/** What a DOM player draws in words: the panel where a part was left out. */
+export type TDomWords = {
+  readonly hidden: string
+}
+
+/** The core's English. */
+export const DOM_WORDS_EN: TDomWords = { hidden: 'Hidden for privacy' }

@@ -5,3 +5,4 @@
  */
 export * from './store'
 export * from './ingest'
+export * from './sql'

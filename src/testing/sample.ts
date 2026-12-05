@@ -8,12 +8,18 @@ import * as Layer from 'effect/Layer'
 
 import type { TGateRules } from '../gate'
 import {
+  DOM_MASK,
+  DOM_WORDS_EN,
   ReplayEvents,
   ReplayGate,
   ReplayPages,
   ReplayStorage,
   ReplayTransport,
+  ReplayVisits,
+  replay_visits,
+  type TDomMask,
   type TReplayBucket,
+  type TReplayVisits,
   type TVisitBegun,
 } from '../seams'
 import { memory_bucket } from './bucket'
@@ -36,9 +42,11 @@ export const sample_seams = (
     readonly bucket?: TReplayBucket
     readonly admits?: boolean
     readonly told?: Array<TVisitBegun>
+    readonly visits?: TReplayVisits
   } = {},
 ) =>
   Layer.mergeAll(
+    Layer.succeed(ReplayVisits, options.visits ?? replay_visits({})),
     ReplayGate.layer({
       cookie: SAMPLE_RULES.cookie,
       admits: () => Effect.succeed(options.admits ?? true),
@@ -50,3 +58,25 @@ export const sample_seams = (
       begun: (visit) => Effect.sync(() => void options.told?.push(visit)),
     }),
   )
+
+/**
+ * The sample's DOM pages (v0.2.0): what it masks, leaves out and cuts — a
+ * made-up key in its links (`/key/<8>`) — and its secret tag (`key`).
+ */
+export const SAMPLE_MASK: TDomMask = {
+  ...DOM_MASK,
+  cut: (json) => json.replace(/\/key\/[a-z0-9]{8}/g, '/key/-'),
+}
+
+/**
+ * The sample's say over its visits: a visit it was told is over keeps
+ * nothing more, and its `key` tag is never stored.
+ */
+export const sample_visits = (ended: ReadonlyArray<string>): TReplayVisits =>
+  replay_visits({
+    coming: (chunk) => Effect.succeed(ended.includes(chunk.id) ? 'over' : 'keep'),
+    stored: (tags) => Object.fromEntries(Object.entries(tags).filter(([name]) => name !== 'key')),
+  })
+
+/** The sample's DOM player speaks English. */
+export const SAMPLE_DOM_WORDS = [DOM_WORDS_EN]

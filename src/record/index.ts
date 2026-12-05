@@ -63,13 +63,14 @@ import {
   BUILD_KEPT,
   HEAD_HEADER,
   LOG_FORMAT,
-  PAGES_NAMED,
   PATH_KEPT,
   ReplayHead,
   ReplayId,
   VISIT_GAP_MS,
   clip,
   head_header,
+  head_opened,
+  referrer_of,
   visitor_of,
   type TBrowserSaid,
 } from '../domain/shape'
@@ -135,27 +136,11 @@ export const visit_at = (kept: Option.Option<TVisit>, now: number, fresh: () => 
 
 /** The visit with a page opened in it: named, while there is room, and counted. */
 export const opened = (visit: TVisit, path: string): TVisit => {
-  const page = path.slice(0, PATH_KEPT)
-  const pages = visit.head.pages
-  if (pages.at(-1) === page) return visit
-  return {
-    ...visit,
-    head: {
-      ...visit.head,
-      pages: pages.length >= PAGES_NAMED ? pages : [...pages, page],
-      opened: visit.head.opened + 1,
-    },
-  }
+  const head = head_opened(visit.head, path)
+  return head === visit.head ? visit : { ...visit, head }
 }
 
-/** The host a visit came from, when it came from somewhere else. */
-const host_of = Option.liftThrowable((address: string): string => new URL(address).host)
-
-export const referrer_of = (referrer: string, here: string): string =>
-  Option.match(host_of(referrer), {
-    onNone: () => '',
-    onSome: (host) => (host === here ? '' : host.slice(0, PATH_KEPT)),
-  })
+export { referrer_of }
 
 /** One thing the browser says of itself, or nothing when asking throws. */
 const asked = <A>(ask: () => A): A | undefined => Option.getOrUndefined(Option.liftThrowable(ask)())
