@@ -10,8 +10,8 @@ typed seams. It never edits the core.
 **Read [DESIGN.md](DESIGN.md) first.** It covers what the core owns, the log and its versions, the seams,
 conformance, how a product adopts it, and how a change reaches every product.
 
-Status (2026-12-05): **v0.2.0** ([CHANGES.md](CHANGES.md)). Pace records the log; Keawloon records the rrweb format
-into its D1. `products.json` lists them, and what Setyang and Desk wait for.
+Status (2026-12-05): **v0.3.2** ([CHANGES.md](CHANGES.md)). Pace records the log; Keawloon records the rrweb format
+into its D1; turbotobias.com and Setyang record marks (`tt1`). `products.json` lists them, and what Desk waits for.
 
 ```bash
 pnpm install && pnpm check && pnpm test                       # types, every test (the sample product's conformance too)

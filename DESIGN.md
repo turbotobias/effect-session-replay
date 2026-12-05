@@ -244,7 +244,7 @@ Keawloon is the second product (v0.2.0), as chat-core's step 1 was. It keeps onl
 Visits recorded before the move stay in R2 (`keawloon-visits`) and stay watchable until they age out (14 days,
 2026-12-19). Its staff's JSON endpoints and the iPhone app's (`/app/replay`, protocol v1) read both.
 
-Setyang follows. It has no replay today, and the core gives it one.
+Setyang followed on marks instead (v0.3.2, below): its pages are the same for every visitor, so the marks say all.
 
 ## turbotobias.com: marks (`tt1`, v0.3.0)
 
@@ -291,6 +291,28 @@ turbotobias.com keeps only its seams, in `apps/turbotobias`:
   the site's.
 - `src/client/parts/player.ts`, `src/ui/owner/panel.ts`: the player's model drawn with its own parts.
 - `test/replay-core.test.ts`: `conformance_marks` over its routes and a D1 made from its migrations, and `untouched`.
+
+## Setyang: marks (v0.3.2)
+
+Setyang (a white-label repair-shop app; React on a Cloudflare Worker, Durable Objects, D1) had no replay. It records
+its marketing site on the apex, server-drawn and the same for every visitor, as marks (`tt1`): its console draws the
+site's page as it is today, in a frame with no script, at the visitor's window, with the marks over it. Never a shop's
+pages (there Setyang is the shop's processor under Thailand's PDPA), never signing in, making a shop or paying, never
+the console or the admin. Its privacy notice says what is recorded and for how long (30 days). It keeps only its seams:
+
+- `shared/replay.ts`: its rules (`REPLAY_RULES`: the cookie is the core's, never set; the console's staff are left
+  out by their session at the Worker), the base (`/api/platform`), the watch (`/api/platform/console`), the key a
+  tab keeps its visit under (`setyang-replay`), its chat (`.chat-sheet`, `setyang:chat-opened`).
+- `site/main.tsx`, `site/replay.ts`: the gate on the first load, then `record_marks` in a chunk of its own with its
+  blocks (`data-replay-block`: the address its hero makes of a typed name) and its tags (the page's language,
+  whether the visitor wrote in its chat).
+- `worker/platform/replays.ts`: the door and the watch routes on its platform router, `ReplayGate` over its
+  per-place limiter, `ReplayMarksVisits` over its registry's `replays` rows (D1), `MarksStore` over its own bucket
+  (`REPLAYS`), and the console's sign-in in front of the watch wire; the list and a visit deleted are its console API.
+- `src/admin/visits.tsx`, `src/admin/visit-player.tsx`: the player's model drawn with its own parts, in Thai and
+  English (`ReplayMarksWords` from its dictionaries).
+- `test/replay-core.test.ts`: `conformance_marks` through its whole router (a registry made from its migrations, a
+  bucket in memory), and `untouched`.
 
 ## Rules for anyone changing the core
 

@@ -3,6 +3,23 @@
 Every change to the core gets a line here (DESIGN.md, "Rules for anyone changing the core"). The log only grows: a console on a newer
 core reads a visit an older one recorded. `adopt.mjs` prints what lies between a product's pin and the new one.
 
+## v0.3.2 — 2026-12-05 · Setyang joins, on marks
+
+Setyang, the fourth product, records its marketing site as marks (`tt1`): its pages are server-drawn and the same for
+every visitor, so its console draws today's page under the marks, as turbotobias.com does.
+
+- **`record-marks`**: a copy out of a field, out of the product's `ReplayMarksBlocks.unnamed` or out of its chat
+  names nothing (a `copy` mark with no text), as a click there already did. Setyang's hero shows the address a typed
+  shop name makes; a copy of it said what was typed. `test/record-marks.test.ts` holds the three.
+- **`products.json`** lists Setyang, checked for this release on the branch that moves it
+  (`--branch setyang=claude/replay-core-fc29a9`).
+
+**A product must:**
+
+- **Pace, Keawloon, turbotobias:** nothing but the pin (`adopt.mjs 0.3.2`).
+- **Setyang:** pin `github:turbotobias/replay-core#v0.3.2`, add `replay-core` to vitest's `server.deps.inline`, give
+  its seams (DESIGN.md, "Setyang: marks"), and run `conformance_marks` and `untouched` in `test/replay-core.test.ts`.
+
 ## v0.3.1 — 2026-12-05 · The seams page-light again
 
 v0.3.0's marks seams defined `ErrorMarksVisits` with `Schema.TaggedError`, so every page that imports

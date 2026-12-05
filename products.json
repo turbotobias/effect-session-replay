@@ -24,14 +24,17 @@
       "branch": "main",
       "package": "apps/turbotobias",
       "test": "cd apps/turbotobias && npx vp test --run test/replay-core.test.ts test/owner.test.ts"
-    }
-  ],
-  "waiting": [
+    },
     {
       "name": "setyang",
       "repo": "turbotobias/setyang",
-      "needs": "its pages on the rrweb format (record-dom, player-dom: v0.2.0), then a replay of its own: it has none today"
-    },
+      "checkout": "~/code/setyang",
+      "branch": "main",
+      "package": ".",
+      "test": "pnpm exec vp test --run test/replay-core.test.ts test/platform-ops.test.ts"
+    }
+  ],
+  "waiting": [
     {
       "name": "desk",
       "needs": "a repository"
