@@ -20,7 +20,14 @@ import {
   type TMarksAbout,
   type TMarksKept,
 } from '../seams'
-import { marks_chunk_route, marks_manifest_route, marks_watch_chunk_route } from '../server-marks/ingest'
+import {
+  marks_chunk_route,
+  marks_drawn_route,
+  marks_health_route,
+  marks_manifest_route,
+  marks_probe_route,
+  marks_watch_chunk_route,
+} from '../server-marks/ingest'
 import { MarksStore } from '../server-marks/store'
 import { memory_bucket } from './bucket'
 import { SAMPLE_BASE, SAMPLE_RULES, sample_seams } from './sample'
@@ -101,6 +108,9 @@ export const sample_marks_door = (
   const app = HttpRouter.toWebHandler(
     HttpRouter.addAll([
       HttpRouter.route('POST', `${SAMPLE_BASE}/replays`, served(marks_chunk_route)),
+      HttpRouter.route('POST', `${SAMPLE_BASE}/replays/probe`, served(marks_probe_route)),
+      HttpRouter.route('GET', `${SAMPLE_BASE}/replays/health`, served(marks_health_route)),
+      HttpRouter.route('POST', `${SAMPLE_WATCH}/replays/:id/drawn`, served(marks_drawn_route)),
       HttpRouter.route('GET', `${SAMPLE_WATCH}/replays/:id`, served(marks_manifest_route)),
       HttpRouter.route('GET', `${SAMPLE_WATCH}/replays/:id/chunks/:seq`, served(marks_watch_chunk_route)),
     ]),

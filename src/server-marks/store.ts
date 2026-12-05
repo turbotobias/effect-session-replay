@@ -19,6 +19,8 @@ import * as Layer from 'effect/Layer'
 import { MARKS_FORMAT, MARKS_MAX_CHUNKS, type TMarksFormat } from '../marks/format'
 import { marks_chunk_key, marks_prefix, marks_seq_of } from '../marks/visit'
 import { ReplayStorage, type TReplayBucket } from '../seams'
+import type { TDrawnReport } from '../domain/drawn'
+import { count_drawn, keep_drawn, prefixed, PROBES } from '../server/health'
 import { ErrorReplays } from '../server/store'
 import { memory_bucket } from '../testing/bucket'
 
@@ -34,22 +36,39 @@ const store = <A>(name: string, attempt: () => Promise<A>) =>
     catch: () => new ErrorReplays({ reason: 'store' }),
   }).pipe(Effect.withSpan(name, { kind: 'client' }))
 
+/** Keep one chunk, gzipped, marked with its format when it says one. */
+export type TMarksPut = (input: {
+  readonly id: string
+  readonly seq: number
+  readonly body: ArrayBuffer
+  readonly format: typeof MARKS_FORMAT | undefined
+}) => Effect.Effect<void, ErrorReplays>
+
 export class MarksStore extends Context.Service<
   MarksStore,
   {
     /** Keep one chunk, gzipped, marked with its format when it says one. */
-    readonly put: (input: {
-      readonly id: string
-      readonly seq: number
-      readonly body: ArrayBuffer
-      readonly format: typeof MARKS_FORMAT | undefined
-    }) => Effect.Effect<void, ErrorReplays>
+    readonly put: TMarksPut
     /** A visit's chunks and their format: none, a visit that sent nothing yet (or was forgotten). */
     readonly open: (id: string) => Effect.Effect<TMarksChunks, ErrorReplays>
     /** One chunk's bytes, gzipped as kept. */
     readonly chunk: (id: string, seq: number) => Effect.Effect<ArrayBuffer, ErrorReplays>
     /** Delete a visit's chunks; how many went. */
     readonly forget: (id: string) => Effect.Effect<number, ErrorReplays>
+    /**
+     * The nightly probe's visits (v0.4.0), kept apart under `probe/` (`../server/health.ts`):
+     * `put` as a reader's chunk; `take` reads one back whole, then forgets it.
+     */
+    readonly probe: {
+      readonly put: TMarksPut
+      readonly take: (
+        id: string,
+      ) => Effect.Effect<{ readonly format: TMarksFormat; readonly chunks: ReadonlyArray<ArrayBuffer> }, ErrorReplays>
+    }
+    /** Keep what a console's player heard of a visit it drew (v0.4.0): once a visit, player and problem. */
+    readonly drawn: (id: string, report: TDrawnReport) => Effect.Effect<void, ErrorReplays>
+    /** How many reports were heard since `since`. */
+    readonly undrawn: (since: number) => Effect.Effect<number, ErrorReplays>
   }
 >()('replay-core/MarksStore') {
   /** Over the product's bucket (`ReplayStorage`). */
@@ -88,7 +107,8 @@ const listed = (bucket: TReplayBucket, id: string) =>
     return objects
   })
 
-const make = (bucket: TReplayBucket): MarksStore['Service'] => ({
+/** A store's own work over a bucket: what a reader's visits and the probe's both are. */
+const plain = (bucket: TReplayBucket): Omit<MarksStore['Service'], 'probe' | 'drawn' | 'undrawn'> => ({
   put: Effect.fn('replays.marks.put')(function* ({ id, seq, body, format }) {
     yield* Effect.annotateCurrentSpan({ 'replay.seq': seq, 'replay.bytes': body.byteLength })
     yield* store('replays.marks.put.chunk', () =>
@@ -127,3 +147,28 @@ const make = (bucket: TReplayBucket): MarksStore['Service'] => ({
     return keys.length
   }),
 })
+
+const failed = () => new ErrorReplays({ reason: 'store' })
+
+const make = (bucket: TReplayBucket): MarksStore['Service'] => {
+  const probes = plain(prefixed(bucket, PROBES))
+  return {
+    ...plain(bucket),
+    probe: {
+      put: probes.put,
+      take: Effect.fn('replays.marks.probe.take')(function* (id) {
+        const opened = yield* probes.open(id)
+        if (opened.seqs.length === 0) return yield* new ErrorReplays({ reason: 'not_found' })
+        const chunks: Array<ArrayBuffer> = []
+        for (const seq of opened.seqs) chunks.push(yield* probes.chunk(id, seq))
+        yield* probes.forget(id)
+        yield* Effect.annotateCurrentSpan({ 'replay.chunks': chunks.length })
+        return { format: opened.format, chunks }
+      }),
+    },
+    drawn: Effect.fn('replays.marks.drawn')(function* (id, report) {
+      yield* keep_drawn(bucket, id, report, Date.now(), failed)
+    }),
+    undrawn: (since) => count_drawn(bucket, since, failed).pipe(Effect.withSpan('replays.marks.undrawn')),
+  }
+}

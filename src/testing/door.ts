@@ -13,9 +13,12 @@ import type { TReplayBucket, TVisitBegun } from '../seams'
 import { WORDS_EN } from '../seams'
 import {
   chunk_route,
+  drawn_route,
   forget_route,
+  health_route,
   list_route,
   open_route,
+  probe_route,
   watch_chunk_route,
   watch_forget_route,
   watched_behind,
@@ -43,6 +46,9 @@ export const sample_door = (
   const app = HttpRouter.toWebHandler(
     HttpRouter.addAll([
       HttpRouter.route('POST', `${SAMPLE_BASE}/replay/:id/forget`, served(forget_route)),
+      HttpRouter.route('POST', `${SAMPLE_BASE}/replay/:id/probe`, served(probe_route)),
+      HttpRouter.route('GET', `${SAMPLE_BASE}/replay/health`, served(health_route)),
+      HttpRouter.route('POST', `${SAMPLE_BASE}/admin/replays/:name/drawn`, served(drawn_route)),
       HttpRouter.route('POST', `${SAMPLE_BASE}/replay/:id/:seq([0-9]+)`, served(chunk_route)),
       HttpRouter.route('GET', `${SAMPLE_BASE}/admin/replays`, served(list_route)),
       HttpRouter.route('GET', `${SAMPLE_BASE}/admin/replays/:name`, served(open_route)),

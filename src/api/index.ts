@@ -23,10 +23,12 @@ import {
   MAX_SEQ,
   REPLAY_ID,
   REPLAY_NAME,
+  Replay,
   ReplayHead,
   ReplayList,
   ReplayOpened,
 } from '../domain/shape'
+import { PLAYER_NAME, REPLAY_PROBLEMS } from '../domain/drawn'
 
 /* ── Errors ──────────────────────────────────────────────────────────────── */
 
@@ -128,6 +130,21 @@ export const ChunkBytes = Schema.Uint8Array.pipe(
   HttpApiSchema.asUint8Array({ contentType: 'application/octet-stream' }),
 )
 
+/** What a console's player heard, as its beacon says it (`../health`): which player, and the problem. */
+export const DrawnReport = Schema.Struct({
+  player: Schema.String.check(Schema.isPattern(PLAYER_NAME)),
+  problem: Schema.Literals(REPLAY_PROBLEMS),
+})
+
+/** The probe's visit, read back whole (v0.4.0): its row, and every chunk's gzipped bytes in base64, in order. */
+export const ProbeTaken = Schema.Struct({
+  replay: Replay,
+  chunks: Schema.Array(Schema.String.check(Schema.isBase64())),
+})
+
+/** How many replays a console's players found wanting since `since` (ms since 1970). */
+export const ReplayHealth = Schema.Struct({ undrawn: Schema.Int, since: Schema.Int })
+
 /* ── Groups ──────────────────────────────────────────────────────────────── */
 
 export class IngestApi extends HttpApiGroup.make('ingest').add(
@@ -142,6 +159,18 @@ export class IngestApi extends HttpApiGroup.make('ingest').add(
     params: { id: IdParam },
     query: { started: Schema.Int },
     success: HttpApiSchema.NoContent,
+    error: [ReplayTooMany, ReplayUnavailable],
+  }),
+  // The nightly probe reads its own visit back, once (v0.4.0): only ever one a `probe` browser sent.
+  HttpApiEndpoint.post('probe', '/replay/:id/probe', {
+    params: { id: IdParam },
+    query: { started: Schema.Int },
+    success: ProbeTaken,
+    error: [ReplayNotFound, ReplayTooMany, ReplayUnavailable],
+  }),
+  // How many replays the consoles' players found wanting lately: a count, nothing of any visit.
+  HttpApiEndpoint.get('health', '/replay/health', {
+    success: ReplayHealth,
     error: [ReplayTooMany, ReplayUnavailable],
   }),
 ) {}
@@ -167,6 +196,12 @@ export class WatchApi extends HttpApiGroup.make('watch')
     HttpApiEndpoint.post('forget', '/replays/:name/forget', {
       params: { name: NameParam },
       success: Schema.Struct({ forgotten: Schema.Boolean }),
+      error: [ReplayNotFound, ReplayUnavailable],
+    }),
+    HttpApiEndpoint.post('drawn', '/replays/:name/drawn', {
+      params: { name: NameParam },
+      payload: DrawnReport,
+      success: HttpApiSchema.NoContent,
       error: [ReplayNotFound, ReplayUnavailable],
     }),
   )

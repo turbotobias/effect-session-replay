@@ -15,7 +15,7 @@ import type { TCheck } from '../conformance'
 import { not_recorded, type TGateRules, type TTab } from '../gate'
 import { MAX_CHUNK_BYTES } from '../domain/shape'
 import { MARKS_FORMAT, MARKS_MAX_CHUNKS, type TMarkEvent } from '../marks/format'
-import { marks_chunk_key, marks_path } from '../marks/visit'
+import { marks_chunk_key, marks_health_path, marks_path, marks_probe_path } from '../marks/visit'
 import { MARKS_WORDS_EN, type TMarksWords, type TReplayBucket } from '../seams'
 
 export { failures, type TCheck } from '../conformance'
@@ -267,6 +267,84 @@ export const conformance_marks = Effect.fn('Conformance.marks')(function* (produ
   check(
     'ingest: an address past its rate is turned away',
     (past === 429 && (yield* count_in(turned.bucket)) === 0) || `answered ${past}`,
+  )
+
+  /* ── v0.4.0: the nightly probe's visit, kept apart, and the players' reports ── */
+
+  const probe_cookie = `${rules.cookie}=probe`
+  check(
+    'gate: records the nightly probe, a machine, when its browser says probe',
+    not_recorded(
+      {
+        ...READER,
+        agent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/131.0 Safari/537.36',
+        automated: true,
+        cookie: probe_cookie,
+      },
+      rules,
+    ) === null,
+  )
+  const probing = product.door(true)
+  const probed = yield* send(probing, address(0), first, { cookie: probe_cookie })
+  const probed_manifest = yield* watch(probing, `/replays/${id}`)
+  check(
+    'probe: a probe’s chunk is kept apart: no visit of the product’s, told to nothing',
+    (probed === 204 && probing.kept() === 0 && probing.told() === 0 && probed_manifest.status === 404) ||
+      `answered ${probed}, kept ${probing.kept()}, told ${probing.told()}, manifest ${probed_manifest.status}`,
+  )
+  const take = () =>
+    Effect.promise(() =>
+      probing.fetch(new Request(`${ORIGIN}${marks_probe_path(product.base, id)}`, { method: 'POST' })),
+    )
+  const taken = yield* take()
+  const taken_body: unknown = taken.status === 200 ? yield* Effect.promise(() => taken.json()) : null
+  const chunks: unknown = typeof taken_body === 'object' && taken_body !== null ? Reflect.get(taken_body, 'chunks') : null
+  const first_taken =
+    Array.isArray(chunks) && typeof chunks[0] === 'string' ? Uint8Array.from(atob(chunks[0]), (c) => c.charCodeAt(0)) : null
+  check(
+    'probe: read back once, byte for byte, in tt1',
+    (taken.status === 200 &&
+      Reflect.get(Object(taken_body), 'format') === MARKS_FORMAT &&
+      Array.isArray(chunks) &&
+      chunks.length === 1 &&
+      first_taken?.join() === first.join()) ||
+      `answered ${taken.status}`,
+  )
+  const again = yield* take()
+  check(
+    'probe: then gone, nothing left',
+    (again.status === 404 && (yield* count_in(probing.bucket)) === 0) || `answered ${again.status}`,
+  )
+
+  const health = () =>
+    Effect.promise(() => door.fetch(new Request(`${ORIGIN}${marks_health_path(product.base)}`))).pipe(
+      Effect.flatMap((response) =>
+        response.status === 200
+          ? Effect.promise(() => response.json()).pipe(Effect.map((said: unknown) => Reflect.get(Object(said), 'undrawn')))
+          : Effect.succeed(`answered ${response.status}`),
+      ),
+    )
+  check('health: the count of visits the players found wanting answers', (yield* health()) === 0)
+  const report = (headers: Readonly<Record<string, string>>) =>
+    Effect.promise(() =>
+      door.fetch(
+        new Request(`${ORIGIN}${product.watch}/replays/${id}/drawn`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', ...headers },
+          body: JSON.stringify({ player: 'conformance', problem: 'blank' }),
+        }),
+      ),
+    ).pipe(Effect.map((response) => response.status))
+  const stranger_report = yield* report({})
+  check(
+    'drawn: a reader the product does not let watch cannot report',
+    stranger_report === 401 || stranger_report === 403 || `answered ${stranger_report}`,
+  )
+  const reported = [yield* report(product.watcher), yield* report(product.watcher)]
+  const counted = yield* health()
+  check(
+    'drawn: what a player heard is kept, once a visit, player and problem, and counted',
+    (reported.every((status) => status === 204) && counted === 1) || `answered ${reported.join(', ')}, counted ${String(counted)}`,
   )
 
   return checks

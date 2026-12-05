@@ -23,9 +23,12 @@ import * as Option from 'effect/Option'
 import { events_of, type TMarkEvent, type TMarkOf } from '../marks/format'
 import { new_tally, rrweb_time, tally_rrweb, type TMarksMoment, type TMarksPage } from '../marks/tally'
 import type { TMarksSummary } from '../marks/visit'
+import { page_problem, type TDrawnDocument, type TReplayProblem } from '../domain/drawn'
 import { MARKS_WORDS_EN, type TMarksWords } from '../seams'
 import { RAGE_MS, RAGE_PX, RAGE_TAPS, type TStoryMark } from '../story/mark'
 import { story_moments, type TStoryMoment } from '../story/model'
+
+export { page_problem, REPLAY_PROBLEMS, type TDrawnDocument, type TDrawnReport, type TReplayProblem } from '../domain/drawn'
 
 /** A gap longer than this, with skipping on, is jumped over. */
 export const SKIP_MS = 3000
@@ -197,6 +200,38 @@ export const played_to = (stage: TMarksStage, from: number, elapsed: number, ski
   }
   return Math.min(stage.duration, to)
 }
+
+/* ── Did it draw ─────────────────────────────────────────────────────────── */
+
+/** What can be wrong with a marks visit as a player draws it: one of every format's problems (`../domain/drawn.ts`). */
+export type TMarksProblem = Extract<TReplayProblem, 'no-marks' | 'unplaced' | 'no-page' | 'blank'>
+
+/**
+ * What is wrong with the marks themselves, before any page is drawn: none at
+ * all (`no-marks`), or nothing to place them on — no page they were on, or no
+ * window with a size (`unplaced`).
+ */
+export const marks_problem = (stage: TMarksStage): Extract<TMarksProblem, 'no-marks' | 'unplaced'> | undefined => {
+  if (stage.times.length === 0) return 'no-marks'
+  const page = stage.pages.events[0]
+  if (page === undefined) return 'unplaced'
+  const view = stage.views.events.find((event) => event.w > 0 && event.h > 0)
+  return view === undefined ? 'unplaced' : undefined
+}
+
+/**
+ * What is wrong with a marks visit as a player drew it, or nothing (v0.4.0): the
+ * marks (`marks_problem`), then today's page in its frame (`page_problem`) — the
+ * frame's `contentDocument` once it loaded, and the status the site answered
+ * when the player asked for the page itself. A player asks it each time its
+ * frame loads a page, and tells its product what it hears, once a visit
+ * (`tell_drawn`, `../health`).
+ */
+export const marks_drawn_problem = (
+  stage: TMarksStage,
+  doc: TDrawnDocument | null | undefined,
+  status?: number,
+): TMarksProblem | undefined => marks_problem(stage) ?? page_problem(doc, status)
 
 /* ── The visit's line ────────────────────────────────────────────────────── */
 

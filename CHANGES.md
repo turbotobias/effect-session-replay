@@ -3,6 +3,47 @@
 Every change to the core gets a line here (DESIGN.md, "Rules for anyone changing the core"). The log only grows: a console on a newer
 core reads a visit an older one recorded. `adopt.mjs` prints what lies between a product's pin and the new one.
 
+## v0.5.0 — 2026-12-06 · Every player says when it did not draw, and a probe plays one every night
+
+v0.3.3 ended Keawloon's white replays, but not what let a day of them go unseen: no player said it drew nothing,
+and nothing played a visit end to end. Now every format's player checks what it drew, tells its product, and a
+nightly probe records a visit of its own in each product, through production, and plays it.
+
+- **One check a format, one name for each problem** (`replay-core/health`, and each player's own): `drawn_problem`
+  (DOM, v0.3.3), **`marks_drawn_problem(stage, doc, status)`** (`player-marks`: no marks, marks with nowhere to go,
+  today's page gone or white) and **`log_problem({ chunks, read, log })`** with **`drawn_or_problem(draw)`**
+  (`player`: a chunk that did not read, a log of nothing, no part mounted, a player that threw). The problems are one
+  list, `REPLAY_PROBLEMS`; `page_problem(doc, status)` is the page check under the first two.
+- **A console tells its product** (`tell_drawn(drawn_path(watch, visit), { player, problem })`, a beacon) at
+  **`POST <watch>/replays/:name/drawn`** (`drawn_route`, `server`) or **`POST <watch>/replays/:id/drawn`**
+  (`marks_drawn_route`, `server-marks`), behind its `ReplayWatcher`. The store keeps it once a visit, player and
+  problem, under `drawn/`, and the Worker logs it (`replay undrawn`, the player and the problem): the product's
+  telemetry. **`GET <ingest>/replay/health`** (`health_route`) and **`GET <base>/replays/health`**
+  (`marks_health_route`) answer how many in the last 26 hours, a count and nothing of any visit.
+- **The nightly probe** (`scripts/probe.mjs`, launchd `com.replay-core.probe`): Chromium opens each product's own
+  public page with the product's cookie set to **`probe`**, moves, clicks and scrolls; the product's real recorder
+  sends to production's ingest; the probe reads its visit back, plays it in that format's player in Chromium, reads
+  the product's health count, and pages a person (ntfy) on anything wrong. It types nothing and opens no reader's
+  visit. **The gate records a browser whose choice is `probe`** though it is a machine; **the Worker keeps its visit
+  apart**, under `probe/`: listed nowhere, the product's seams never told (no visit row, no "someone is here"), read
+  back once at **`POST <ingest>/replay/:id/probe?started=`** (`probe_route`) or **`POST <base>/replays/probe?id=`**
+  (`marks_probe_route`), and gone. A browser that sets `probe` itself only hides its own visit. `sweep` takes a
+  probe's leftovers and old reports with the rest.
+- **Conformance** checks both: a probe's chunk is kept apart and told to nothing, read back once byte for byte and
+  then gone, and the count answers; the marks suite also reports through the watch wire and counts it.
+- **Played in Chromium, every format** (`test/play.test.ts`): a marks visit recorded by the core's marks recorder
+  plays over today's page with its marks placed, and a page gone or white is named; a log visit is read and every
+  part's state drawn at every moment, and a chunk that does not read is named.
+
+**A product must** (the conformance suite fails until it has):
+
+- **Mount** the probe and the count under its ingest (`probe_route` and `health_route`; marks: `marks_probe_route`
+  and `marks_health_route`), and the report under its watch wire (`drawn_route`; marks: `marks_drawn_route`), beside
+  the routes it mounts now. A static segment (`/replays/health`) is matched before a param one (`/replays/:id`).
+- **Report from its players**: ask its format's check once a visit has drawn (each page a marks player loads), and
+  `tell_drawn` what it hears, once a visit.
+- **Be probed**: give `products.json` its `probe` (its origin, a public page, its gate's cookie, its ingest base and
+  format), then deploy, since its recorder's gate and its Worker change.
 ## v0.4.0 — 2026-12-06 · A visit's story: what went wrong, on the line, and visits found by it
 
 Every recorder now collects a visit's **story** beside its format, and every player reads it back: our own script

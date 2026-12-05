@@ -32,6 +32,8 @@ import {
   DOM_WORDS_EN,
   chunk_path,
   forget_path,
+  health_path,
+  probe_path,
   type TDomMask,
   type TDomWords,
   type TReplayBucket,
@@ -265,6 +267,49 @@ export const conformance = Effect.fn('Conformance.run')(function* (product: TCon
   const turned = product.door(false)
   const past = yield* send(turned, chunk_path(product.base, CONFORMANCE_ID, 0))
   check('ingest: an address past its rate is turned away', (past === 429 && (yield* kept(turned.bucket)) === 0) || `answered ${past}`)
+
+  /* ── v0.4.0: the nightly probe's visit, kept apart, and the players' count ── */
+
+  const probe_cookie = `${rules.cookie}=probe`
+  check(
+    'gate: records the nightly probe, a machine, when its browser says probe',
+    not_recorded({ ...READER, agent: MACHINES[1] ?? '', automated: true, cookie: probe_cookie }, rules) === null,
+  )
+  const probing = product.door(true)
+  const probed = yield* send(probing, chunk_path(product.base, CONFORMANCE_ID, 0), { cookie: probe_cookie })
+  const listed = yield* Effect.result(
+    Replays.use((replays) => replays.list(null)).pipe(Effect.provide(Replays.layerFrom(probing.bucket))),
+  )
+  check(
+    'probe: a probe’s chunk is kept apart: listed nowhere, told to nothing',
+    (probed === 204 &&
+      probing.told() === 0 &&
+      Result.isSuccess(listed) &&
+      !listed.success.replays.some((row) => row.name === name)) ||
+      `answered ${probed}, told ${probing.told()}`,
+  )
+  const take = () =>
+    Effect.promise(() =>
+      probing.fetch(new Request(`${origin}${probe_path(product.base, CONFORMANCE_ID, started)}`, { method: 'POST' })),
+    )
+  const taken = yield* take()
+  const taken_body: unknown = taken.status === 200 ? yield* Effect.promise(() => taken.json()) : null
+  const chunks: unknown = typeof taken_body === 'object' && taken_body !== null ? Reflect.get(taken_body, 'chunks') : null
+  const first_taken = Array.isArray(chunks) && typeof chunks[0] === 'string' ? Uint8Array.from(atob(chunks[0]), (c) => c.charCodeAt(0)) : null
+  check(
+    'probe: read back once, byte for byte',
+    (taken.status === 200 && Array.isArray(chunks) && chunks.length === 1 && first_taken?.join() === bytes.join()) ||
+      `answered ${taken.status}`,
+  )
+  const again = yield* take()
+  check('probe: then gone, nothing left', (again.status === 404 && (yield* kept(probing.bucket)) === 0) || `answered ${again.status}`)
+  const health = yield* Effect.promise(() => probing.fetch(new Request(`${origin}${health_path(product.base)}`)))
+  const counted: unknown = health.status === 200 ? yield* Effect.promise(() => health.json()) : null
+  check(
+    'health: the count of replays the players found wanting answers',
+    (health.status === 200 && typeof counted === 'object' && counted !== null && Reflect.get(counted, 'undrawn') === 0) ||
+      `answered ${health.status}`,
+  )
 
   /* ── v0.2.0: the rrweb format, for a product that records its pages ── */
 

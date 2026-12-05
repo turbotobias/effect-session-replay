@@ -59,6 +59,7 @@ import {
 import { choice_in } from '../gate'
 import { ReplayEvents, ReplayGate, ReplayVisits, type TChunkComing, type TReplayVisits } from '../seams'
 import { story_filter_of } from '../story/model'
+import { base64_of, HEALTH_MS } from './health'
 import { ErrorReplays, Replays } from './store'
 
 /** How far ahead of the Worker a tab's clock may say its visit started. */
@@ -218,11 +219,20 @@ export const chunk_endpoint = HttpApiBuilder.endpoint(ReplayApi, 'ingest', 'chun
     // A copy of its own, so what is kept is this chunk's bytes alone; gzipped, if the page was
     // closing and sent it as it was.
     const body = yield* gzipped(payload)
+    const replays = yield* Replays
+    // The nightly probe's visit (v0.4.0): kept apart, and nothing of the product's is told of it.
+    if (choice_in(request.headers['cookie'] ?? '', (yield* ReplayGate).cookie) === 'probe') {
+      yield* Effect.annotateCurrentSpan({ 'replay.probe': true })
+      const probed = yield* Effect.result(
+        replays.probe.put({ name, seq: params.seq, body, head: { ...head, chunks: params.seq + 1, ...where } }),
+      )
+      if (Result.isFailure(probed)) return yield* new ReplayUnavailable()
+      return
+    }
     const visits = yield* ReplayVisits
     const chunk: TChunkComing = { id: params.id, name, seq: params.seq, head, where, agent, bytes: body.byteLength }
     // The product's say: a visit it calls over keeps nothing more, and its tab stops.
     if ((yield* visits.coming(chunk)) === 'over') return yield* new ReplayOver()
-    const replays = yield* Replays
     const kept = yield* Effect.result(
       replays.put({ name, seq: params.seq, body, head: { ...stored_head(head, visits), chunks: params.seq + 1, ...where } }),
     )
@@ -246,7 +256,52 @@ export const forget_endpoint = HttpApiBuilder.endpoint(ReplayApi, 'ingest', 'for
   }).pipe(Effect.withSpan('replay.forget', { kind: 'server' })),
 )
 
+/**
+ * The nightly probe reads its own visit back (v0.4.0): whole, then it is gone. Only a visit a
+ * `probe` browser sent is under `probe/`, so no reader's visit can be read here.
+ */
+export const probe_endpoint = HttpApiBuilder.endpoint(ReplayApi, 'ingest', 'probe', ({ params, query }) =>
+  Effect.gen(function* () {
+    if (!(yield* admitted)) return yield* new ReplayTooMany()
+    const replays = yield* Replays
+    const taken = yield* replays.probe.take(replay_name(query.started, params.id)).pipe(Effect.mapError(unavailable))
+    return { replay: taken.replay, chunks: taken.chunks.map((chunk) => base64_of(new Uint8Array(chunk))) }
+  }).pipe(Effect.withSpan('replay.probe', { kind: 'server' })),
+)
+
+/** How many replays the consoles' players found wanting in the last day: a count, for the probe. */
+export const health_endpoint = HttpApiBuilder.endpoint(ReplayApi, 'ingest', 'health', () =>
+  Effect.gen(function* () {
+    if (!(yield* admitted)) return yield* new ReplayTooMany()
+    const since = Date.now() - HEALTH_MS
+    const undrawn = yield* (yield* Replays).undrawn(since).pipe(Effect.mapError(() => new ReplayUnavailable()))
+    yield* Effect.annotateCurrentSpan({ 'replay.undrawn': undrawn })
+    return { undrawn, since }
+  }).pipe(Effect.withSpan('replay.health', { kind: 'server' })),
+)
+
 /* ── Watch ───────────────────────────────────────────────────────────────── */
+
+/**
+ * What a console's player heard of a replay it drew (`../health`): kept once a replay, player
+ * and problem, and said in the product's logs, its telemetry.
+ */
+export const drawn_endpoint = HttpApiBuilder.endpoint(ReplayApi, 'watch', 'drawn', ({ params, payload }) =>
+  Effect.gen(function* () {
+    const replays = yield* Replays
+    yield* replays.drawn(params.name, payload)
+    yield* Effect.logWarning('replay undrawn').pipe(
+      Effect.annotateLogs({ 'replay.player': payload.player, 'replay.problem': payload.problem }),
+    )
+  }).pipe(
+    Effect.mapError(unavailable),
+    Effect.withSpan('replay.watch.drawn', {
+      kind: 'server',
+      attributes: { 'replay.player': payload.player, 'replay.problem': payload.problem },
+    }),
+  ),
+)
+
 
 /** A page of the replays, newest first; `cursor` from the page before; `story` a filter (v0.4.0), one that is not none. */
 export const list_endpoint = HttpApiBuilder.endpoint(ReplayApi, 'watch', 'list', ({ query }) =>
@@ -295,6 +350,15 @@ export const watch_forget_endpoint = HttpApiBuilder.endpoint(ReplayApi, 'watch',
  */
 const as_route = <A, E, R, E2, R2>(endpoint: Effect.Effect<Effect.Effect<A, E, R>, E2, R2>) =>
   Effect.flatten(endpoint).pipe(Effect.provide(HttpServer.layerServices))
+
+/** `POST <ingest>/replay/:id/probe?started=`: the probe's visit, read back once. Public, as the door is. */
+export const probe_route = as_route(probe_endpoint)
+
+/** `GET <ingest>/replay/health`: how many replays the players found wanting lately. Public: a count. */
+export const health_route = as_route(health_endpoint)
+
+/** `POST <watch>/replays/:name/drawn`, behind the product's `ReplayWatcher`: what a console's player heard. */
+export const drawn_route = as_route(drawn_endpoint)
 
 /** `POST <ingest>/replay/:id/:seq`. */
 export const chunk_route = as_route(chunk_endpoint).pipe(Effect.provide(ReplayDoorLive))

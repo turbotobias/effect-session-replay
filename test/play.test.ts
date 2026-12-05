@@ -1,5 +1,9 @@
 /**
- * The DOM format played in a real browser (v0.3.3): Chromium, rrweb's own `Replayer`, every event
+ * Every format played in a real browser: the DOM format (v0.3.3), and from v0.4.0 the marks
+ * format (turbotobias.com's and Setyang's: today's page in a frame, the marks over it) and the
+ * log (Pace's: the chunks read and every part's state drawn), each with its check.
+ *
+ * The DOM format (v0.3.3): Chromium, rrweb's own `Replayer`, every event
  * through the core's `censorer`, as a product's console draws a visit. What `dom.test.ts` and
  * `frame.test.ts` read as data, drawn: a page is on the screen at every moment, never white.
  * happy-dom cannot run rrweb's player (its `document.open()` keeps the page it should clear), so
@@ -23,7 +27,8 @@ import type { TDomEvent } from '../src/domain/dom'
 import { story_of_dom } from '../src/player-dom'
 import { summary_of } from '../src/story'
 import { FRAME_VISIT } from './fixtures/frame'
-import type { TDrawing, TDrawn } from './play/page'
+import { VISIT_CHUNKS } from './fixtures/visit'
+import type { TDrawing, TDrawn, TMarksDrawn } from './play/page'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const MAC_ENGINES = join(homedir(), '.cache', 'pace', 'playwright')
@@ -61,9 +66,20 @@ const PAGE = `<!doctype html><html><head><meta charset="utf-8"></head><body>
 <div data-replay-block>secret part</div>
 </body></html>`
 
+/** A page the site no longer has: its own error page, which draws something. */
+const GONE = '<!doctype html><html><body><h1>Not found</h1></body></html>'
+
+/** A page that loads and draws nothing. */
+const WHITE = '<!doctype html><html><head></head><body></body></html>'
+
 const open = async (): Promise<Page> => {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
-  await page.route(`${ORIGIN}/**`, (route) => route.fulfill({ status: 200, contentType: 'text/html', body: PAGE }))
+  await page.route(`${ORIGIN}/**`, (route) => {
+    const path = new URL(route.request().url()).pathname
+    if (path === '/gone') return route.fulfill({ status: 404, contentType: 'text/html', body: GONE })
+    if (path === '/white') return route.fulfill({ status: 200, contentType: 'text/html', body: WHITE })
+    return route.fulfill({ status: 200, contentType: 'text/html', body: PAGE })
+  })
   await page.goto(`${ORIGIN}/`)
   await page.addScriptTag({ content: script })
   return page
@@ -216,6 +232,66 @@ document.getElementById('live').addEventListener('click', () => { document.getEl
     const summary = summary_of(typeof head === 'object' && head !== null ? Reflect.get(head, 'story') : undefined)
     assert.deepInclude(summary, { errors: 1, failed: 1, rage: 1, steps: ['deposit-asked'] })
     assert.isAtLeast(summary?.dead ?? 0, 1)
+    await page.close()
+  }, 30_000)
+})
+
+describe('a marks visit played in Chromium (v0.4.0)', () => {
+  it('recorded here by the core’s marks recorder plays over today’s page, its marks placed', async () => {
+    const page = await open()
+    await page.evaluate(() => Reflect.set(globalThis, 'rp_marking', (Reflect.get(globalThis, 'rp_record_marks') as () => unknown)()))
+    await page.waitForTimeout(200)
+    for (const [x, y] of [[40, 60], [120, 200], [200, 300]] as const) await page.mouse.move(x, y, { steps: 3 })
+    await page.mouse.click(200, 300)
+    await page.mouse.wheel(0, 200)
+    await page.waitForTimeout(200)
+    const texts = await page.evaluate(async () => {
+      const marking = Reflect.get(globalThis, 'rp_marking') as { flush: (leaving: boolean) => void; chunks: () => Promise<ReadonlyArray<string>> }
+      marking.flush(true)
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      return marking.chunks()
+    })
+    assert.isAbove(texts.length, 0)
+    assert.notInclude(texts.join(), 'secret part')
+    const play_marks = (instead?: string) =>
+      page.evaluate(
+        ([texts, instead]) =>
+          (Reflect.get(globalThis, 'rp_play_marks') as (t: unknown, i: unknown) => Promise<ReadonlyArray<TMarksDrawn>>)(texts, instead),
+        [texts, instead] as const,
+      )
+    const drawn = await play_marks()
+    assert.isAbove(drawn.length, 0)
+    for (const one of drawn) {
+      assert.isNull(one.problem, one.path)
+      assert.isTrue(one.placed, one.path)
+    }
+    // Today's page gone (the site's own error page drew), or white: the check says so.
+    for (const one of await play_marks('/gone')) assert.strictEqual(one.problem, 'no-page')
+    for (const one of await play_marks('/white')) assert.strictEqual(one.problem, 'blank')
+    await page.close()
+  }, 30_000)
+})
+
+describe('a log visit played in Chromium (v0.4.0)', () => {
+  type TLogPlayed = { readonly problem: string | null; readonly moments: number; readonly parts: number }
+  const play_log = (page: Page, texts: ReadonlyArray<string>) =>
+    page.evaluate((texts) => (Reflect.get(globalThis, 'rp_play_log') as (t: unknown) => TLogPlayed)(texts), texts)
+
+  it('reads every chunk, draws every part’s state at every moment, and says nothing is wrong', async () => {
+    const page = await open()
+    const played = await play_log(page, VISIT_CHUNKS.map((chunk) => JSON.stringify(chunk)))
+    assert.isNull(played.problem)
+    assert.isAbove(played.moments, 3)
+    assert.isAbove(played.parts, 2)
+    await page.close()
+  }, 30_000)
+
+  it('names a chunk that does not read, and a log with nothing in it', async () => {
+    const page = await open()
+    const [first] = VISIT_CHUNKS.map((chunk) => JSON.stringify(chunk))
+    assert.strictEqual((await play_log(page, [first ?? '', '{"format":"eui-log","wire":'])).problem, 'unreadable')
+    const empty = JSON.stringify({ ...VISIT_CHUNKS[0], frames: [], side: [] })
+    assert.strictEqual((await play_log(page, [empty])).problem, 'no-log')
     await page.close()
   }, 30_000)
 })

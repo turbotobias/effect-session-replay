@@ -21,8 +21,11 @@
  * @see ../domain/trim.ts — what the recorder leaves out, and its marks
  */
 import { filled, stand_ins, type TLogChunk, type TSide } from '../domain/log'
+import type { TReplayProblem } from '../domain/drawn'
 import { WORDS_EN, type TReplayWords } from '../seams'
 import { story_moments, type TStoryMoment } from '../story/model'
+
+export { REPLAY_PROBLEMS, type TDrawnReport, type TReplayProblem } from '../domain/drawn'
 
 /** A visit's log, every chunk's frames and samples in order, and the build that recorded it. */
 export type TVisitLog = {
@@ -240,6 +243,42 @@ export const build_said = (
 
 /** What a console says of a visit that sent no part of the page, in English. */
 export const NOTHING_RECORDED = WORDS_EN.nothing_recorded
+
+/* ── Did it play ─────────────────────────────────────────────────────────── */
+
+/** What can be wrong with a log visit as a player reads it: one of every format's problems (`../domain/drawn.ts`). */
+export type TLogProblem = Extract<TReplayProblem, 'unreadable' | 'no-log' | 'no-picture' | 'throws'>
+
+/**
+ * What is wrong with a log visit as a player read it, or nothing (v0.4.0): a
+ * chunk it fetched that did not read (`read` fewer than `chunks`), a log with
+ * no frame and no sample (`no-log`), or one where no part of the page ever
+ * mounted, so there is no state to show (`no-picture`). A player asks it once
+ * the chunks are in, and tells its product what it hears (`tell_drawn`,
+ * `../health`).
+ */
+export const log_problem = (input: {
+  readonly chunks: number
+  readonly read: number
+  readonly log: TVisitLog
+}): TLogProblem | undefined => {
+  if (input.read < input.chunks) return 'unreadable'
+  if (input.log.frames.length === 0 && input.log.side.length === 0) return 'no-log'
+  if (input.log.frames.length > 0 && parts_of(input.log).length === 0) return 'no-picture'
+  return undefined
+}
+
+/**
+ * A player's drawing, run: what it drew, or `throws` when it threw — the
+ * player's own error, which a console would otherwise show as nothing.
+ */
+export const drawn_or_problem = <A>(draw: () => A): { readonly drawn: A } | { readonly problem: 'throws' } => {
+  try {
+    return { drawn: draw() }
+  } catch {
+    return { problem: 'throws' }
+  }
+}
 
 /* ── The clock ───────────────────────────────────────────────────────────── */
 

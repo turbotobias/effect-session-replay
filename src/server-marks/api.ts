@@ -18,7 +18,8 @@
 import * as Schema from 'effect/Schema'
 import { HttpApi, HttpApiEndpoint, HttpApiGroup } from 'effect/http-api'
 
-import { ChunkBytes, ReplayNotFound, ReplayUnavailable, ReplayWatcher } from '../api'
+import { ChunkBytes, DrawnReport, ReplayNotFound, ReplayUnavailable, ReplayWatcher } from '../api'
+import { HttpApiSchema } from 'effect/http-api'
 
 /**
  * Not a chunk of a marks visit: an address that does not say one
@@ -53,6 +54,12 @@ export const MarksManifest = Schema.Struct({
 })
 export type TMarksManifest = typeof MarksManifest.Type
 
+/** The probe's visit, read back whole (v0.4.0): its format, and every chunk's gzipped bytes in base64, in order. */
+export const MarksProbeTaken = Schema.Struct({
+  format: Schema.Literals(['tt1', 'rrweb']),
+  chunks: Schema.Array(Schema.String.check(Schema.isBase64())),
+})
+
 /** A visit whose newest chunk is younger than this is still being recorded: one comes every 5 seconds while the reader does something. */
 export const LIVE_MS = 60_000
 
@@ -66,6 +73,12 @@ export class MarksWatchApi extends HttpApiGroup.make('marks')
     HttpApiEndpoint.get('chunk', '/replays/:id/chunks/:seq', {
       params: { id: IdParam, seq: SeqParam },
       success: ChunkBytes,
+      error: [ReplayNotFound, ReplayUnavailable],
+    }),
+    HttpApiEndpoint.post('drawn', '/replays/:id/drawn', {
+      params: { id: IdParam },
+      payload: DrawnReport,
+      success: HttpApiSchema.NoContent,
       error: [ReplayNotFound, ReplayUnavailable],
     }),
   )

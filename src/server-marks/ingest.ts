@@ -38,6 +38,7 @@ import { MAX_CHUNK_BYTES } from '../domain/shape'
 import { choice_in } from '../gate'
 import { MarksAddress } from '../marks/visit'
 import { ReplayGate, ReplayMarksEvents, ReplayMarksVisits } from '../seams'
+import { base64_of, HEALTH_MS } from '../server/health'
 import { ErrorReplays } from '../server/store'
 import { LIVE_MS, MarksApi, MarksRefused } from './api'
 import { MarksStore } from './store'
@@ -109,6 +110,14 @@ const chunk_in = Effect.fn('replay.marks.chunk')(function* () {
   const gzipped = is_gzip ? body : yield* gzip(body)
 
   const store = yield* MarksStore
+  // The nightly probe's visit (v0.4.0): kept apart, and nothing of the product's is told of it.
+  if (choice_in(request.headers['cookie'] ?? '', gate.cookie) === 'probe') {
+    yield* Effect.annotateCurrentSpan({ 'replay.probe': true })
+    yield* store.probe
+      .put({ id: address.id, seq: address.seq, body: gzipped, format: address.f })
+      .pipe(Effect.mapError(() => new ReplayUnavailable()))
+    return HttpServerResponse.empty({ status: 204 })
+  }
   const visits = yield* ReplayMarksVisits
   yield* store
     .put({ id: address.id, seq: address.seq, body: gzipped, format: address.f })
@@ -130,6 +139,60 @@ const chunk_in = Effect.fn('replay.marks.chunk')(function* () {
 export const marks_chunk_route = Effect.suspend(chunk_in).pipe(
   Effect.catch((error) => Effect.succeed(answer(error))),
   Effect.withSpan('replay.marks.door', { kind: 'server' }),
+)
+
+/* ── The probe and the count ─────────────────────────────────────────────── */
+
+const decode_probe = Schema.decodeUnknownEffect(Schema.Struct({ id: Schema.String.check(Schema.isUUID()) }))
+
+/** The probe's visit, read back once: only ever one a `probe` browser sent, under `probe/`. */
+const probe_in = Effect.fn('replay.marks.probe')(function* () {
+  const request = yield* HttpServerRequest.HttpServerRequest
+  const gate = yield* ReplayGate
+  const url = Option.getOrUndefined(HttpServerRequest.toURL(request))
+  if (url === undefined) return yield* new MarksRefused({ reason: 'address' })
+  if (!(yield* gate.admits(request.headers['cf-connecting-ip'] ?? 'unknown'))) return yield* new ReplayTooMany()
+  const { id } = yield* decode_probe(Object.fromEntries(url.searchParams)).pipe(
+    Effect.mapError(() => new MarksRefused({ reason: 'address' })),
+  )
+  const store = yield* MarksStore
+  const taken = yield* store.probe.take(id).pipe(Effect.mapError(unavailable))
+  return HttpServerResponse.jsonUnsafe({
+    format: taken.format,
+    chunks: taken.chunks.map((chunk) => base64_of(new Uint8Array(chunk))),
+  })
+})
+
+/** How many visits the consoles' players found wanting in the last day: a count, nothing of any visit. */
+const health_in = Effect.fn('replay.marks.health')(function* () {
+  const request = yield* HttpServerRequest.HttpServerRequest
+  const gate = yield* ReplayGate
+  if (!(yield* gate.admits(request.headers['cf-connecting-ip'] ?? 'unknown'))) return yield* new ReplayTooMany()
+  const since = Date.now() - HEALTH_MS
+  const undrawn = yield* (yield* MarksStore).undrawn(since).pipe(Effect.mapError(() => new ReplayUnavailable()))
+  yield* Effect.annotateCurrentSpan({ 'replay.undrawn': undrawn })
+  return HttpServerResponse.jsonUnsafe({ undrawn, since })
+})
+
+/** What the door answers when the probe's read or the count is turned away. */
+const answered = (error: MarksRefused | ReplayNotFound | ReplayTooMany | ReplayUnavailable) =>
+  error._tag === 'ReplayNotFound'
+    ? HttpServerResponse.jsonUnsafe({ _tag: error._tag }, { status: 404 })
+    : answer(error)
+
+/**
+ * `POST <base>/replays/probe?id=<uuid>`: the nightly probe reads its own visit back, once
+ * (v0.4.0), `MarksProbeTaken`. Public, as the door is: no reader's visit is under `probe/`.
+ */
+export const marks_probe_route = Effect.suspend(probe_in).pipe(
+  Effect.catch((error) => Effect.succeed(answered(error))),
+  Effect.withSpan('replay.marks.probe.door', { kind: 'server' }),
+)
+
+/** `GET <base>/replays/health`: how many visits the players found wanting lately, `ReplayHealth`. Public: a count. */
+export const marks_health_route = Effect.suspend(health_in).pipe(
+  Effect.catch((error) => Effect.succeed(answered(error))),
+  Effect.withSpan('replay.marks.health.door', { kind: 'server' }),
 )
 
 /* ── Watch ───────────────────────────────────────────────────────────────── */
@@ -173,6 +236,25 @@ export const marks_watch_chunk_endpoint = HttpApiBuilder.endpoint(MarksApi, 'mar
   }).pipe(Effect.withSpan('replay.marks.watch.chunk', { kind: 'server' })),
 )
 
+/**
+ * What a console's player heard of a visit it drew (`../health`): kept once a visit, player and
+ * problem, and said in the product's logs, its telemetry.
+ */
+export const marks_drawn_endpoint = HttpApiBuilder.endpoint(MarksApi, 'marks', 'drawn', ({ params, payload }) =>
+  Effect.gen(function* () {
+    const store = yield* MarksStore
+    yield* store.drawn(params.id, payload).pipe(Effect.mapError(unavailable))
+    yield* Effect.logWarning('replay undrawn').pipe(
+      Effect.annotateLogs({ 'replay.player': payload.player, 'replay.problem': payload.problem }),
+    )
+  }).pipe(
+    Effect.withSpan('replay.marks.watch.drawn', {
+      kind: 'server',
+      attributes: { 'replay.player': payload.player, 'replay.problem': payload.problem },
+    }),
+  ),
+)
+
 /** An endpoint as a route's handler, built with the platform's services an endpoint asks for, then run. */
 const as_route = <A, E, R, E2, R2>(endpoint: Effect.Effect<Effect.Effect<A, E, R>, E2, R2>) =>
   Effect.flatten(endpoint).pipe(Effect.provide(HttpServer.layerServices))
@@ -182,3 +264,6 @@ export const marks_manifest_route = as_route(marks_manifest_endpoint)
 
 /** `GET <watch>/replays/:id/chunks/:seq`, behind the product's `ReplayWatcher`. */
 export const marks_watch_chunk_route = as_route(marks_watch_chunk_endpoint)
+
+/** `POST <watch>/replays/:id/drawn`, behind the product's `ReplayWatcher`: what a console's player heard. */
+export const marks_drawn_route = as_route(marks_drawn_endpoint)

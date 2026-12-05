@@ -45,13 +45,20 @@ export type TGateRules = {
   readonly private: RegExp
 }
 
-export type TRecordingChoice = 'off' | 'on'
+/**
+ * `off` and `on` are the owner's. `probe` is the nightly probe's
+ * (`scripts/probe.mjs`, v0.4.0): a machine, recorded all the same, whose visit
+ * the Worker keeps apart from every reader's — listed nowhere, told to nothing
+ * of the product's, read back once by the probe and gone (`../server`,
+ * `../server-marks`). A browser that sets it only hides its own visit.
+ */
+export type TRecordingChoice = 'off' | 'on' | 'probe'
 
 /** What a `Cookie` header says the owner chose for this browser in `name`, or null for nothing. */
 export const choice_in = (cookie: string, name: string): TRecordingChoice | null => {
   for (const part of cookie.split(';')) {
     const [key, value] = part.trim().split('=')
-    if (key === name && (value === 'off' || value === 'on')) return value
+    if (key === name && (value === 'off' || value === 'on' || value === 'probe')) return value
   }
   return null
 }
@@ -117,19 +124,17 @@ export type TTab = {
   readonly path: string
 }
 
-/** Does this tab record, by the product's rules? The rules above, in order. */
-export const not_recorded = (tab: TTab, rules: TGateRules): TNotRecorded | null =>
-  choice_in(tab.cookie, rules.cookie) === 'off'
-    ? 'owner'
-    : tab.automated || MACHINE.test(tab.agent) || brands_told(tab.brands)
-      ? 'machine'
-      : tab.asked_not
-        ? 'asked'
-        : !tab.able
-          ? 'unable'
-          : rules.private.test(tab.path)
-            ? 'private'
-            : null
+/** Does this tab record, by the product's rules? The rules above, in order; the probe's choice before a machine's. */
+export const not_recorded = (tab: TTab, rules: TGateRules): TNotRecorded | null => {
+  const choice = choice_in(tab.cookie, rules.cookie)
+  if (choice === 'off') return 'owner'
+  const probe = choice === 'probe'
+  if (!probe && (tab.automated || MACHINE.test(tab.agent) || brands_told(tab.brands))) return 'machine'
+  if (!probe && tab.asked_not) return 'asked'
+  if (!tab.able) return 'unable'
+  if (rules.private.test(tab.path)) return 'private'
+  return null
+}
 
 /**
  * This tab, read once, on the page the product says it is on (its

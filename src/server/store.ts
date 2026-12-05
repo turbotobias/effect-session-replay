@@ -12,6 +12,8 @@
  * @see ../domain/shape.ts
  * @see ./ingest.ts — the tab's door
  */
+import type { TDrawnReport } from '../domain/drawn'
+import { count_drawn, keep_drawn, prefixed, PROBES, sweep_drawn } from './health'
 import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
@@ -78,16 +80,19 @@ const store = <A>(name: string, attempt: () => Promise<A>) =>
     catch: () => new ErrorReplays({ reason: 'store' }),
   }).pipe(Effect.withSpan(name, { kind: 'client' }))
 
+/** Keep one chunk, and write the head over with what the tab says now. */
+export type TReplayPut = (input: {
+  readonly name: string
+  readonly seq: number
+  readonly body: ArrayBuffer
+  readonly head: Omit<TReplay, 'name'>
+}) => Effect.Effect<void, ErrorReplays>
+
 export class Replays extends Context.Service<
   Replays,
   {
     /** Keep one chunk, and write the head over with what the tab says now. */
-    readonly put: (input: {
-      readonly name: string
-      readonly seq: number
-      readonly body: ArrayBuffer
-      readonly head: Omit<TReplay, 'name'>
-    }) => Effect.Effect<void, ErrorReplays>
+    readonly put: TReplayPut
     /**
      * A page of the list, newest first, from where the last page stopped: `size` rows at most —
      * with a filter (v0.4.0), only visits whose story says it, read through at most
@@ -109,6 +114,20 @@ export class Replays extends Context.Service<
      * ended (`last`) before `before` goes, chunks and head. How many went.
      */
     readonly sweep: (before: number) => Effect.Effect<number, ErrorReplays>
+    /**
+     * The nightly probe's visits (v0.4.0), kept apart under `probe/` (`./health.ts`):
+     * `put` as a reader's chunk; `take` reads one back whole, then forgets it.
+     */
+    readonly probe: {
+      readonly put: TReplayPut
+      readonly take: (
+        name: string,
+      ) => Effect.Effect<{ readonly replay: TReplay; readonly chunks: ReadonlyArray<ArrayBuffer> }, ErrorReplays>
+    }
+    /** Keep what a console's player heard of a replay it drew (v0.4.0): once a replay, player and problem. */
+    readonly drawn: (name: string, report: TDrawnReport) => Effect.Effect<void, ErrorReplays>
+    /** How many reports were heard since `since`. */
+    readonly undrawn: (since: number) => Effect.Effect<number, ErrorReplays>
   }
 >()('replay-core/Replays') {
   /** Over the product's bucket (`ReplayStorage`). */
@@ -143,7 +162,8 @@ const keys_under = (bucket: TReplayBucket, prefix: string) =>
     return keys
   })
 
-const make = (bucket: TReplayBucket): Replays['Service'] => {
+/** A store's own work over a bucket: what a reader's replays and the probe's both are. */
+const plain = (bucket: TReplayBucket): Omit<Replays['Service'], 'probe' | 'drawn' | 'undrawn'> => {
   const id_or_missing = (name: string) => {
     const id = id_of_name(name)
     return id === null ? Effect.fail(new ErrorReplays({ reason: 'not_found' })) : Effect.succeed(id)
@@ -241,6 +261,39 @@ const make = (bucket: TReplayBucket): Replays['Service'] => {
       yield* Effect.annotateCurrentSpan({ 'replay.swept': old.length })
       return old.length
     }),
+  }
+}
+
+const failed = () => new ErrorReplays({ reason: 'store' })
+
+const make = (bucket: TReplayBucket): Replays['Service'] => {
+  const readers = plain(bucket)
+  const probes = plain(prefixed(bucket, PROBES))
+  return {
+    ...readers,
+    // Retention covers the probe's leftovers (a probe that died before it read back) and the reports.
+    sweep: Effect.fn('replays.sweep.all')(function* (before) {
+      const went = yield* readers.sweep(before)
+      const probed = yield* probes.sweep(before)
+      const heard = yield* sweep_drawn(bucket, before, failed)
+      return went + probed + heard
+    }),
+    probe: {
+      put: probes.put,
+      take: Effect.fn('replays.probe.take')(function* (name) {
+        const opened = yield* probes.open(name)
+        const chunks: Array<ArrayBuffer> = []
+        for (const seq of opened.chunks) chunks.push(yield* probes.chunk(name, seq))
+        yield* probes.forget(name)
+        yield* Effect.annotateCurrentSpan({ 'replay.chunks': chunks.length })
+        return { replay: opened.replay, chunks }
+      }),
+    },
+    drawn: Effect.fn('replays.drawn')(function* (name, report) {
+      if (id_of_name(name) === null) return yield* new ErrorReplays({ reason: 'not_found' })
+      yield* keep_drawn(bucket, name, report, Date.now(), failed)
+    }),
+    undrawn: (since) => count_drawn(bucket, since, failed).pipe(Effect.withSpan('replays.undrawn')),
   }
 }
 

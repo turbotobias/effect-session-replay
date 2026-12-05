@@ -6,3 +6,4 @@
 export * from './store'
 export * from './ingest'
 export * from './sql'
+export { DRAWN, HEALTH_MS, PROBES, prefixed } from './health'

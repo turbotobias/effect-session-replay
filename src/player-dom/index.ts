@@ -19,6 +19,7 @@
  * Plain functions (R1), and one Effect: unzipping a chunk. No Schema and no
  * seams: a console that only draws imports none of Effect.
  */
+import { page_problem, type TDrawnDocument, type TReplayProblem } from '../domain/drawn'
 import * as Data from 'effect/Data'
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
@@ -296,20 +297,10 @@ export const censorer = (): (<E extends TDomEvent>(event: E) => E) => {
 
 /* ── Did it draw ─────────────────────────────────────────────────────────── */
 
-/** What can be wrong with what a player drew. */
-export type TDrawnProblem =
-  /** The visit holds no full picture of a page: nothing to draw from. */
-  | 'no-picture'
-  /** The player has no page in its frame: rrweb never built one, or something took it away. */
-  | 'no-page'
-  /** The page it drew has nothing in its body, where the visit's page had something. */
-  | 'blank'
+/** What can be wrong with what a DOM player drew: one of every format's problems (`../domain/drawn.ts`). */
+export type TDrawnProblem = Extract<TReplayProblem, 'no-picture' | 'no-page' | 'blank'>
 
-/** The replayed document, as far as `drawn_problem` reads one: a `Document`. */
-export type TDrawnDocument = {
-  readonly documentElement: unknown
-  readonly body: { readonly childElementCount: number } | null
-}
+export type { TDrawnDocument, TDrawnReport, TReplayProblem } from '../domain/drawn'
 
 /** Has any full picture in these events a body with something in it? */
 const pictured = (events: ReadonlyArray<TDomEvent>): boolean | undefined => {
@@ -345,7 +336,7 @@ export const drawn_problem = (
 ): TDrawnProblem | undefined => {
   const had = pictured(events)
   if (had === undefined) return 'no-picture'
-  if (doc === null || doc === undefined || doc.documentElement === null || doc.documentElement === undefined) return 'no-page'
-  if (had && (doc.body === null || doc.body.childElementCount === 0)) return 'blank'
-  return undefined
+  const page = page_problem(doc)
+  if (page === 'no-page') return 'no-page'
+  return had && page === 'blank' ? 'blank' : undefined
 }
