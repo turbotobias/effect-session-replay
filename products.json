@@ -16,6 +16,14 @@
       "branch": "main",
       "package": ".",
       "test": "node scripts/build-client.mjs && npx vp test run test/replay-core.test.ts test/visits.test.ts test/visitors.test.ts test/visit-guest.test.ts test/mask.test.ts test/censor.test.ts"
+    },
+    {
+      "name": "turbotobias",
+      "repo": "turbotobias/turboturbo",
+      "checkout": "~/code/turbotobias",
+      "branch": "main",
+      "package": "apps/turbotobias",
+      "test": "cd apps/turbotobias && npx vp test --run test/replay-core.test.ts test/owner.test.ts"
     }
   ],
   "waiting": [

@@ -15,7 +15,8 @@
  *    it says `catalog:`): the core's peers are exact, the last two optional (v0.2.0: a product
  *    that records the rrweb format has no `@effect/ui`, one that records the log has no rrweb);
  * 3. prints CHANGES.md from the product's version up to the new one — what to read before moving;
- * 4. installs, and runs the product's conformance test: `--test` names the command, or the test
+ * 4. installs (where the package keeps its lockfile: the workspace's root, or a package that stands
+ *    alone), and runs the product's conformance test: `--test` names the command, or the test
  *    file under the package's `test/` that imports `replay-core/conformance` is run with vitest;
  * 5. checks the installed core is the release's, untouched (`verify.mjs`).
  *
@@ -123,8 +124,17 @@ const conformance_file = () => {
   const file = readdirSync(tests).find((name) => /\.test\.ts$/.test(name) && readFileSync(join(tests, name), 'utf8').includes('replay-core/conformance'))
   return file === undefined ? undefined : join('test', file)
 }
+/** Where the package's install runs: the nearest folder up from it, within the product, with a lockfile. */
+const install_dir = () => {
+  let at_dir = dirname(manifest)
+  while (true) {
+    if (existsSync(join(at_dir, 'pnpm-lock.yaml'))) return at_dir
+    if (at_dir === product || dirname(at_dir) === at_dir) return product
+    at_dir = dirname(at_dir)
+  }
+}
 try {
-  run('pnpm install', product)
+  run('pnpm install', install_dir())
   const file = conformance_file()
   if (test !== undefined) run(test, product)
   else if (file !== undefined) run(`npx vitest run ${file}`, dirname(manifest))

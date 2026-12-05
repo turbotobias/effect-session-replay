@@ -3,6 +3,28 @@
 Every change to the core gets a line here (DESIGN.md, "Rules for anyone changing the core"). The log only grows: a console on a newer
 core reads a visit an older one recorded. `adopt.mjs` prints what lies between a product's pin and the new one.
 
+## v0.3.0 — 2026-12-05 · turbotobias.com's marks (`tt1`)
+
+A third format, for a product that records what its reader did rather than its page: turbotobias.com's own, moved
+in whole and under its own name, so the visits it kept still read (DESIGN.md, "turbotobias.com: marks").
+
+- **New subpaths**, each its own, nothing of the log's or rrweb's changed: `replay-core/marks` (the events, a chunk's
+  address, the tally), `record-marks` (the recorder), `server-marks` (the door, the watch wire, `MarksStore`),
+  `player-marks` (the player's model), `conformance-marks` (the suite a marks product runs).
+- **New seams**, with defaults: `ReplayMarksBlocks`, `ReplayMarksTags`, `ReplayMarksEvents`, `ReplayMarksWords`; and
+  `ReplayMarksVisits`, which a marks product gives (its rows).
+- **`adopt.mjs`** installs where the product's package keeps its lockfile: the workspace's root, or a package that
+  stands alone (turbotobias's `apps/turbotobias`).
+- **`products.json`** lists turbotobias, checked for this release on the branch that moves it
+  (`--branch turbotobias=claude/replay-core-21bfca`).
+
+**A product must:**
+
+- **Pace, Keawloon:** nothing but the pin (`adopt.mjs 0.3.0`).
+- **turbotobias:** pin `github:turbotobias/replay-core#v0.3.0` in `apps/turbotobias`, add `replay-core` to vitest's
+  `server.deps.inline`, give its seams (above), and run `conformance_marks` and `untouched` in
+  `test/replay-core.test.ts`.
+
 ## v0.2.0 — 2026-12-05 · The rrweb format, a DOM recorder and player, and the store in SQL
 
 Keawloon joins. Its guest pages are not an `@effect/ui` app, so the core takes a second format, `rrweb`, for any page

@@ -246,6 +246,52 @@ Visits recorded before the move stay in R2 (`keawloon-visits`) and stay watchabl
 
 Setyang follows. It has no replay today, and the core gives it one.
 
+## turbotobias.com: marks (`tt1`, v0.3.0)
+
+turbotobias.com is not an Effect UI app (server HTML, a few parts that wake in the browser), and it never recorded
+the page: it records **marks** — where the pointer went, what was clicked and scrolled, which pages, and what the
+reader did that says something (a link out, the chat, copying, leaving the tab, how far down each page). Its format,
+`tt1`, came into the core whole, under the same name, so every recording it kept still reads:
+
+- **`marks`**: the events (`MarkEvent`, `{ k, t, … }`, one JSON array a chunk), what a chunk says of itself in its
+  address (`MarksAddress`: a beacon sets no headers), the device and the summary, and the tally of what the reader
+  did, which the recorder keeps in the tab from page to page and the player counts again from all of it.
+  `tally_rrweb` counts what it can of an rrweb visit, for the product's visits from before December 2026.
+- **`record-marks`**: the recorder. Nothing typed is ever in it: a key is only that, a click names what was clicked
+  and never a field's value; a field, `ReplayMarksBlocks.unnamed` and the chat are never named. A chunk every 5 s,
+  gzipped, by beacon when the page goes; at most 30 minutes; the visit kept in `sessionStorage` under the product's
+  key.
+- **`server-marks`**: the door (`POST <base>/replays?id&seq&…`, a plain route: the address is the query string and a
+  beacon's body is `application/json`) and the watch wire (`MarksWatchApi`: a visit's manifest and its chunks,
+  behind `ReplayWatcher`). Chunks in `ReplayStorage` as `<id>/<seq4>`, marked `format: tt1`; an rrweb chunk carries
+  none. `MarksStore` is the store over the bucket.
+- **`player-marks`**: the player's model. The frame at a moment (the page, the window, the scroll, the pointer gliding
+  or the finger pressing, the clicks that ripple, away), where playing goes next (over idle stretches when asked),
+  the visit's line, and a moment in the product's words.
+- **`conformance-marks`**: the suite a marks product runs against its own Worker: the gate, its words, a chunk kept
+  byte for byte, the visit told once, the manifest and the chunks read back, a stranger kept out, and every refusal.
+
+Its seams (`seams/marks.ts`), each named apart from the log's: `ReplayMarksBlocks` (what is never named, and the
+product's chat), `ReplayMarksTags` (the page's language, and whether the reader wrote in the chat before),
+`ReplayMarksVisits` (the product's own rows: what each chunk says of the visit, for its list), `ReplayMarksEvents`
+(a visit begun) and `ReplayMarksWords`. `ReplayGate`, `ReplayStorage`, `ReplayTransport`, `ReplayPages` and
+`ReplayWatcher` are the core's own, as for the log.
+
+turbotobias.com keeps only its seams, in `apps/turbotobias`:
+
+- `src/shared/replay.ts`: its rules (`RULES`: the owner's pages; the cookie is the core's, never set: the owner's
+  visits are left out by the session the Worker reads), the key a tab keeps its visit under (`tt-replay`, as before),
+  and `Edge`, what Cloudflare knows of the connection.
+- `src/client/main.ts`, `src/client/recorder.ts`: the gate, then `record_marks` with its chat (`data-yes-chat`), its
+  blocks and its language.
+- `src/server/replays.ts`: `ReplayMarksVisits` over D1 (`replays`, with the visitor's details and whether it was the
+  owner), its rate limit as `ReplayGate`, its bucket, and Desk told of a visit begun.
+- `src/server/routes/owner.ts`: the door behind its owner and bot checks; the watch routes behind its sign-in at
+  `/admin/replays/:id/chunks/:seq` and behind Desk's key at `/api/yes/replays/:id(/chunks/:seq)`. Desk's list stays
+  the site's.
+- `src/client/parts/player.ts`, `src/ui/owner/panel.ts`: the player's model drawn with its own parts.
+- `test/replay-core.test.ts`: `conformance_marks` over its routes and a D1 made from its migrations, and `untouched`.
+
 ## Rules for anyone changing the core
 
 - **Nothing of a product lives in the core.** If something is needed, add a seam.
