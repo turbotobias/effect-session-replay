@@ -54,7 +54,7 @@ export const MarksManifest = Schema.Struct({
 })
 export type TMarksManifest = typeof MarksManifest.Type
 
-/** The probe's visit, read back whole (v0.4.0): its format, and every chunk's gzipped bytes in base64, in order. */
+/** The probe's visit, read back whole (v0.5.0): its format, and every chunk's gzipped bytes in base64, in order. */
 export const MarksProbeTaken = Schema.Struct({
   format: Schema.Literals(['tt1', 'rrweb']),
   chunks: Schema.Array(Schema.String.check(Schema.isBase64())),

@@ -136,7 +136,7 @@ describe('conformance, rrweb and SQL', () => {
     }).pipe(Effect.scoped),
   )
 
-  it.effect('a product that hands the suite nothing new still answers its twenty-five (v0.4.0: the probe and the count)', () =>
+  it.effect('a product that hands the suite nothing new still answers its twenty-five (v0.5.0: the probe and the count)', () =>
     Effect.gen(function* () {
       assert.lengthOf(yield* conformance(SAMPLE_PRODUCT), 25)
     }),

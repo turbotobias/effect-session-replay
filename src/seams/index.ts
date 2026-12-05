@@ -127,11 +127,11 @@ export const chunk_path = (base: string, id: string, seq: number): string =>
 export const forget_path = (base: string, id: string, started: number): string =>
   `${base}/replay/${id}/forget?started=${started}`
 
-/** The nightly probe's own visit, read back once (v0.4.0), under the transport's base. */
+/** The nightly probe's own visit, read back once (v0.5.0), under the transport's base. */
 export const probe_path = (base: string, id: string, started: number): string =>
   `${base}/replay/${id}/probe?started=${started}`
 
-/** How many replays the consoles' players found wanting lately (v0.4.0), under the transport's base. */
+/** How many replays the consoles' players found wanting lately (v0.5.0), under the transport's base. */
 export const health_path = (base: string): string => `${base}/replay/health`
 
 /* ── Pages: how the product names its screens ────────────────────────────── */

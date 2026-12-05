@@ -250,7 +250,7 @@ export const NOTHING_RECORDED = WORDS_EN.nothing_recorded
 export type TLogProblem = Extract<TReplayProblem, 'unreadable' | 'no-log' | 'no-picture' | 'throws'>
 
 /**
- * What is wrong with a log visit as a player read it, or nothing (v0.4.0): a
+ * What is wrong with a log visit as a player read it, or nothing (v0.5.0): a
  * chunk it fetched that did not read (`read` fewer than `chunks`), a log with
  * no frame and no sample (`no-log`), or one where no part of the page ever
  * mounted, so there is no state to show (`no-picture`). A player asks it once

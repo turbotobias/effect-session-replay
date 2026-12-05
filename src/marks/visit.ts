@@ -146,10 +146,10 @@ export const paths_of = (paths: string): Array<string> =>
 /** Where a visit's chunks go, under the transport's base: the address carries the rest. */
 export const marks_path = (base: string): string => `${base}/replays`
 
-/** The nightly probe's own visit, read back once (v0.4.0), under the door's base. */
+/** The nightly probe's own visit, read back once (v0.5.0), under the door's base. */
 export const marks_probe_path = (base: string, id: string): string => `${base}/replays/probe?id=${id}`
 
-/** How many visits the consoles' players found wanting lately (v0.4.0), under the door's base. */
+/** How many visits the consoles' players found wanting lately (v0.5.0), under the door's base. */
 export const marks_health_path = (base: string): string => `${base}/replays/health`
 
 /** Where one chunk of a visit is kept in the product's bucket: `<id>/<seq>`, four digits, the visit's order. */

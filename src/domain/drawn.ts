@@ -1,7 +1,7 @@
 /**
  * Did a replay draw? What each format's player can find wrong with what it
  * drew, named the same in every product, so one report and one alert serve
- * them all (v0.4.0).
+ * them all (v0.5.0).
  *
  * In December 2026 every Keawloon replay played white for a day and nothing
  * said so: the player drew quietly, and no check looked at what it drew. Now

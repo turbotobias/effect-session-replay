@@ -268,7 +268,7 @@ export const conformance = Effect.fn('Conformance.run')(function* (product: TCon
   const past = yield* send(turned, chunk_path(product.base, CONFORMANCE_ID, 0))
   check('ingest: an address past its rate is turned away', (past === 429 && (yield* kept(turned.bucket)) === 0) || `answered ${past}`)
 
-  /* ── v0.4.0: the nightly probe's visit, kept apart, and the players' count ── */
+  /* ── v0.5.0: the nightly probe's visit, kept apart, and the players' count ── */
 
   const probe_cookie = `${rules.cookie}=probe`
   check(

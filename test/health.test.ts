@@ -1,5 +1,5 @@
 /**
- * Did a replay draw (v0.4.0): each format's check names what is wrong, the gate records the
+ * Did a replay draw (v0.5.0): each format's check names what is wrong, the gate records the
  * nightly probe, and the store keeps the probe's visit apart and what the players heard.
  */
 import { assert, describe, it } from '@effect/vitest'

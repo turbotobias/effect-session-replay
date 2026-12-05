@@ -269,7 +269,7 @@ export const conformance_marks = Effect.fn('Conformance.marks')(function* (produ
     (past === 429 && (yield* count_in(turned.bucket)) === 0) || `answered ${past}`,
   )
 
-  /* ── v0.4.0: the nightly probe's visit, kept apart, and the players' reports ── */
+  /* ── v0.5.0: the nightly probe's visit, kept apart, and the players' reports ── */
 
   const probe_cookie = `${rules.cookie}=probe`
   check(

@@ -115,7 +115,7 @@ export class Replays extends Context.Service<
      */
     readonly sweep: (before: number) => Effect.Effect<number, ErrorReplays>
     /**
-     * The nightly probe's visits (v0.4.0), kept apart under `probe/` (`./health.ts`):
+     * The nightly probe's visits (v0.5.0), kept apart under `probe/` (`./health.ts`):
      * `put` as a reader's chunk; `take` reads one back whole, then forgets it.
      */
     readonly probe: {
@@ -124,7 +124,7 @@ export class Replays extends Context.Service<
         name: string,
       ) => Effect.Effect<{ readonly replay: TReplay; readonly chunks: ReadonlyArray<ArrayBuffer> }, ErrorReplays>
     }
-    /** Keep what a console's player heard of a replay it drew (v0.4.0): once a replay, player and problem. */
+    /** Keep what a console's player heard of a replay it drew (v0.5.0): once a replay, player and problem. */
     readonly drawn: (name: string, report: TDrawnReport) => Effect.Effect<void, ErrorReplays>
     /** How many reports were heard since `since`. */
     readonly undrawn: (since: number) => Effect.Effect<number, ErrorReplays>

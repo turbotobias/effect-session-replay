@@ -220,7 +220,7 @@ export const marks_problem = (stage: TMarksStage): Extract<TMarksProblem, 'no-ma
 }
 
 /**
- * What is wrong with a marks visit as a player drew it, or nothing (v0.4.0): the
+ * What is wrong with a marks visit as a player drew it, or nothing (v0.5.0): the
  * marks (`marks_problem`), then today's page in its frame (`page_problem`) — the
  * frame's `contentDocument` once it loaded, and the status the site answered
  * when the player asked for the page itself. A player asks it each time its

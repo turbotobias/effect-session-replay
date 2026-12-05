@@ -1,5 +1,5 @@
 /**
- * What the Worker keeps of a replay's health (v0.4.0), in the product's own
+ * What the Worker keeps of a replay's health (v0.5.0), in the product's own
  * bucket beside the replays, for both formats' stores (`./store.ts`,
  * `../server-marks/store.ts`):
  *

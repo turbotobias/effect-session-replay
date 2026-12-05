@@ -110,7 +110,7 @@ const chunk_in = Effect.fn('replay.marks.chunk')(function* () {
   const gzipped = is_gzip ? body : yield* gzip(body)
 
   const store = yield* MarksStore
-  // The nightly probe's visit (v0.4.0): kept apart, and nothing of the product's is told of it.
+  // The nightly probe's visit (v0.5.0): kept apart, and nothing of the product's is told of it.
   if (choice_in(request.headers['cookie'] ?? '', gate.cookie) === 'probe') {
     yield* Effect.annotateCurrentSpan({ 'replay.probe': true })
     yield* store.probe
@@ -182,7 +182,7 @@ const answered = (error: MarksRefused | ReplayNotFound | ReplayTooMany | ReplayU
 
 /**
  * `POST <base>/replays/probe?id=<uuid>`: the nightly probe reads its own visit back, once
- * (v0.4.0), `MarksProbeTaken`. Public, as the door is: no reader's visit is under `probe/`.
+ * (v0.5.0), `MarksProbeTaken`. Public, as the door is: no reader's visit is under `probe/`.
  */
 export const marks_probe_route = Effect.suspend(probe_in).pipe(
   Effect.catch((error) => Effect.succeed(answered(error))),

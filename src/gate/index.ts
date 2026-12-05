@@ -47,7 +47,7 @@ export type TGateRules = {
 
 /**
  * `off` and `on` are the owner's. `probe` is the nightly probe's
- * (`scripts/probe.mjs`, v0.4.0): a machine, recorded all the same, whose visit
+ * (`scripts/probe.mjs`, v0.5.0): a machine, recorded all the same, whose visit
  * the Worker keeps apart from every reader's — listed nowhere, told to nothing
  * of the product's, read back once by the probe and gone (`../server`,
  * `../server-marks`). A browser that sets it only hides its own visit.

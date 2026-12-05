@@ -136,7 +136,7 @@ export const DrawnReport = Schema.Struct({
   problem: Schema.Literals(REPLAY_PROBLEMS),
 })
 
-/** The probe's visit, read back whole (v0.4.0): its row, and every chunk's gzipped bytes in base64, in order. */
+/** The probe's visit, read back whole (v0.5.0): its row, and every chunk's gzipped bytes in base64, in order. */
 export const ProbeTaken = Schema.Struct({
   replay: Replay,
   chunks: Schema.Array(Schema.String.check(Schema.isBase64())),
@@ -161,7 +161,7 @@ export class IngestApi extends HttpApiGroup.make('ingest').add(
     success: HttpApiSchema.NoContent,
     error: [ReplayTooMany, ReplayUnavailable],
   }),
-  // The nightly probe reads its own visit back, once (v0.4.0): only ever one a `probe` browser sent.
+  // The nightly probe reads its own visit back, once (v0.5.0): only ever one a `probe` browser sent.
   HttpApiEndpoint.post('probe', '/replay/:id/probe', {
     params: { id: IdParam },
     query: { started: Schema.Int },

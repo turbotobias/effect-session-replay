@@ -1,6 +1,6 @@
 /**
  * A console's player, telling its product what it found wrong with a replay
- * it drew (v0.4.0): `tell_drawn` sends the report to the product's watch wire,
+ * it drew (v0.5.0): `tell_drawn` sends the report to the product's watch wire,
  * `POST <watch>/replays/:name/drawn` (`drawn_route`, `../server`, and
  * `marks_drawn_route`, `../server-marks`), behind the product's own
  * `ReplayWatcher`. The store keeps it beside the replays, the Worker logs it

@@ -56,7 +56,7 @@ export class MarksStore extends Context.Service<
     /** Delete a visit's chunks; how many went. */
     readonly forget: (id: string) => Effect.Effect<number, ErrorReplays>
     /**
-     * The nightly probe's visits (v0.4.0), kept apart under `probe/` (`../server/health.ts`):
+     * The nightly probe's visits (v0.5.0), kept apart under `probe/` (`../server/health.ts`):
      * `put` as a reader's chunk; `take` reads one back whole, then forgets it.
      */
     readonly probe: {
@@ -65,7 +65,7 @@ export class MarksStore extends Context.Service<
         id: string,
       ) => Effect.Effect<{ readonly format: TMarksFormat; readonly chunks: ReadonlyArray<ArrayBuffer> }, ErrorReplays>
     }
-    /** Keep what a console's player heard of a visit it drew (v0.4.0): once a visit, player and problem. */
+    /** Keep what a console's player heard of a visit it drew (v0.5.0): once a visit, player and problem. */
     readonly drawn: (id: string, report: TDrawnReport) => Effect.Effect<void, ErrorReplays>
     /** How many reports were heard since `since`. */
     readonly undrawn: (since: number) => Effect.Effect<number, ErrorReplays>

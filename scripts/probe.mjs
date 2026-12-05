@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * The nightly probe (v0.4.0): in every product, a visit recorded, sent, kept, read back and played
+ * The nightly probe (v0.5.0): in every product, a visit recorded, sent, kept, read back and played
  * end to end, through production, with nothing of anyone's but its own.
  *
  *   node scripts/probe.mjs [--only <product>] [--break <product>] [--quiet] [--install]
@@ -251,7 +251,7 @@ const probe_one = async (product) => {
   }
   await recording.close()
 
-  if (sent.length === 0) return [...problems, 'the recorder sent nothing (is the gate on v0.4.0, and the cookie its own?)']
+  if (sent.length === 0) return [...problems, 'the recorder sent nothing (is the gate on v0.5.0, and the cookie its own?)']
   const refused = sent.filter((chunk) => chunk.status < 200 || chunk.status > 299)
   if (refused.length > 0) problems.push(`the door answered ${refused.map((chunk) => chunk.status || chunk.failure).join(', ')}`)
   const id = sent[0].id

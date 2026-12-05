@@ -136,7 +136,7 @@ checks. A product runs it in its own tests. It proves that:
 - the product's words cover every key;
 - a visit's first chunk is told once, and its second is not.
 
-## Did it draw: the checks, the reports and the nightly probe (v0.4.0)
+## Did it draw: the checks, the reports and the nightly probe (v0.5.0)
 
 A replay that does not draw is a failure someone must hear of, never a page a person looks at and gives up on.
 On 2026-12-06 every Keawloon replay had played white for a day, and every test, walk and check was green, because

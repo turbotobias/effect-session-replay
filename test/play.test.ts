@@ -1,5 +1,5 @@
 /**
- * Every format played in a real browser: the DOM format (v0.3.3), and from v0.4.0 the marks
+ * Every format played in a real browser: the DOM format (v0.3.3), and from v0.5.0 the marks
  * format (turbotobias.com's and Setyang's: today's page in a frame, the marks over it) and the
  * log (Pace's: the chunks read and every part's state drawn), each with its check.
  *
@@ -236,7 +236,7 @@ document.getElementById('live').addEventListener('click', () => { document.getEl
   }, 30_000)
 })
 
-describe('a marks visit played in Chromium (v0.4.0)', () => {
+describe('a marks visit played in Chromium (v0.5.0)', () => {
   it('recorded here by the core’s marks recorder plays over today’s page, its marks placed', async () => {
     const page = await open()
     await page.evaluate(() => Reflect.set(globalThis, 'rp_marking', (Reflect.get(globalThis, 'rp_record_marks') as () => unknown)()))
@@ -272,7 +272,7 @@ describe('a marks visit played in Chromium (v0.4.0)', () => {
   }, 30_000)
 })
 
-describe('a log visit played in Chromium (v0.4.0)', () => {
+describe('a log visit played in Chromium (v0.5.0)', () => {
   type TLogPlayed = { readonly problem: string | null; readonly moments: number; readonly parts: number }
   const play_log = (page: Page, texts: ReadonlyArray<string>) =>
     page.evaluate((texts) => (Reflect.get(globalThis, 'rp_play_log') as (t: unknown) => TLogPlayed)(texts), texts)

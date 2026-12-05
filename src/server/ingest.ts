@@ -220,7 +220,7 @@ export const chunk_endpoint = HttpApiBuilder.endpoint(ReplayApi, 'ingest', 'chun
     // closing and sent it as it was.
     const body = yield* gzipped(payload)
     const replays = yield* Replays
-    // The nightly probe's visit (v0.4.0): kept apart, and nothing of the product's is told of it.
+    // The nightly probe's visit (v0.5.0): kept apart, and nothing of the product's is told of it.
     if (choice_in(request.headers['cookie'] ?? '', (yield* ReplayGate).cookie) === 'probe') {
       yield* Effect.annotateCurrentSpan({ 'replay.probe': true })
       const probed = yield* Effect.result(
@@ -257,7 +257,7 @@ export const forget_endpoint = HttpApiBuilder.endpoint(ReplayApi, 'ingest', 'for
 )
 
 /**
- * The nightly probe reads its own visit back (v0.4.0): whole, then it is gone. Only a visit a
+ * The nightly probe reads its own visit back (v0.5.0): whole, then it is gone. Only a visit a
  * `probe` browser sent is under `probe/`, so no reader's visit can be read here.
  */
 export const probe_endpoint = HttpApiBuilder.endpoint(ReplayApi, 'ingest', 'probe', ({ params, query }) =>

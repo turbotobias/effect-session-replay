@@ -121,7 +121,7 @@ const record = () => {
   }
 }
 
-/* ── The marks format (v0.4.0) ───────────────────────────────────────────── */
+/* ── The marks format (v0.5.0) ───────────────────────────────────────────── */
 
 /** Record this page with the core's marks recorder; what it sends, gathered as text. */
 const record_marks = () => {
@@ -202,7 +202,7 @@ const play_marks = async (texts: ReadonlyArray<string>, instead?: string): Promi
   return said
 }
 
-/* ── The log format (v0.4.0) ─────────────────────────────────────────────── */
+/* ── The log format (v0.5.0) ─────────────────────────────────────────────── */
 
 const decode_chunk = Schema.decodeUnknownOption(LogChunkJson)
 
