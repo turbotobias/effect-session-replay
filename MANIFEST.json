@@ -1,9 +1,10 @@
 {
-  "version": "0.6.0",
+  "version": "0.7.0",
   "files": {
     "src/api/index.ts": "62d50fab677c823847202119e9f777c40d7e946613883158496c1cc479e96874",
+    "src/browser/index.ts": "c6addf988ed0394116453cdb66be851fabd8c8406fee5854bb241af2b4a1b1f6",
     "src/conformance/index.ts": "98d8b8959893bdd0c7ffd84477d78f85fdd096cb027f4cadc2d7dc53327456bc",
-    "src/conformance/untouched.ts": "cb29106bf440c18d57b5e1cb6761b73076816762e10ae28cc44cb5b37c753379",
+    "src/conformance/untouched.ts": "b272939cda46749abf506786dffaa30de74345392021206aa7b2003c34eab608",
     "src/conformance-marks/index.ts": "ba7c9dd77217a56f567d552d3763da583aec149282c7789df26ec6a8c9ca0467",
     "src/domain/dom.ts": "e8f6f4a31f9e25e1af3267f8c44ca1538a917c34583b0703db169aac23a9ac44",
     "src/domain/drawn.ts": "03c1a8b003cf9ff1fb48e214ca6eb5e26a32d3633417f89763393a6b1eeffb85",
@@ -15,11 +16,13 @@
     "src/domain/story.ts": "22f117eb9f2873165291a3ed18939eb564831cbf7970e171885e77ab883c4c18",
     "src/domain/trim.ts": "b6832ed15654da76ea051ac66da682f4e83650e8cfeb6efe2c939f0c5a4d3c4f",
     "src/gate/index.ts": "a5755ef23e9c64f2eedd7838e12b17f83e6b062562a70c95bf4c708612208af7",
+    "src/handler/index.ts": "faa764d2541eb7bf6e07be13ff79084b388c49f8a47f71dc6109862092a9c631",
     "src/health/index.ts": "099d68d312d35245e111cbb9cdf445cf1c8e14d6d759a3bd1eb720c8f5ad92d5",
     "src/marks/format.ts": "785723e74a2e389ac5f3768b195e65ec10993ba4ee88c580f84feb10565fd36a",
     "src/marks/index.ts": "767e2034121109702fc89171bcc6d28e675c75d9218422efba693f0f53b80ee2",
     "src/marks/tally.ts": "1f13cf49fbacd107067284b9e5922d953b763d06f916ad708ff34419df2ccda9",
     "src/marks/visit.ts": "5fcb7ecc9ccac81e3c872f27a86ce8a5beb1a14c3d517d01eaec4410998bf46c",
+    "src/node/index.ts": "2be1af7fd5d8c18b9b1a85331c2cf2aa8c7d211fa39af1686f55f40278481f3e",
     "src/player/index.ts": "6626ee05e10a87ca496034c5501f0db9221706f9dbb2182040323648e6ab6ff9",
     "src/player-dom/index.ts": "2ee6378d047f1d07b7400e14a5da3225daee9aec8aeebefdf245b7949ccec3f9",
     "src/player-dom/play.ts": "aed946de83c5a3df49f533189515af063f07c7e7625caa1538951f8d9f073194",
@@ -29,7 +32,7 @@
     "src/record-dom/index.ts": "912578f44d4622be5eefdeaee4f3efd228bad02aeb1a29f36258c204a0d36ca3",
     "src/record-marks/index.ts": "2f0b075982c551019b6b858e267870d8eac93049505aee95cd4c0ce222d767aa",
     "src/say/index.ts": "272d8ea84fa608eccc1bb58d599951c9bc0ef5894cb9682c80510f78a8f630da",
-    "src/seams/index.ts": "d9e842edda162d80de0762f3e602f40c37ff56eb0e71aad77929cc4192885644",
+    "src/seams/index.ts": "bb109e273a4d569d23f437e753317d6d4cef3dd8b5e1691b32de49428c15b2de",
     "src/seams/marks.ts": "c27f95a10cc4b9f7f3716d4e14fc68667358e5951a707f601172ec95c2d1e0e6",
     "src/server/health.ts": "5d83c9e5ea1df8aec8408a75df6a6e28a8be629e87b24e47c71f47f42fd44b0a",
     "src/server/index.ts": "2386edf321b8012ad7f93ecd5e5aa878162476547f4038a29f6a1f46ab80d765",
@@ -48,6 +51,12 @@
     "src/testing/door.ts": "8c9b2b6f39693b5d51ecc920e9fe8807b30ccc80c71fcd6354eda2f21b4651ab",
     "src/testing/index.ts": "1b044d854cf7baca854fcbcceafe1f271cce7eaf9130715b4445eeafb4800fa4",
     "src/testing/marks.ts": "8ab69950da53b64a691c975d0fca63ea4500521e23c7f661c92693a0a0c6a3bd",
-    "src/testing/sample.ts": "25a84ea9490d7c60f8654974a955dd863fe1cb37cb1e1889a67b1cc4941f6523"
+    "src/testing/sample.ts": "25a84ea9490d7c60f8654974a955dd863fe1cb37cb1e1889a67b1cc4941f6523",
+    "src/viewer/index.ts": "7462529289e45d55bd6e50f1d845ed94fc2958f9d557c1d53fc699b38c7b7d06",
+    "src/vite/index.d.ts": "d1a36db0bd318ed4573db755f3b8537461b0b3d4b7e6f930fff2de4387c824b8",
+    "src/vite/index.js": "0186b13b9aa5fd950c9716d22ee5aa1225a75571f46df2798836595cd0567b8c",
+    "dist/chunk-UOHAIRV7.js": "02d79a578e3258bb8390c5921fa32f1fb090b31a4c8c38164b1a02814a86ccdc",
+    "dist/handler.js": "d67e223a895adc702dbc4ad884d3952cdb2359eb54f4dbf84c32c13e54674b7b",
+    "dist/node.js": "a7be606f461dd7146e371bd5066f08d8280755d21a068c5047d3e22d60d5c761"
   }
 }
