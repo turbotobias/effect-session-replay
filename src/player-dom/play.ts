@@ -216,8 +216,11 @@ export const dom_player = (events: ReadonlyArray<TDomEvent>, options: TPlayerOpt
     trail.className = 'replayer-mouse-tail'
     Object.assign(trail.style, { position: 'absolute', left: '0', top: '0', pointerEvents: 'none', zIndex: '1' })
   }
-  wrapper.append(iframe, ...(trail === null ? [] : [trail]), mouse)
-  options.root.append(wrapper)
+  // appendChild, not append: a product built with Workers' types sees HTMLRewriter's Element.append.
+  wrapper.appendChild(iframe)
+  if (trail !== null) wrapper.appendChild(trail)
+  wrapper.appendChild(mouse)
+  options.root.appendChild(wrapper)
   // The pointer is placed in the wrapper: positioned, unless the product's own styles place it already.
   if (host.defaultView?.getComputedStyle(wrapper).position === 'static') wrapper.style.position = 'relative'
 
