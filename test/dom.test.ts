@@ -1,5 +1,5 @@
 /**
- * The rrweb format (v0.2.0): the DOM recorder in a happy-dom page — nothing
+ * The DOM format (v0.2.0): the DOM recorder in a happy-dom page — nothing
  * sent until a person's own touch, then gzipped chunks with the head, the
  * product's tags and cut; a closing page's last chunk as it is; a stop at 410
  * and when the product unshares — and the player's model: a chunk's bytes to
@@ -27,44 +27,13 @@ import {
   type TDomEvent,
 } from '../src/player-dom'
 import { start_dom_recording, visit_for, visit_kept, type TDomOptions, type TDomVisit } from '../src/record-dom'
+import { capture_dom } from '../src/record-dom/capture'
 import { ReplayMask, ReplayShare, ReplayTags, type TShareNow } from '../src/seams'
 import { SAMPLE_MASK, sample_seams } from '../src/testing'
 import * as Schema from 'effect/Schema'
 
-/** A function that says it is the browser's own, as rrweb asks of the accessors it trusts. */
-const native = <F extends object>(fn: F): F =>
-  Object.defineProperty(fn, 'toString', { value: () => 'function () { [native code] }' })
-
-/**
- * rrweb reads a node through `Node.prototype`'s own accessors, one getter for
- * every kind of node as a browser has, and trusts them only when they are the
- * browser's own (else it takes them from a fresh iframe's window). happy-dom
- * gives each kind of node its own getter, and none says it is native: here
- * `Node.prototype`'s ask the node's own kind first, as a browser's do, and say
- * they are native, so the page reads as it would in a browser.
- */
-const browser_like_nodes = () => {
-  for (const accessor of ['childNodes', 'parentNode', 'parentElement', 'textContent', 'ownerDocument', 'firstChild', 'lastChild', 'nextSibling', 'previousSibling']) {
-    const base = Object.getOwnPropertyDescriptor(Node.prototype, accessor)
-    if (base?.get === undefined) continue
-    const fallback = base.get
-    Object.defineProperty(Node.prototype, accessor, {
-      ...base,
-      get: native(function (this: Node) {
-        for (let proto = Object.getPrototypeOf(this); proto !== null && proto !== Node.prototype; proto = Object.getPrototypeOf(proto)) {
-          const own = Object.getOwnPropertyDescriptor(proto, accessor)?.get
-          if (own !== undefined) return own.call(this)
-        }
-        return fallback.call(this)
-      }),
-    })
-  }
-  for (const method of ['contains', 'getRootNode'] as const) native(Node.prototype[method])
-}
-
 beforeAll(() => {
   GlobalRegistrator.register({ url: 'https://sample.test/events/oslo', width: 390, height: 844, settings: { disableIframePageLoading: false } })
-  browser_like_nodes()
 })
 afterAll(() => GlobalRegistrator.unregister())
 
@@ -318,5 +287,73 @@ describe('the DOM player’s model', () => {
     // The recorded events stay as they came.
     assert.include(JSON.stringify(visit[1]), 'Hi *****')
     assert.include(censor_rules({ hidden: 'Hidden for privacy\nซ่อน' }).join(''), 'Hidden for privacy \\A ซ่อน')
+  })
+})
+
+describe('what the capture never sends (v0.6.0)', () => {
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
+  /** A page captured with the sample's masks: what it sent, as text, and how to stop it. */
+  const captured = (body: string) => {
+    document.body.innerHTML = body
+    const events: Array<TDomEvent> = []
+    const capture = capture_dom({ emit: (event) => events.push(event), personal: '[data-replay-mask]', blocked: '[data-replay-block]', now: Date.now })
+    return { said: () => JSON.stringify(events), events, stop: capture.stop }
+  }
+
+  it('leaves out a part that becomes left out, and everything put in it after', async () => {
+    const page = captured('<div id="x" class="tip">hi</div>')
+    const part = document.getElementById('x')
+    part?.setAttribute('data-replay-block', '')
+    part?.append(' Jane Doe')
+    await tick()
+    part?.append(' Mali Sukjai')
+    part?.setAttribute('title', 'Mali')
+    await tick()
+    page.stop()
+    assert.notInclude(page.said(), 'Jane')
+    assert.notInclude(page.said(), 'Mali')
+    // Sent again as its size: its old self removed, a panel added in its place.
+    const mutation = page.events.find((event) => JSON.stringify(event.data).includes('rr_width'))
+    assert.isDefined(mutation)
+    assert.include(JSON.stringify(mutation?.data), '"removes":[{')
+  })
+
+  it('refuses a selector it cannot read: nothing captured, never a page sent unmasked', () => {
+    const events: Array<TDomEvent> = []
+    const pairs: ReadonlyArray<readonly [string, string]> = [
+      ['[data-replay-mask]', '[[nope'],
+      ['[[nope', '[data-replay-block]'],
+    ]
+    for (const [personal, blocked] of pairs)
+      assert.throws(() => capture_dom({ emit: (event) => events.push(event), personal, blocked, now: Date.now }))
+    assert.lengthOf(events, 0)
+  })
+
+  it('says no option a page chose, nor a typed value a type change copies into the page', async () => {
+    const page = captured('<select><option>Mr</option><option id="mrs" selected>Mrs</option></select><input id="f" type="text"><input id="b" type="submit" value="Book">')
+    document.getElementById('mrs')?.setAttribute('selected', '')
+    const field = document.getElementById('f') as HTMLInputElement
+    field.value = 'Jane Doe'
+    field.type = 'button'
+    // What a browser does on that change: the value it held becomes the attribute.
+    field.setAttribute('value', 'Jane Doe')
+    await tick()
+    page.stop()
+    assert.notInclude(page.said(), '"selected"')
+    assert.notInclude(page.said(), 'Jane')
+    assert.include(page.said(), '"value":"Book"', "a button's own words are the page's")
+  })
+
+  it('masks every letter of a personal part in its attributes too, and a contact link however it is written', async () => {
+    const page = captured(
+      '<div data-replay-mask data-tip="Jane Doe" aria-description="Jane"><span title="Jane" data-state="Jane">x</span></div>' +
+        '<a href="mailto:jane%40example.com">write</a><a href="tel:+66%2081%20234%205678">call</a><a href="/menu">menu</a>',
+    )
+    document.querySelector('[data-tip]')?.setAttribute('data-tip', 'Jane again')
+    await tick()
+    page.stop()
+    for (const never of ['Jane', 'jane', '5678']) assert.notInclude(page.said(), never)
+    assert.include(page.said(), 'mailto:')
+    assert.include(page.said(), 'https://sample.test/menu', 'a page address stays whole')
   })
 })

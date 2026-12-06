@@ -1,15 +1,16 @@
 /**
  * The DOM recorder (v0.2.0): a page that is not an Effect UI app recorded as
- * rrweb's events (`@rrweb/record`, an exact, optional peer), on the core's
- * gate, visit, transport and head — what Keawloon's shared visits proved
- * (2026-11-06 to 2026-12-05), made every product's.
+ * it was drawn, on the core's gate, visit, transport and head — what
+ * Keawloon's shared visits proved (2026-11-06 to 2026-12-05), made every
+ * product's. From v0.6.0 the picture and its changes are the core's own
+ * capture (`./capture.ts`), not rrweb's: nothing but Effect is loaded, and the
+ * wire is the one every visit before was kept in.
  *
  * Its own chunk, which a product's page loads only for a tab that records
  * (`../gate`, and the product's own `ReplayShare`): a tab that is not
- * recorded never fetches rrweb. It carries Effect's core and nothing more of
+ * recorded fetches none of it. It carries Effect's core and nothing more of
  * it — no Schema, no `HttpClient`: it sends with the browser's `fetch`, each
- * send its own span, so it costs a page about 14 kB gzipped beside rrweb's 23
- * (measured in Keawloon's bundle, 2026-12-05).
+ * send its own span.
  *
  * ## When it records
  *
@@ -22,15 +23,14 @@
  *
  * ## What it never sends
  *
- * - **What a reader types**: every field is masked by rrweb (`maskAllInputs`).
+ * - **What a reader types**: every field's value is stars (`./capture.ts`).
  * - **A reader's details**: inside the product's `personal` elements every
  *   letter is masked; anywhere else every email and every run of nine digits
  *   or more (`../domain/mask.ts`).
  * - **What the product leaves out**: its `blocked` elements and every frame
  *   are sent as their size alone, and a player draws them as hidden
- *   (`../player-dom`). Nor a frame's page: rrweb records a blocked frame's
- *   document once it loads, and that is dropped here with everything after it
- *   inside the frame (`left_out`, v0.3.3).
+ *   (`../player-dom`). Nor a frame's page (`left_out`, v0.3.3: rrweb recorded
+ *   one; the core's capture never looks inside a frame).
  * - **A key in a link**: the product's `cut` runs over each chunk's JSON as it
  *   is sent.
  * - **Of its story** (v0.4.0, `../story`) only marks: our own script's error,
@@ -63,13 +63,11 @@
  * @see ../domain/mask.ts — what is masked
  * @see ../player-dom — how a console reads what it sent
  */
-import { record } from '@rrweb/record'
 import * as Data from 'effect/Data'
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 
 import { ALIVE_TAG, STORY_TAG, left_out, type TDomEvent } from '../domain/dom'
-import { masked_text } from '../domain/mask'
 import {
   BUILD_KEPT,
   HEAD_HEADER,
@@ -96,6 +94,7 @@ import {
   type TShareNow,
 } from '../seams'
 import { collect_story } from '../story/collect'
+import { capture_dom } from './capture'
 import { STORY_NONE, story_counted, summary_of, type TStoryMark } from '../story/mark'
 
 /** How often what the page did is sent, while it does something. */
@@ -121,9 +120,6 @@ const KEEPALIVE_BYTES = 60 * 1024
 
 /** Where the tab keeps the visit it records between pages (`sessionStorage`), unless the product names another key. */
 export const DOM_VISIT_KEY = 'replay-core-dom-visit'
-
-/** How rrweb samples what moves: the mouse, the scroll, media, a field typed in. */
-const SAMPLING = { mousemove: 50, scroll: 150, media: 800, input: 'last' } as const
 
 /**
  * A send that did not land: the Worker refused it, or did not answer. A `Data` error, not a
@@ -251,7 +247,7 @@ export type TDomRecording = {
   readonly pending: () => number
 }
 
-/** The events rrweb hands over, as the recorder holds them: what the core reads of one. */
+/** The events the capture hands over, as the recorder holds them. */
 type TEvent = TDomEvent
 
 /** One visit being recorded on this page. */
@@ -260,6 +256,8 @@ type TCurrent = {
   events: Array<TEvent>
   over: boolean
   stop: () => void
+  /** A custom event into this visit's recording. */
+  custom: (tag: string, payload: unknown) => void
 }
 
 /** One chunk ready to go: its number, its head and its body as JSON. */
@@ -447,12 +445,12 @@ export const start_dom_recording = /* @__PURE__ */ Effect.fn('replay.dom.start')
 
   /** Start recording `visit` on this page. */
   const begin = (visit: TDomVisit): void => {
-    const started: TCurrent = { visit, events: [], over: false, stop: () => {} }
+    const started: TCurrent = { visit, events: [], over: false, stop: () => {}, custom: () => {} }
     current = started
     keep(visit)
     const parts = left_out()
-    const stop_rrweb = Option.liftThrowable(() =>
-      record<TEvent>({
+    const captured = Option.liftThrowable(() =>
+      capture_dom({
         emit: (recorded) => {
           if (started.over) return
           const event = parts.kept(recorded)
@@ -461,23 +459,17 @@ export const start_dom_recording = /* @__PURE__ */ Effect.fn('replay.dom.start')
           if (event.timestamp - started.visit.head.started > MAX_MS) stop(true)
           else if (started.events.length >= FLUSH_EVENTS) flush(false)
         },
-        maskAllInputs: true,
-        maskTextSelector: '*',
-        maskTextFn: masked_text(mask.personal),
-        blockSelector: mask.blocked === '' ? 'iframe' : `iframe, ${mask.blocked}`,
-        slimDOMOptions: 'all',
-        recordCanvas: false,
-        collectFonts: false,
-        inlineImages: false,
-        sampling: SAMPLING,
+        personal: mask.personal,
+        blocked: mask.blocked,
+        now,
       }),
     )()
-    const stopper = Option.getOrUndefined(stop_rrweb)
-    if (stopper === undefined) {
+    if (Option.isNone(captured)) {
       current = null
       return
     }
-    started.stop = stopper
+    started.stop = captured.value.stop
+    started.custom = captured.value.custom
   }
 
   /** Ask the product which visit to record, and record it: what it says now, against what is recorded. */
@@ -495,7 +487,7 @@ export const start_dom_recording = /* @__PURE__ */ Effect.fn('replay.dom.start')
   }
 
   /**
-   * A mark of the visit's story (v0.4.0): counted on the visit's head, and kept as rrweb's custom
+   * A mark of the visit's story (v0.4.0): counted on the visit's head, and kept as a custom
    * event while this page records it. A mark on a page that records nothing is dropped.
    */
   const story_mark = (mark: TStoryMark, kept: boolean) => {
@@ -506,7 +498,7 @@ export const start_dom_recording = /* @__PURE__ */ Effect.fn('replay.dom.start')
       head: { ...was.visit.head, story: story_counted(was.visit.head.story ?? STORY_NONE, mark) },
     }
     keep(was.visit)
-    if (kept) Option.liftThrowable(() => record.addCustomEvent(STORY_TAG, mark))()
+    if (kept) was.custom(STORY_TAG, mark)
   }
 
   /** A person's own input: the visit is theirs from now on, and what was held goes. */
@@ -543,7 +535,7 @@ export const start_dom_recording = /* @__PURE__ */ Effect.fn('replay.dom.start')
       const unheard = share.heard(sync)
       const timer = setInterval(() => flush(false), FLUSH_MS)
       const alive = setInterval(() => {
-        if (current !== null && document.visibilityState === 'visible') record.addCustomEvent(ALIVE_TAG, {})
+        if (current !== null && document.visibilityState === 'visible') current.custom(ALIVE_TAG, {})
       }, ALIVE_MS)
       for (const type of PROOF) addEventListener(type, proved, listen)
       document.addEventListener('visibilitychange', hidden)

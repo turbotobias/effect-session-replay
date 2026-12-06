@@ -1,10 +1,8 @@
 /**
- * The page `play.test.ts` opens in Chromium: the core's DOM recorder and player around rrweb's own
- * `Replayer`, as a product's console builds it (Keawloon's `client/app-replay.ts`): every event
+ * The page `play.test.ts` opens in Chromium: the core's DOM recorder and its own player
+ * (`dom_player`), as a product's console builds it (Keawloon's `client/app-replay.ts`): every event
  * through one `censorer`, its panels drawn by `censor_rules`. Bundled by esbuild for the test.
  */
-import { Replayer } from '@rrweb/replay'
-import type { eventWithTime } from '@rrweb/types'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 
@@ -13,7 +11,7 @@ import { HttpClient, HttpClientResponse } from 'effect/http'
 
 import { LogChunkJson, type TLogChunk } from '../../src/domain/log'
 import { drawn_or_problem, log_problem, moments_of, parts_of, stage_at, state_at, visit_log_of } from '../../src/player'
-import { censor_rules, censorer, drawn_problem, events_in, unzipped, type TDomEvent } from '../../src/player-dom'
+import { censor_rules, censorer, dom_player, drawn_problem, events_in, unzipped, type TDomEvent } from '../../src/player-dom'
 import { HEAD_HEADER } from '../../src/domain'
 import { frame_at, marks_drawn_problem, marks_visit_of, stage_of } from '../../src/player-marks'
 import { marks_tab, start_marks } from '../../src/record-marks'
@@ -54,20 +52,13 @@ const as_v032 = (event: TDomEvent): TDomEvent => {
     : event
 }
 
-/** Play the events through rrweb's player and say what it drew at each moment. */
+/** Play the events through the core's player and say what it drew at each moment. */
 const play = (events: ReadonlyArray<TDomEvent>, drawing: TDrawing, moments: ReadonlyArray<number>): ReadonlyArray<TDrawn> => {
   const root = document.createElement('div')
   document.body.append(root)
   const censored = drawing === 'censored'
   const given = drawing === 'censored' ? events.map(censorer()) : drawing === 'as-v0.3.2' ? events.map(as_v032) : [...events]
-  // rrweb's own type for what the core hands it as `TDomEvent`: the same objects, read as rrweb reads them.
-  const rrweb_events: Array<eventWithTime> = JSON.parse(JSON.stringify(given))
-  const replayer = new Replayer(rrweb_events, {
-    root,
-    showWarning: false,
-    mouseTail: false,
-    insertStyleRules: censored ? [...censor_rules()] : [],
-  })
+  const replayer = dom_player(JSON.parse(JSON.stringify(given)), { root, rules: censored ? [...censor_rules()] : [] })
   const said = moments.map((at) => {
     replayer.pause(at)
     const doc = replayer.iframe.contentDocument
@@ -79,6 +70,72 @@ const play = (events: ReadonlyArray<TDomEvent>, drawing: TDrawing, moments: Read
     }
   })
   replayer.destroy()
+  root.remove()
+  return said
+}
+
+/** Where a page's marked parts (`data-k`) stand and how they look, and the states no box shows. */
+export type TLook = {
+  readonly at: number
+  readonly parts: Readonly<Record<string, { x: number; y: number; w: number; h: number; color: string; background: string; shown: boolean }>>
+  readonly state: {
+    readonly modal: boolean
+    readonly popover: boolean
+    readonly scroller: number
+    readonly page: number
+    readonly typed: number
+    readonly ticked: boolean
+    readonly items: number
+  }
+}
+
+const look_of = (doc: Document | null | undefined, at: number): TLook => {
+  const parts: Record<string, TLook['parts'][string]> = {}
+  const view = doc?.defaultView
+  // A part left out keeps only its class and size: the one panel is the chat.
+  for (const element of doc?.querySelectorAll('[data-k], .rp-censored') ?? []) {
+    const box = element.getBoundingClientRect()
+    const style = view?.getComputedStyle(element)
+    parts[element.getAttribute('data-k') ?? 'chat'] = {
+      x: Math.round(box.x),
+      y: Math.round(box.y),
+      w: Math.round(box.width),
+      h: Math.round(box.height),
+      color: style?.color ?? '',
+      background: style?.backgroundColor ?? '',
+      shown: style?.display !== 'none' && style?.visibility !== 'hidden' && box.width > 0,
+    }
+  }
+  const query = <E extends Element>(selector: string) => doc?.querySelector<E>(selector) ?? null
+  return {
+    at,
+    parts,
+    state: {
+      modal: query('dialog')?.matches(':modal') ?? false,
+      popover: query('[popover]')?.matches(':popover-open') ?? false,
+      scroller: Math.round(query('[data-k=scroller]')?.scrollTop ?? 0),
+      page: Math.round(view?.scrollY ?? 0),
+      typed: query<HTMLInputElement>('input[type=text]')?.value.length ?? 0,
+      ticked: query<HTMLInputElement>('input[type=checkbox]')?.checked ?? false,
+      items: doc?.querySelectorAll('li').length ?? 0,
+    },
+  }
+}
+
+/** This page as the visitor sees it now. */
+const look = (): TLook => look_of(document, Date.now())
+
+/** The events played by the core's player, paused at each moment, as it drew them. */
+const play_look = (events: ReadonlyArray<TDomEvent>, moments: ReadonlyArray<number>): ReadonlyArray<TLook> => {
+  const root = document.createElement('div')
+  root.style.cssText = 'position:fixed;left:0;top:0;z-index:-1'
+  document.body.append(root)
+  const player = dom_player(events.map(censorer()), { root, rules: [...censor_rules()] })
+  const said = moments.map((at) => {
+    player.pause(at)
+    return look_of(player.iframe.contentDocument, at)
+  })
+  player.destroy()
   root.remove()
   return said
 }
@@ -233,6 +290,8 @@ const play_log = (texts: ReadonlyArray<string>) => {
 
 Object.assign(globalThis, {
   rp_play: play,
+  rp_look: look,
+  rp_play_look: play_look,
   rp_record: record,
   rp_record_marks: record_marks,
   rp_play_marks: play_marks,

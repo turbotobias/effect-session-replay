@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * What recording costs a guest's tab: each recorder's chunk as a product bundles it (bytes, minified
- * and gzipped, alone and beside the effect, @effect/ui and rrweb a page already carries), and the
+ * and gzipped, alone and beside the effect and @effect/ui a page already carries), and the
  * script time it adds to one scripted visit in Chromium at a 4× slower CPU — moves, taps, a page that
  * reacts and a part that does not, quick taps on one spot, requests that land, fail and are slow, a
  * script error — against the same visit recording nothing. The median of `--runs` (5) each.
@@ -49,7 +49,7 @@ const bytes_of = async (entry, external, root = ROOT) => {
   return { min: text.length, gz: gzipSync(text).length }
 }
 
-const SHARED = ['effect', 'effect/*', '@effect/ui', '@effect/ui/*', '@rrweb/record']
+const SHARED = ['effect', 'effect/*', '@effect/ui', '@effect/ui/*']
 const ENTRIES = {
   'record-dom': 'src/record-dom/index.ts',
   'record-marks': 'src/record-marks/index.ts',

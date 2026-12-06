@@ -1,12 +1,13 @@
 /**
- * A replay in the rrweb format (v0.2.0), as far as the core reads one: each
- * chunk is a JSON array of rrweb's events, as `@rrweb/record` emits them, with
- * what the product masks and cuts already done in the tab (`../record-dom`).
- * The core reads the events' kind, moment and a few of their numbers; the
- * rest is rrweb's, and a product's player hands them to rrweb's `Replayer`.
+ * A replay in the DOM format (v0.2.0; the head's `format` is `rrweb`, its first
+ * name): each chunk is a JSON array of events, with what the product masks and
+ * cuts already done in the tab (`../record-dom`). Until v0.6.0 rrweb's recorder
+ * made them and rrweb's player drew them; from v0.6.0 the core's own do
+ * (`../record-dom/capture.ts`, `../player-dom/play.ts`), on the same wire, so a
+ * visit recorded either way plays in the core's player.
  *
- * rrweb's own numbers are written out here, so neither the core nor a reader
- * of a chunk loads rrweb to know them (they are rrweb 2's, fixed by its wire).
+ * The wire's numbers are rrweb 2's, written out here and fixed: a chunk kept
+ * before v0.6.0 is read by them.
  *
  * Total and synchronous, so plain values (R1).
  */
@@ -38,10 +39,33 @@ export const DOM_SOURCE = {
   Scroll: 3,
   ViewportResize: 4,
   Input: 5,
+  TouchMove: 6,
+  MediaInteraction: 7,
+  StyleSheetRule: 8,
+  Drag: 12,
+  StyleDeclaration: 13,
+  AdoptedStyleSheet: 15,
+} as const
+
+/** A mouse interaction's kind (`MouseInteractions`). */
+export const DOM_INTERACTION = {
+  MouseUp: 0,
+  MouseDown: 1,
+  Click: 2,
+  ContextMenu: 3,
+  DblClick: 4,
+  Focus: 5,
+  Blur: 6,
+  TouchStart: 7,
+  TouchEnd: 9,
+  TouchCancel: 10,
 } as const
 
 /** A mouse interaction's kind (`MouseInteractions`): a click, a tap. */
-export const DOM_CLICK = 2
+export const DOM_CLICK = DOM_INTERACTION.Click
+
+/** What pressed (`PointerTypes`). */
+export const DOM_POINTER = { Mouse: 0, Pen: 1, Touch: 2 } as const
 
 /** A serialised node's kind (`NodeType`). */
 export const DOM_NODE = {
@@ -49,7 +73,45 @@ export const DOM_NODE = {
   DocumentType: 1,
   Element: 2,
   Text: 3,
+  CDATA: 4,
+  Comment: 5,
 } as const
+
+/** An attribute's value as a serialised node carries it: rrweb wrote some as numbers or `true`. */
+export type TDomAttribute = string | number | boolean | null
+
+/**
+ * A node as a full snapshot or an addition carries it (rrweb-snapshot's `serializedNodeWithId`).
+ * An element may carry the wire's own attributes beside its page's:
+ *
+ * - `_cssText` — a stylesheet's rules as the browser read them, its URLs whole: a `<link>`'s
+ *   in place of its address, a `<style>`'s in place of its text, so a visit draws with the
+ *   styles it had, not today's;
+ * - `rr_width`, `rr_height` — a part left out: its size alone (`is_left_out`);
+ * - `rr_scrollLeft`, `rr_scrollTop` — where it was scrolled to;
+ * - `rr_open_mode` — an open `<dialog>`: `modal` or `non-modal`;
+ * - `rr_popover_open` (v0.6.0) — a popover shown.
+ */
+export type TDomNode =
+  | { readonly type: 0; readonly id: number; readonly childNodes: ReadonlyArray<TDomNode>; readonly compatMode?: string }
+  | { readonly type: 1; readonly id: number; readonly name: string; readonly publicId: string; readonly systemId: string }
+  | {
+      readonly type: 2
+      readonly id: number
+      readonly tagName: string
+      readonly attributes: Readonly<Record<string, TDomAttribute>>
+      readonly childNodes: ReadonlyArray<TDomNode>
+      readonly isSVG?: true
+      readonly needBlock?: boolean
+    }
+  | { readonly type: 3; readonly id: number; readonly textContent: string; readonly isStyle?: true }
+  | { readonly type: 4 | 5; readonly id: number; readonly textContent: string }
+
+/** Where a still page was scrolled to as its picture was taken. */
+export type TDomOffset = { readonly left: number; readonly top: number }
+
+/** The one pseudo-class a drawn page cannot have by itself: a rule for `:hover` is copied for this class (v0.6.0). */
+export const HOVER_CLASS = 'rp-hover'
 
 /**
  * The custom event the recorder adds while a still page is in view, so a

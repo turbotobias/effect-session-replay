@@ -52,9 +52,8 @@ const bundle = async (entry) =>
     .outputFiles[0]?.text ?? ''
 const STAGE_JS = await bundle('stage.ts')
 const VISIT_JS = await bundle('visit.ts')
-const RRWEB_CSS = readFileSync(join(CORE, 'node_modules', '@rrweb', 'replay', 'dist', 'style.css'), 'utf8')
 
-const STAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${TITLE}</title><style>${RRWEB_CSS}
+const STAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${TITLE}</title><style>
 *{box-sizing:border-box}
 html,body{margin:0;height:100%;overflow:hidden;background:#0f1115;color:#ecebe7;font:500 18px/1.3 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
 .panes{position:absolute;left:40px;top:26px;display:flex;gap:32px}

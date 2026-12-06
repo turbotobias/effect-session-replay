@@ -3,7 +3,7 @@
   "version": "0.5.2",
   "private": true,
   "type": "module",
-  "description": "Session replay as Effect services: a visit recorded in the tab (Effect UI's message log, rrweb's DOM events, or marks), kept in your own bucket, played in your console, with its story and a check that it drew. Effect 4. Read README.md, then DESIGN.md.",
+  "description": "Session replay as Effect services: a visit recorded in the tab (Effect UI's message log, the page as it was drawn, or marks), kept in your own bucket, played in your console, with its story and a check that it drew. Effect 4, and nothing else. Read README.md, then DESIGN.md.",
   "license": "Apache-2.0",
   "repository": "github:turbotobias/replay-core",
   "packageManager": "pnpm@10.25.0",
@@ -35,14 +35,10 @@
   },
   "peerDependencies": {
     "@effect/ui": "0.0.0",
-    "@rrweb/record": "2.1.7",
     "effect": "4.1.5"
   },
   "peerDependenciesMeta": {
     "@effect/ui": {
-      "optional": true
-    },
-    "@rrweb/record": {
       "optional": true
     }
   },
@@ -51,9 +47,6 @@
     "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@9a74c82",
     "@effect/vitest": "4.1.5",
     "@happy-dom/global-registrator": "21.0.1",
-    "@rrweb/record": "2.1.7",
-    "@rrweb/replay": "2.1.7",
-    "@rrweb/types": "2.1.7",
     "@types/node": "26.6.5",
     "effect": "4.1.5",
     "esbuild": "0.28.2",
