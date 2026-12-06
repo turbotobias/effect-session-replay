@@ -1,5 +1,5 @@
 /**
- * The rrweb format (v0.2.0): the DOM recorder in a happy-dom page — nothing
+ * The DOM format (v0.2.0): the DOM recorder in a happy-dom page — nothing
  * sent until a person's own touch, then gzipped chunks with the head, the
  * product's tags and cut; a closing page's last chunk as it is; a stop at 410
  * and when the product unshares — and the player's model: a chunk's bytes to
@@ -31,40 +31,8 @@ import { ReplayMask, ReplayShare, ReplayTags, type TShareNow } from '../src/seam
 import { SAMPLE_MASK, sample_seams } from '../src/testing'
 import * as Schema from 'effect/Schema'
 
-/** A function that says it is the browser's own, as rrweb asks of the accessors it trusts. */
-const native = <F extends object>(fn: F): F =>
-  Object.defineProperty(fn, 'toString', { value: () => 'function () { [native code] }' })
-
-/**
- * rrweb reads a node through `Node.prototype`'s own accessors, one getter for
- * every kind of node as a browser has, and trusts them only when they are the
- * browser's own (else it takes them from a fresh iframe's window). happy-dom
- * gives each kind of node its own getter, and none says it is native: here
- * `Node.prototype`'s ask the node's own kind first, as a browser's do, and say
- * they are native, so the page reads as it would in a browser.
- */
-const browser_like_nodes = () => {
-  for (const accessor of ['childNodes', 'parentNode', 'parentElement', 'textContent', 'ownerDocument', 'firstChild', 'lastChild', 'nextSibling', 'previousSibling']) {
-    const base = Object.getOwnPropertyDescriptor(Node.prototype, accessor)
-    if (base?.get === undefined) continue
-    const fallback = base.get
-    Object.defineProperty(Node.prototype, accessor, {
-      ...base,
-      get: native(function (this: Node) {
-        for (let proto = Object.getPrototypeOf(this); proto !== null && proto !== Node.prototype; proto = Object.getPrototypeOf(proto)) {
-          const own = Object.getOwnPropertyDescriptor(proto, accessor)?.get
-          if (own !== undefined) return own.call(this)
-        }
-        return fallback.call(this)
-      }),
-    })
-  }
-  for (const method of ['contains', 'getRootNode'] as const) native(Node.prototype[method])
-}
-
 beforeAll(() => {
   GlobalRegistrator.register({ url: 'https://sample.test/events/oslo', width: 390, height: 844, settings: { disableIframePageLoading: false } })
-  browser_like_nodes()
 })
 afterAll(() => GlobalRegistrator.unregister())
 

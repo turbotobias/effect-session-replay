@@ -17,7 +17,7 @@
  * 2. **Read back** its own visit, once (`probe_route` / `marks_probe_route`): every chunk it sent,
  *    gzip that opens.
  * 3. **Play** it in that format's player in Chromium, with the check a console runs
- *    (`scripts/probe/page.ts`): the DOM through rrweb and the core's censorer, marks over today's
+ *    (`scripts/probe/page.ts`): the DOM through the core's player and censorer, marks over today's
  *    page from the product, the log read and drawn. Where the product's own player can be driven
  *    without a sign-in (`probe.player`: Keawloon's app player), there too.
  * 4. **The count**: how many replays the product's consoles found wanting in the last day

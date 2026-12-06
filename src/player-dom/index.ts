@@ -1,8 +1,9 @@
 /**
- * The player's model for the rrweb format (v0.2.0): a chunk's bytes to its
+ * The player's model for the DOM format (v0.2.0): a chunk's bytes to its
  * events, the visit's line (its pages and its taps), where a live follow
- * starts, and what was kept back drawn as kept back. Drawing the page is
- * rrweb's `Replayer` in the product's console, with its own controls: the
+ * starts, and what was kept back drawn as kept back. Drawing the page is the
+ * core's own player from v0.6.0 (`dom_player`, `./play.ts`; rrweb's
+ * `Replayer` before), in the product's console, with its own controls: the
  * core gives it the events as it should draw them.
  *
  * **What was kept back looks kept back** (Keawloon, 2026-12-05: "mask it with
@@ -13,11 +14,11 @@
  * star. Recordings keep their stars: the player draws them as bars, older
  * ones too.
  *
- * rrweb is not loaded here: the events are read as the core reads them
- * (`../domain/dom.ts`), and handed back of the type they came as.
+ * The events are read as the core reads them (`../domain/dom.ts`), and
+ * handed back of the type they came as.
  *
  * Plain functions (R1), and one Effect: unzipping a chunk. No Schema and no
- * seams: a console that only draws imports none of Effect.
+ * seams.
  */
 import { page_problem, type TDrawnDocument, type TReplayProblem } from '../domain/drawn'
 import * as Data from 'effect/Data'
@@ -43,6 +44,7 @@ import { mark_of } from '../story/mark'
 import { story_moments, type TStoryMoment } from '../story/model'
 
 export * from '../domain/dom'
+export * from './play'
 
 /** A chunk that does not read: not gzip, nor JSON, nor rrweb's events. A `Data` error: a console's player carries no Schema. */
 export class ErrorReplayChunk extends Data.TaggedError('ErrorReplayChunk')<{
@@ -176,7 +178,7 @@ const css_text = (text: string): string =>
   `"${text.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, ' \\A ')}"`
 
 /**
- * The panel's look, put into the replayed page (rrweb's `insertStyleRules`):
+ * The panel's look, put into the replayed page (the player's `rules`):
  * hatched, its words in the middle, in the product's words (`TDomWords`).
  */
 export const censor_rules = (words: TDomWords = DOM_WORDS_EN): ReadonlyArray<string> => [
@@ -324,8 +326,8 @@ const pictured = (events: ReadonlyArray<TDomEvent>): boolean | undefined => {
 
 /**
  * What is wrong with what a player drew from these events, or nothing (v0.3.3). A player asks it
- * once rrweb has built the page (its `fullsnapshot-rebuilded` event), after each jump, and every
- * few seconds while it plays, with `replayer.iframe.contentDocument` and the events it was given;
+ * once it has built the page (its `drawn`), after each jump, and every few seconds while it plays,
+ * with `player.iframe.contentDocument` and the events it was given;
  * and it reports what it hears, once a visit, to the product's own telemetry: a white page is a
  * failure someone is told of, never a page a member of staff looks at and gives up on (Keawloon,
  * 2026-12-06: every visit played white for a day, and nothing said so).

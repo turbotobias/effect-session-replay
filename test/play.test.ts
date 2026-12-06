@@ -3,12 +3,12 @@
  * format (turbotobias.com's and Setyang's: today's page in a frame, the marks over it) and the
  * log (Pace's: the chunks read and every part's state drawn), each with its check.
  *
- * The DOM format (v0.3.3): Chromium, rrweb's own `Replayer`, every event
- * through the core's `censorer`, as a product's console draws a visit. What `dom.test.ts` and
- * `frame.test.ts` read as data, drawn: a page is on the screen at every moment, never white.
- * happy-dom cannot run rrweb's player (its `document.open()` keeps the page it should clear), so
- * this is the one check of the drawing itself, and it would have caught Keawloon's white replays
- * (v0.2.0–v0.3.2): the last case draws the frame visit as v0.3.2 did, and sees white.
+ * The DOM format (v0.3.3): Chromium, the core's own player (v0.6.0; rrweb's `Replayer` before),
+ * every event through the core's `censorer`, as a product's console draws a visit. What
+ * `dom.test.ts` and `frame.test.ts` read as data, drawn: a page is on the screen at every moment,
+ * never white, rrweb's recordings from before v0.6.0 too. And what it is for (v0.6.0): a page
+ * recorded here by the core's recorder, at four moments, drawn as the visitor saw it — every part
+ * where it stood, its colours, its dialog and popover, its fields and its scrolls.
  *
  * Chromium: `REPLAY_CORE_CHROMIUM`, else Playwright's own engine for this version, from
  * `PLAYWRIGHT_BROWSERS_PATH` or the Mac's `~/.cache/pace/playwright` (Pace's perf lab installs them
@@ -28,7 +28,7 @@ import { story_of_dom } from '../src/player-dom'
 import { summary_of } from '../src/story'
 import { FRAME_VISIT } from './fixtures/frame'
 import { VISIT_CHUNKS } from './fixtures/visit'
-import type { TDrawing, TDrawn, TMarksDrawn } from './play/page'
+import type { TDrawing, TDrawn, TLook, TMarksDrawn } from './play/page'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const MAC_ENGINES = join(homedir(), '.cache', 'pace', 'playwright')
@@ -66,21 +66,49 @@ const PAGE = `<!doctype html><html><head><meta charset="utf-8"></head><body>
 <div data-replay-block>secret part</div>
 </body></html>`
 
+/** A booking page with everything a page does: what the visitor saw is what the player must draw. */
+const RICH = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<link rel="stylesheet" href="/site.css">
+<style>.hot{background:rgb(200,30,30)} .card:hover{background:rgb(0,0,255)}</style>
+</head><body>
+<h1 data-k="title">Book a table</h1>
+<p data-k="note" class="note">Party of 6, <span data-replay-mask data-k="name">Somchai</span></p>
+<input data-k="field" type="text" placeholder="Your name">
+<label data-k="label"><input data-k="tick" type="checkbox"> Window seat</label>
+<div data-k="card" class="card">A card</div>
+<ul data-k="list"><li data-k="item-0">First</li></ul>
+<div data-k="scroller" class="scroller"><div style="height:600px">tall</div></div>
+<svg data-k="svg" width="40" height="20"><defs><linearGradient id="g"><stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/></linearGradient></defs><rect width="40" height="20" fill="url(#g)"/></svg>
+<div data-k="pill" class="pill">pill</div>
+<dialog data-k="dialog"><p>Sure?</p></dialog>
+<div data-k="pop" popover>Map</div>
+<div data-replay-block data-k="chat" class="chat">secret chat</div>
+<div style="height:1200px"></div>
+</body></html>`
+
+const SITE_CSS = `body{margin:0;font:16px/1.4 sans-serif;color:rgb(20,20,20)}
+h1{margin:12px 16px;color:rgb(10,120,80)} .note{margin:0 16px} input[type=text]{width:200px;margin:0 16px}
+.card{margin:8px 16px;padding:12px;background:rgb(230,230,230)} ul{margin:8px 16px}
+.scroller{height:80px;overflow:auto;margin:8px 16px;background:rgb(240,240,200)}
+.pill{width:60px;height:20px;background:rgb(1,2,3);color:rgb(250,250,250)} .chat{height:90px;margin:8px 16px}`
+
 /** A page the site no longer has: its own error page, which draws something. */
 const GONE = '<!doctype html><html><body><h1>Not found</h1></body></html>'
 
 /** A page that loads and draws nothing. */
 const WHITE = '<!doctype html><html><head></head><body></body></html>'
 
-const open = async (): Promise<Page> => {
+const open = async (path = '/'): Promise<Page> => {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
   await page.route(`${ORIGIN}/**`, (route) => {
     const path = new URL(route.request().url()).pathname
     if (path === '/gone') return route.fulfill({ status: 404, contentType: 'text/html', body: GONE })
     if (path === '/white') return route.fulfill({ status: 200, contentType: 'text/html', body: WHITE })
+    if (path === '/rich') return route.fulfill({ status: 200, contentType: 'text/html', body: RICH })
+    if (path === '/site.css') return route.fulfill({ status: 200, contentType: 'text/css', body: SITE_CSS })
     return route.fulfill({ status: 200, contentType: 'text/html', body: PAGE })
   })
-  await page.goto(`${ORIGIN}/`)
+  await page.goto(`${ORIGIN}${path}`)
   await page.addScriptTag({ content: script })
   return page
 }
@@ -96,7 +124,7 @@ const play = (page: Page, events: ReadonlyArray<TDomEvent>, drawing: TDrawing, m
 describe('a visit played in Chromium', () => {
   it('whose frame’s page was recorded (before v0.3.3) is drawn at every moment, the frame a panel', async () => {
     const page = await open()
-    // From just after its first full picture, 1 ms in: rrweb draws an event once the moment is past it.
+    // From just after its first full picture, 1 ms in: a player draws an event once the moment is past it.
     const moments = [2, 56, 58, 59, 301, 450, 2_001]
     for (const drawn of await play(page, FRAME_VISIT, 'censored', moments)) {
       assert.isNull(drawn.problem, `at ${drawn.at} ms`)
@@ -105,18 +133,20 @@ describe('a visit played in Chromium', () => {
       assert.strictEqual(drawn.panels, 2, `the frame and the chat, at ${drawn.at} ms`)
       if (drawn.at > 300) assert.include(drawn.text, 'Beside it')
     }
-    // rrweb's own drawing, uncensored, has a frame to put the frame's page in.
+    // Uncensored, the frame is a frame, and nothing is ever loaded in it.
     for (const drawn of await play(page, FRAME_VISIT, 'as-recorded', moments)) assert.isNull(drawn.problem, `as recorded, at ${drawn.at} ms`)
     await page.close()
   }, 30_000)
 
-  it('as v0.3.2 drew it is white from the frame’s page on, and the check says so', async () => {
+  it('as v0.3.2 drew it, still drawn: a frame’s page never takes the replay’s own (v0.6.0)', async () => {
     const page = await open()
-    const [before, after] = await play(page, FRAME_VISIT, 'as-v0.3.2', [10, 300])
-    assert.isDefined(before)
-    assert.isNull(before?.problem)
-    // rrweb built the frame's page into the replay's own: the page itself is gone.
-    assert.strictEqual(after?.problem, 'no-page')
+    // rrweb's player built the frame's page into the replay's own and the page went white (`no-page`,
+    // v0.2.0–v0.3.2). The core's player puts what is added into a node where that node is, a panel
+    // included, and the page stays.
+    for (const drawn of await play(page, FRAME_VISIT, 'as-v0.3.2', [10, 300, 2_001])) {
+      assert.isNull(drawn.problem, `at ${drawn.at} ms`)
+      assert.include(drawn.text, 'Hello', `at ${drawn.at} ms`)
+    }
     await page.close()
   }, 30_000)
 
@@ -157,6 +187,93 @@ describe('a visit played in Chromium', () => {
     }
     await page.close()
   }, 30_000)
+
+  it('draws what the visitor saw (v0.6.0): every part where it stood, its colours, its dialog, popover, fields and scrolls', async () => {
+    const page = await open('/rich')
+    await page.evaluate(() => Reflect.set(globalThis, 'rp_recording', (Reflect.get(globalThis, 'rp_record') as () => unknown)()))
+    await page.waitForTimeout(200)
+    const look = () => page.evaluate(() => (Reflect.get(globalThis, 'rp_look') as () => TLook)())
+    const truth: Array<TLook> = [await look()]
+
+    // Typed, ticked, hovered; the list grows, a class is set, a script adopts a style, both scroll.
+    await page.click('input[type=text]')
+    await page.keyboard.type('Somchai Jaidee')
+    await page.click('input[type=checkbox]')
+    const card = await page.locator('.card').boundingBox()
+    await page.mouse.move((card?.x ?? 0) + 20, (card?.y ?? 0) + 10)
+    await page.evaluate(() => {
+      const list = document.querySelector('ul')
+      for (const word of ['Second', 'Third']) {
+        const item = document.createElement('li')
+        item.textContent = word
+        item.setAttribute('data-k', `item-${word}`)
+        list?.append(item)
+      }
+      document.querySelector('.note')?.classList.add('hot')
+      const sheet = new CSSStyleSheet()
+      sheet.replaceSync('.pill{transform:translateX(40px)}')
+      document.adoptedStyleSheets = [sheet]
+      const scroller = document.querySelector('.scroller')
+      if (scroller !== null) scroller.scrollTop = 120
+      scrollTo(0, 50)
+    })
+    await page.waitForTimeout(700)
+    truth.push(await look())
+
+    // A modal dialog and a popover shown, the adopted rule changed in place, the field emptied by script.
+    await page.mouse.move(380, 830)
+    await page.evaluate(() => {
+      document.querySelector('dialog')?.showModal()
+      document.querySelector<HTMLElement>('[popover]')?.showPopover()
+      const rule = document.adoptedStyleSheets[0]?.cssRules[0]
+      if (rule instanceof CSSStyleRule) rule.style.transform = 'translateX(80px)'
+      const field = document.querySelector<HTMLInputElement>('input[type=text]')
+      if (field !== null) field.value = ''
+    })
+    await page.waitForTimeout(700)
+    truth.push(await look())
+
+    // Both closed, the first item gone.
+    await page.evaluate(() => {
+      document.querySelector('dialog')?.close()
+      document.querySelector<HTMLElement>('[popover]')?.hidePopover()
+      document.querySelector('li')?.remove()
+    })
+    await page.waitForTimeout(700)
+    truth.push(await look())
+
+    const events = (await page.evaluate(async () => {
+      const recording = Reflect.get(globalThis, 'rp_recording') as { flush: (leaving: boolean) => void; events: () => Promise<unknown> }
+      recording.flush(false)
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      return recording.events()
+    })) as ReadonlyArray<TDomEvent>
+    const said = JSON.stringify(events)
+    for (const never of ['Somchai', 'secret chat']) assert.notInclude(said, never)
+    const first = events[0]?.timestamp ?? 0
+    const drawn = await page.evaluate(
+      ([events, moments]) =>
+        (Reflect.get(globalThis, 'rp_play_look') as (e: unknown, m: unknown) => ReadonlyArray<TLook>)(events, moments),
+      [events, truth.map((one) => one.at - first)] as const,
+    )
+    truth.forEach((seen, at) => {
+      const played = drawn[at]
+      assert.isDefined(played)
+      assert.deepStrictEqual(played?.state, seen.state, `the states at moment ${at}`)
+      for (const [key, part] of Object.entries(seen.parts)) {
+        const shown: TLook['parts'][string] | undefined = played?.parts[key]
+        // Her name is masked: stars are not her letters' width. The chat is a panel of its size.
+        if (key === 'name') continue
+        assert.isDefined(shown, `${key} at moment ${at}`)
+        if (key === 'chat') {
+          assert.deepStrictEqual([shown?.w, shown?.h], [part.w, part.h], `the chat's size at moment ${at}`)
+          continue
+        }
+        assert.deepStrictEqual(shown, part, `${key} at moment ${at}`)
+      }
+    })
+    await page.close()
+  }, 60_000)
 
   it('keeps a visit’s story (v0.4.0): real taps, our own error, a failed request, a step — and nothing else’s', async () => {
     const page = await browser.newPage({ viewport: { width: 390, height: 844 } })

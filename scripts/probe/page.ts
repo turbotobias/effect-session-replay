@@ -4,7 +4,7 @@
  * probe, put on a page the probe serves at the product's own origin, so a marks player's frame
  * loads today's page from the product, same-origin, as its console's does.
  *
- *   probe_dom(texts, broken)      rrweb's Replayer through the core's `censorer`; the check at moments
+ *   probe_dom(texts, broken)      the core's player through its `censorer`; the check at moments
  *   probe_marks(texts, instead)   each page in a frame, the marks over it; the check on each
  *   probe_log(texts, broken)      the log read, every part's state drawn at every moment; the check
  *   probe_story(format, texts)    the visit's story (v0.4.0), as that format's player reads it back
@@ -12,14 +12,12 @@
  * `broken` and `instead` are the drill: a deliberately broken drawing, to prove a page reaches a
  * person (`probe.mjs --break`).
  */
-import { Replayer } from '@rrweb/replay'
-import type { eventWithTime } from '@rrweb/types'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 
 import { LogChunkJson, type TLogChunk } from '../../src/domain/log'
 import { drawn_or_problem, log_problem, moments_of, parts_of, stage_at, state_at, story_of_log, visit_log_of } from '../../src/player'
-import { censor_rules, censorer, drawn_problem, events_in, story_of_dom } from '../../src/player-dom'
+import { censor_rules, censorer, dom_player, drawn_problem, events_in, story_of_dom } from '../../src/player-dom'
 import { frame_at, marks_drawn_problem, marks_visit_of, stage_of, story_of_marks } from '../../src/player-marks'
 import type { TStoryMoment } from '../../src/story'
 
@@ -36,8 +34,7 @@ const probe_dom = (texts: ReadonlyArray<string>, broken: boolean): TProbeHeard =
   const moments = [...new Set([pictured.timestamp - first + 1, Math.round((last - first) / 2) + 1, last - first + 1])]
   const root = document.createElement('div')
   document.body.append(root)
-  const rrweb_events: Array<eventWithTime> = JSON.parse(JSON.stringify(given))
-  const replayer = new Replayer(rrweb_events, { root, showWarning: false, mouseTail: false, insertStyleRules: [...censor_rules()] })
+  const replayer = dom_player(given, { root, rules: [...censor_rules()] })
   const heard = moments.map((at) => {
     replayer.pause(at)
     const drawn = replayer.iframe.contentDocument

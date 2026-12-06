@@ -1,17 +1,15 @@
 /**
  * The stage the README's films are shot on (`../film.mjs`): the visit (`./visit.ts`) on the left,
- * its replay on the right a moment behind, drawn by rrweb's `Replayer` through the core's
+ * its replay on the right a moment behind, drawn by the core's own player through its
  * `censorer` as a product's console draws one, and the visit's story below, each mark as the
  * replay reaches it. `?film=white` is the drill instead (`probe.mjs --break`): the player draws
  * white, and the core's `drawn_problem` says so.
  */
-import { Replayer } from '@rrweb/replay'
-import type { eventWithTime } from '@rrweb/types'
 import * as Effect from 'effect/Effect'
 
 import { STORY_TAG } from '../../src/domain/dom'
 import { drawn_path, tell_drawn } from '../../src/health'
-import { censor_rules, censorer, drawn_problem, events_in, story_of_dom, type TDomEvent } from '../../src/player-dom'
+import { censor_rules, censorer, dom_player, drawn_problem, events_in, story_of_dom, type TDomEvent, type TDomPlayer } from '../../src/player-dom'
 import type { TStoryMark } from '../../src/story'
 
 /** How far behind the visit its replay plays. */
@@ -30,7 +28,7 @@ const visit = part('iframe', 'page')
 visit.src = '/visit'
 const pointer = part('div', 'replayer-mouse')
 const pane = part('div', 'replay')
-// rrweb replays a focus by focusing: a replay beside its visit would take the visit's keys.
+// Nothing in the replay may take the visit's keys.
 pane.inert = true
 const problem = part('div', 'problem', part('strong', '', 'Nothing drawn'), part('code', 'named'), part('span', 'told'))
 const story = part('div', 'story')
@@ -47,7 +45,7 @@ document.body.append(
 /** Every event the visit has sent, as the player was given it. */
 const given: Array<TDomEvent> = []
 const censor = censorer()
-let replayer: Replayer | null = null
+let replayer: TDomPlayer | null = null
 
 /** One mark, in as few words as a glance takes. */
 const said = (mark: TStoryMark): string => {
@@ -103,17 +101,15 @@ addEventListener('message', (message: MessageEvent<unknown>) => {
   if (typeof text !== 'string') return
   const events = events_in(text).map(censor)
   given.push(...events)
-  const rrweb_events: Array<eventWithTime> = JSON.parse(JSON.stringify(events))
   if (replayer === null) {
-    const first = rrweb_events[0]
-    if (first === undefined) return
-    replayer = new Replayer([], { root: pane, liveMode: true, showWarning: false, mouseTail: false, insertStyleRules: [...censor_rules()] })
-    replayer.on('event-cast', cast)
+    if (events[0] === undefined) return
+    replayer = dom_player([], { root: pane, rules: [...censor_rules()] })
+    replayer.on('cast', cast)
     // From now, not from the first event: the recorder holds a visit until a person's input proves it, so
     // its first event can be seconds old when it arrives, and the replay would trail by that much.
-    replayer.startLive(Date.now() - LAG_MS)
+    replayer.live(Date.now() - LAG_MS)
   }
-  for (const event of rrweb_events) replayer.addEvent(event)
+  for (const event of events) replayer.add(event)
 })
 
 /** Where the visit last saw the pointer, in its own pixels: how the film's driver finds its way in a zoomed stage. */

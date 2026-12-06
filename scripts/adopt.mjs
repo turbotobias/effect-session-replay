@@ -10,10 +10,10 @@
  *
  * 1. finds the package.json under the product dir that depends on `replay-core` (the dir's own,
  *    or one of its workspace's packages) and moves its pin to `github:turbotobias/replay-core#v<version>`;
- * 2. refuses unless that package is on the core's `effect` exactly, and on its `@effect/ui` and
- *    `@rrweb/record` exactly when it uses them (its own version, or its workspace catalog's when
- *    it says `catalog:`): the core's peers are exact, the last two optional (v0.2.0: a product
- *    that records the rrweb format has no `@effect/ui`, one that records the log has no rrweb);
+ * 2. refuses unless that package is on the core's `effect` exactly, and on its `@effect/ui`
+ *    exactly when it uses it (its own version, or its workspace catalog's when it says
+ *    `catalog:`): the core's peers are exact, `@effect/ui` optional (a product that records the
+ *    DOM or marks has none). From v0.6.0 the DOM format needs nothing but `effect`;
  * 3. prints CHANGES.md from the product's version up to the new one — what to read before moving;
  * 4. installs (where the package keeps its lockfile: the workspace's root, or a package that stands
  *    alone), and runs the product's conformance test: `--test` names the command, or the test

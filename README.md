@@ -30,7 +30,7 @@ products, in three formats
 | Format | Records | Recorder → player model | For |
 | --- | --- | --- | --- |
 | `eui-log` | An `@effect/ui` app's message log: states, not pixels | `record` → `player` | Apps built on Effect UI |
-| DOM | Any page, as rrweb events, every field masked | `record-dom` → `player-dom` | Everything else |
+| DOM | Any page as it was drawn, a film of it: every change, the pointer, the fields masked | `record-dom` → `player-dom` (`dom_player`) | Everything else, and any bug you cannot make again |
 | marks (`tt1`) | Pointer, scroll and taps; the page itself is drawn from your site | `record-marks` → `player-marks` | Static sites |
 
 All three share the gate, the visit, the transport, the head, the story and the store.
@@ -39,9 +39,8 @@ All three share the gate, the visit, the transport, the head, the story and the 
 
 ```jsonc
 // package.json: pin a release tag. The lockfile pins its commit.
-"replay-core": "github:turbotobias/replay-core#v0.5.1",
-"effect": "4.1.5",            // exact peer
-"@rrweb/record": "2.1.7"      // exact, only for the DOM format (or @effect/ui for eui-log)
+"replay-core": "github:turbotobias/replay-core#v0.6.0",
+"effect": "4.1.5"             // exact peer, and the only one (@effect/ui too, for eui-log)
 ```
 
 There is no build step and no install script. Imports carry no file extension, so your `tsc` checks the core as your
@@ -124,7 +123,8 @@ person if any player drew nothing.
 ## Privacy, by construction
 
 - **Not recorded at all:** machines, readers who sent GPC or DNT, your private pages, and your own browser (the cookie).
-- **What is typed is always masked** (`maskAllInputs`), and blocked parts are left out of the recording entirely.
+- **What is typed is always masked**: a field's value is stars, a value a script set too. Blocked parts and every
+  frame are left out of the recording entirely.
   `Schema.Redacted` fields leave the tab as `{ "~redacted": true }`.
 - **Your own bucket**, never a public one. Thirty days, by a lifecycle rule or `Replays.sweep`.
 - **The core never stores a postal code or coordinates.** It reads the browser, the device, the country and the

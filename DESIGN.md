@@ -25,9 +25,11 @@ pinned version in each product, and customisation only through the seams below. 
 | --- | --- | --- |
 | `effect` 4 | Schemas, services, the recorder's fibres, the ingest's `HttpApi`, the store | Exact peer, the same as Pace's catalog (`4.1.5`) |
 | `@effect/ui` | `MessageLog`: what the recorder records, and the Wire version a chunk is in | Exact, optional peer, the snapshot Pace pins (`pkg.pr.new … @9a74c82`) |
-| `@rrweb/record` | The DOM recorder's events, for pages that are not an Effect UI app (v0.2.0) | Exact, optional peer, `2.1.7`, Keawloon's |
 
-Effect only. No framework code: no React, no Tailwind, no product's design system. The player's *model* is the core's;
+The DOM format took `@rrweb/record` as a peer from v0.2.0 to v0.5.2. From v0.6.0 its recorder and player are the core's
+own (`record-dom/capture.ts`, `player-dom/play.ts`), on the same wire, so nothing but `effect` is needed.
+
+Effect only, and from v0.6.0 nothing else. No framework code: no React, no Tailwind, no product's design system. The player's *model* is the core's;
 drawing it is the product's, with its own components.
 
 The `@effect/ui` pin matters more than most. A chunk carries `MessageLog.wireVersion`, and a frame is the Wire of the
@@ -44,8 +46,8 @@ a core release before it is a product's bump.
 | `replay-core/api` | `ReplayApi`, the wire: the `ingest` group (a chunk, a tab forgetting its replay) and the `watch` group (a page of the list, one replay opened, one chunk, a replay deleted), behind `ReplayWatcher` | `HttpApi`, `HttpApiGroup`, `HttpApiMiddleware`; `Schema.TaggedError` with statuses |
 | `replay-core/server` | The store (`Replays`) over the product's bucket; the handlers of both groups; what the Worker reads off the address (`where_of`); retention | `Context.Service`, `Effect.fn` on every method, `HttpApiBuilder` |
 | `replay-core/player` | The player's model: a visit's chunks as one log, its span, its parts, a part's state at a moment, the moments on its line, the stage (window, page, scroll, pointer, presses, hidden), the build notice, the clock | Plain functions (R1) |
-| `replay-core/record-dom` | The DOM recorder (v0.2.0): a page recorded as rrweb's events, on the same gate, visit, transport and head; masked, held until a person's touch, sent in chunks, stopped at 2 h or a 410 | `Effect.fn` on every send, `Scope`; no Schema, no `HttpClient` |
-| `replay-core/player-dom` | The DOM player's model (v0.2.0): chunks to events, the line, where a live follow starts, what was kept back drawn as kept back | Plain functions, one `Effect.fn` (unzip) |
+| `replay-core/record-dom` | The DOM recorder (v0.2.0): a page recorded as it was drawn (the core's own capture from v0.6.0: the picture with its stylesheets whole, every change, the pointer, taps, scrolls, fields, dialogs, popovers, adopted styles), on the same gate, visit, transport and head; masked, held until a person's touch, sent in chunks, stopped at 2 h or a 410 | `Effect.fn` on every send, `Scope`; no Schema, no `HttpClient` |
+| `replay-core/player-dom` | The DOM player (v0.6.0, `dom_player`: the visit drawn in a sandboxed frame at any moment, played, followed live; hover found under the pointer as a browser finds it) and its model (v0.2.0): chunks to events, the line, where a live follow starts, what was kept back drawn as kept back | Plain functions, one `Effect.fn` (unzip) |
 | `replay-core/story` | A visit's story (v0.4.0): its marks (our errors, requests failed or slow, rage and dead taps, loads, the product's steps), the summary a list filters by, and what a console says of them. No DOM: a Worker reads it (`tsconfig.worker.json`); the collector every recorder runs is the recorders' own (`src/story/collect.ts`) | Plain functions, no Schema |
 | `replay-core/say` | What a product's page says of itself (v0.4.0): `say_step`, `say_problem`, `hear_early` | Plain, a few hundred bytes |
 | `replay-core/seams` | The seams below, each a service with the core's default where one is safe | `Context.Service`, `Context.Reference` |
@@ -183,7 +185,7 @@ replay-core/                github.com/turbotobias/replay-core (public, Apache-2
      its own components and `ReplayWords`;
   4. a test runs conformance over the product's Layers, and `untouched` over its install (below).
 - **Upgrading** is `node ../replay-core/scripts/adopt.mjs 0.2.0 [product dir]`. It moves the pin, checks the product
-  is on the core's `effect` exactly, and on `@effect/ui` and `@rrweb/record` exactly where it uses them, prints
+  is on the core's `effect` exactly, and on `@effect/ui` exactly where it uses it, prints
   `CHANGES.md` from the product's version to the new one, runs the product's conformance test, and checks the install
   is the release's (`verify.mjs`).
 
@@ -264,8 +266,8 @@ Keawloon is the second product (v0.2.0), as chat-core's step 1 was. It keeps onl
 - `worker/replay.ts`: the core's `chunk_route` and `forget_route` under `/api`, behind its limiter (`VISIT_LIMIT`),
   with `ReplayVisits` over its `visit` rows (worker/visits.ts: its caps, its robots, whose visit it is).
 - `worker/replay-store.ts`: `sql_storage` over its D1 (`D1Client`), migrations/0105 the core's table to the letter.
-- `client/watch.ts`, `client/app-replay.ts`, `client/visit-thumbs.ts`: rrweb's `Replayer` over `player-dom`'s
-  `censorer` and `censor_rules`.
+- `client/watch.ts`, `client/app-replay.ts`, `client/visit-thumbs.ts`: `player-dom`'s `dom_player` (rrweb's
+  `Replayer` before v0.6.0) over its `censorer` and `censor_rules`.
 - `test/replay-core.test.ts`: conformance with `dom` and `sql`, and `untouched`.
 
 Visits recorded before the move stay in R2 (`keawloon-visits`) and stay watchable until they age out (14 days,
@@ -278,6 +280,19 @@ through rrweb's own player, as Keawloon's draw them. A player asks `drawn_proble
 white page to the product's telemetry; it never shows one quietly.
 
 Setyang followed on marks instead (v0.3.2, below): its pages are the same for every visitor, so the marks say all.
+
+**The core's own recorder and player** (v0.6.0). The owner, 2026-12-07: the core is Effect only, and a DOM replay is
+"picture perfect … like a movie", because it is for the bug that cannot be made again. Marks draw today's page under
+the visitor's pointer, so they cannot show what their screen showed; the DOM format can, and keeps it. rrweb is gone
+from it: `record-dom/capture.ts` takes the picture and every change, `player-dom/play.ts` (`dom_player`) draws them,
+on rrweb 2's wire, so a visit kept before plays too. What it does that rrweb did not: a modal dialog drawn modal and
+closed by `close()`, a popover shown (`rr_popover_open`), styles a script adopted and changed in place (kept as one
+`<style>` of the wire's own after `<body>`, read every 100 ms), hover found under the pointer after a move, a scroll or
+a change (and a phone's tap kept hovered), a pointer's resting place never dropped by its sampling, words in `alt`,
+`title`, `placeholder` and `aria-label` masked as text is, anything editable masked as personal, no frame's page ever
+looked at. `test/play.test.ts` records a booking page with all of it in Chromium and compares, at four moments, every
+part's place and size, its colours, and the dialog, popover, fields and scrolls with what the player drew. A guest's
+page loads 29 kB gzipped to record (47 kB with rrweb), 12 kB of it the recorder (30 kB).
 
 ## turbotobias.com: marks (`tt1`, v0.3.0)
 

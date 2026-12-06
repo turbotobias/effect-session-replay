@@ -3,6 +3,48 @@
 Every change to the core gets a line here (DESIGN.md, "Rules for anyone changing the core"). The log only grows: a console on a newer
 core reads a visit an older one recorded. `adopt.mjs` prints what lies between a product's pin and the new one.
 
+## v0.6.0 — 2026-12-07 · The DOM format is the core's own: a film of the page, Effect only
+
+The owner, 2026-12-07: the core is Effect only, and a DOM replay must be picture perfect, like a movie, because it is
+for the bug that cannot be made again. rrweb's recorder and player are gone. The core's own take their place, on the
+same wire, so every visit kept before still plays.
+
+- **`record-dom` records with the core's capture** (`src/record-dom/capture.ts`):
+  - the picture, with every stylesheet whole (`_cssText`), where each part was scrolled, an open dialog (modal or
+    not), a popover shown (`rr_popover_open`, new) and the styles a script adopted;
+  - then every change: what was added, removed, written and set, a field changed by a person or by a script, the
+    pointer (its resting place never dropped), presses, taps and clicks, scrolls, the window, a popover toggled, the
+    adopted styles changed in place.
+  - The same masking as before, and more: words in `alt`, `title`, `placeholder` and `aria-label` are masked as
+    text is, anything editable is masked as personal, and a contact in any `data-*` or `aria-*` is masked.
+- **`player-dom` draws with `dom_player`** (`src/player-dom/play.ts`):
+  - It replaces rrweb's `Replayer` call for call: `play`, `pause`, `add` (`addEvent`), `live` (`startLive`),
+    `total` (`getMetaData().totalTime`), `time` (`getCurrentTime`), `speed` and `skip` (`setConfig`), `on('resize'
+    | 'cast' | 'finish' | 'drawn')` (`event-cast`, `fullsnapshot-rebuilded`), `iframe`, `wrapper`, `destroy`.
+  - Its options are `root`, `rules` (`insertStyleRules`), `speed`, `skip` and `tail` (`mouseTail`).
+  - Nothing of the page runs in it.
+  - A `:hover` rule is drawn where the pointer is, found as the browser finds it.
+  - A modal dialog is closed by `close()`.
+  - A frame's page never takes the drawn page's place: v0.3.2's white replays cannot happen in it.
+  - It brings its own look: no stylesheet to import.
+- **The proof**: `test/play.test.ts` records a booking page in Chromium (a linked stylesheet, `:hover`, adopted
+  styles changed in place, typing, a box ticked, the list changed, a modal dialog, a popover, an inner and a page
+  scroll, SVG, a left-out part). At four moments, every part's place, size and colours, and the dialog, popover,
+  fields and scrolls, are the visitor's.
+- **Smaller**: a guest's page loads 29 kB gzipped to record, down from 47 kB. The recorder itself is 12 kB, down
+  from 30 kB.
+- **Gone**: the `@rrweb/record` peer and the `@rrweb/*` dev dependencies; `dom.test.ts`'s accessors made to look
+  native for rrweb.
+
+**A product must:**
+
+- **Keawloon:**
+  - Pin `v0.6.0`, and drop `@rrweb/record`, `@rrweb/replay` and `@rrweb/types`, and rrweb's `style.css` from its
+    build.
+  - Draw with `dom_player` instead of `new Replayer`, by the names above.
+  - Type its events as `TDomEvent` instead of `eventWithTime`.
+- **Pace, Setyang, turbotobias:** nothing but the pin.
+
 ## v0.5.2 — 2026-12-06 · A tap's words read apart, and a Worker reads the story and `say`
 
 Found by Setyang's console (its PR #10). A product needs nothing but the pin; one that typed around the story in its
