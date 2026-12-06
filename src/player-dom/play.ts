@@ -189,7 +189,6 @@ export const dom_player = (events: ReadonlyArray<TDomEvent>, options: TPlayerOpt
   const host = options.root.ownerDocument
   const wrapper = host.createElement('div')
   wrapper.className = 'replayer-wrapper'
-  wrapper.style.position = 'relative'
   const iframe = host.createElement('iframe')
   iframe.setAttribute('sandbox', 'allow-same-origin')
   iframe.setAttribute('scrolling', 'no')
@@ -219,6 +218,8 @@ export const dom_player = (events: ReadonlyArray<TDomEvent>, options: TPlayerOpt
   }
   wrapper.append(iframe, ...(trail === null ? [] : [trail]), mouse)
   options.root.append(wrapper)
+  // The pointer is placed in the wrapper: positioned, unless the product's own styles place it already.
+  if (host.defaultView?.getComputedStyle(wrapper).position === 'static') wrapper.style.position = 'relative'
 
   const heard: { [K in keyof TPlayerHeard]: Set<TPlayerHeard[K]> } = {
     resize: new Set(),
