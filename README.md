@@ -1,164 +1,148 @@
 # replay-core
 
-Session replay built as [Effect](https://effect.website) services. Record a visit in the tab, keep it in your own
-bucket, and play it back in your own console. Each visit carries a **story**: failed requests, script errors and rage
-taps, marked at the moment they happened. Every player also **checks its own drawing**, and tells you when a replay
-came out white.
+**Session replay you host yourself.** Watch what a visitor saw — every click, scroll and failed request — kept on your
+own server, sent to no one else. Like rrweb, with the storage, the viewer and the privacy already done.
 
 ![A booking page on the left, its replay a moment behind on the right, and the visit's story below: load, POST /api/book · 500, error, rage tap](docs/replay.gif)
 
-`effect@4.1.5` · TypeScript source with no build step · Apache-2.0 · **v0.5.1** · runs in production for four
-products, in three formats
+- **One line to add**: a Vite plugin, or `record()` on any page. React, Vue, Svelte or none.
+- **Your storage**: a folder on your server, Cloudflare R2, or anything with `put`/`get`/`list`/`delete`. No vendor.
+- **Private by default**: everything typed is masked; bots, Do Not Track and Global Privacy Control are never recorded.
+- **Bugs come marked**: errors, failed requests and rage taps sit on the timeline. Click one to jump there.
+- **Small**: 31 kB gzipped in the page, fetched only for visitors who are recorded. About 70 kB stored per visit.
 
-## Why Effect
-
-- **Every product decision is a seam, and every seam is a service.** You implement the core by providing Layers, and
-  the compiler names whatever is missing: `record_page()` is an `Effect<never, never, ReplayTransport | ReplayPages |
-  ReplayGate>` until you give it those three.
-- **Every boundary is a span.** The send, the unzip, the store, the ingest and the drawn report are each an
-  `Effect.fn`, so a visit shows up in your traces without extra code.
-- **The wire is `HttpApi` and `Schema`.** The `ingest` and `watch` groups use typed endpoints, failures are
-  `Schema.TaggedError`s with HTTP statuses, and chunks are versioned Schemas that only grow. Mount the groups with
-  `HttpApiBuilder`, or use the ready routes with `HttpRouter`.
-- **Conformance runs on your Layers.** `replay-core/conformance` runs the core's promises through your own gate,
-  bucket and words in your own tests. `untouched` fails if your installed copy differs from the release by a byte.
-- **Plain code where it must be.** The gate runs on every first page load, so it is a few hundred bytes of plain
-  functions, with no Effect runtime and no Schema. The players' models are total, synchronous functions.
-
-## Three formats, one store
-
-| Format | Records | Recorder → player model | For |
-| --- | --- | --- | --- |
-| `eui-log` | An `@effect/ui` app's message log: states, not pixels | `record` → `player` | Apps built on Effect UI |
-| DOM | Any page as it was drawn, a film of it: every change, the pointer, the fields masked | `record-dom` → `player-dom` (`dom_player`) | Everything else, and any bug you cannot make again |
-| marks (`tt1`) | Pointer, scroll and taps; the page itself is drawn from your site | `record-marks` → `player-marks` | Static sites |
-
-All three share the gate, the visit, the transport, the head, the story and the store.
-
-## Install
-
-```jsonc
-// package.json: pin a release tag. The lockfile pins its commit.
-"replay-core": "github:turbotobias/replay-core#v0.6.0",
-"effect": "4.1.5"             // exact peer, and the only one (@effect/ui too, for eui-log)
-```
-
-There is no build step and no install script. Imports carry no file extension, so your `tsc` checks the core as your
-own source.
-
-## Wire it in four parts
-
-**1 · In the tab** ([`examples/tab.ts`](examples/tab.ts)): the gate decides first, and only then is the recorder fetched.
-
-```ts
-const RULES: TGateRules = { cookie: 'shop_replay', private: /^\/(account|checkout)/ }
-const seams = Layer.mergeAll(
-  ReplayGate.layer({ cookie: RULES.cookie }),
-  ReplayPages.layer({ private: RULES.private }),
-  ReplayTransport.layer('/api'),
-)
-if (not_recorded(tab_now(), RULES) === null) {
-  const { record_page } = await import('replay-core/record-dom')
-  Effect.runFork(record_page({ build: 'shop@2026-12-06' }).pipe(Effect.provide(seams)))
-}
-```
-
-**2 · At the Worker** ([`examples/worker.ts`](examples/worker.ts)): the ingest a tab sends to, and the watch routes a
-console reads, behind your own sign-in.
-
-```ts
-const seams = Layer.mergeAll(
-  Replays.layer.pipe(Layer.provideMerge(ReplayStorage.layer(env.REPLAYS))), // R2, or sql_storage over a SqlClient
-  ReplayGate.layer({ cookie: 'shop_replay', admits: rate_limit }),
-  signed_in(console_key), // your ReplayWatcher: an HttpApiMiddleware
-)
-HttpRouter.addAll([
-  HttpRouter.route('POST', '/api/replay/:id/:seq([0-9]+)', chunk_route.pipe(Effect.provide(seams))),
-  HttpRouter.route('GET', '/api/admin/replays', list_route.pipe(Effect.provide(seams))),
-  // forget, open, a chunk, drawn: the whole list is in examples/worker.ts
-])
-```
-
-**3 · In the console:** read a visit with the format's player model (`events_in`, `censorer`, `story_of_dom`, …), draw
-it with your own components, and say it in your own `ReplayWords`. The core ships the model, never a UI.
-
-**4 · In your tests:** `assert.deepStrictEqual(failures(yield* conformance(PRODUCT)), [])`, plus
-`untouched({ package_dir })`. [`src/testing/door.ts`](src/testing/door.ts) is a complete sample product, and
-[`test/door.test.ts`](test/door.test.ts) runs conformance on it.
-
-## The seams
-
-| Service | What you decide | Default |
-| --- | --- | --- |
-| `ReplayGate` | Your opt-out cookie, and how much an address may send (`admits`) | Required |
-| `ReplayPages` | Where the tab is, which pages are never recorded, what the console calls a page | Required |
-| `ReplayTransport` | The ingest's base path | Required |
-| `ReplayStorage` | Where replays are kept: an R2 binding, or your SQL (`sql_storage`) | Required at the Worker |
-| `ReplayWatcher` | Who may watch: your console's sign-in (`HttpApiMiddleware`) | Required at the Worker |
-| `ReplayMask` | What a DOM recording never shows | `[data-replay-mask]`, `[data-replay-block]` |
-| `ReplayStory` | Whether the story is collected, and how a request path is cut | On |
-| `ReplayVisits` | Your say over each chunk: keep it, or `over` (410, and the tab stops) | Keep all |
-| `ReplayShare` | Which visit the DOM recorder records: its own, one a reader shared, or none | Its own |
-| `ReplayEvents` · `ReplayIdentity` · `ReplayTags` · `ReplayWords` | A visit begun · who is signed in · tags on the head · the player's words, per language | No-op / English |
-
-Each seam is a `Context.Service` (required) or a `Context.Reference` (with a safe default). The table in
-[DESIGN.md](DESIGN.md#the-seams-as-services) gives the full contract of each.
-
-## A visit's story
-
-Every recorder collects the same marks beside its format: our script's errors, requests to your site that failed or
-were slow, rage taps (three within a second), dead taps (a tap on something tappable that changed nothing), page
-loads, and your own steps (`say_step('paid')`, `say_problem(what)` from `replay-core/say`). The head counts them, so a
-console can list "visits with a failed request" without opening any.
-
-## When a replay draws nothing, it says so
-
-![The replay goes white mid-visit; the player names the problem, drawn_problem → 'blank', and tells the site](docs/white.gif)
-
-Each player checks what it drew against the visit: `drawn_problem` (DOM), `marks_drawn_problem` and `log_problem`.
-It then reports to your watch routes with `tell_drawn` (`POST …/replays/:name/drawn`), and the store keeps the report.
-`scripts/probe.mjs` records and plays one real visit in each product every night, through production, and pages a
-person if any player drew nothing.
-
-## Privacy, by construction
-
-- **Not recorded at all:** machines, readers who sent GPC or DNT, your private pages, and your own browser (the cookie).
-- **What is typed is always masked**: a field's value is stars, a value a script set too. Blocked parts and every
-  frame are left out of the recording entirely.
-  `Schema.Redacted` fields leave the tab as `{ "~redacted": true }`.
-- **Your own bucket**, never a public one. Thirty days, by a lifecycle rule or `Replays.sweep`.
-- **The core never stores a postal code or coordinates.** It reads the browser, the device, the country and the
-  town (`where_of`).
-
-## Subpaths
-
-`domain` `gate` `seams` `api` `server` · `record` `player` (eui-log) · `record-dom` `player-dom` · `marks`
-`record-marks` `player-marks` `server-marks` · `story` `say` `health` · `conformance` `conformance-marks` `untouched`
-`testing` (a bucket in memory and a sample product's seams). [DESIGN.md](DESIGN.md#what-the-core-owns) says what each
-one owns.
-
-## For agents
-
-1. Read [`examples/`](examples) first: both files type-check with the core (`pnpm check`). Then read
-   [DESIGN.md](DESIGN.md) for the why, and [CHANGES.md](CHANGES.md) for what each version asks of a product.
-2. **Never write an Effect API from memory.** Use `node_modules/effect/AGENTS.md`, `ai-docs/src/` and
-   `dist/*.d.ts`.
-3. If something can fail, block or touch the outside world, it is an Effect with a named `Effect.fn` span. If it is
-   total and synchronous, it stays a plain function.
-4. **Nothing of a product goes in the core.** If a product needs something, add a seam with a default. A product
-   never edits its pinned copy.
-5. The log and the wire only grow: a console on a newer core must read what an older one recorded.
-
-## Develop
+## Try it in 30 seconds
 
 ```bash
-pnpm install
-pnpm check                      # tsc over src, tests, examples and scripts, then the Worker's view
-pnpm test                       # vitest, Chromium for the players
-node scripts/film.mjs           # the films above: the core's own recorder and player, filmed with scrawl
-node scripts/release.mjs 0.5.2  # tags only if every product in products.json stays green on it
+npm i github:turbotobias/replay-core#v0.7.0
 ```
 
-## License
+```ts
+// vite.config.ts
+import replay from 'replay-core/vite'
 
-[Apache-2.0](LICENSE)
+export default defineConfig({ plugins: [replay()] })
+```
+
+Run `npm run dev`, click around your app, and open **http://localhost:5173/__replay/**.
+
+![The viewer: visits listed on the left with their problems counted, one playing on the right with the typed name masked, its story below](docs/viewer.png)
+
+## Put it in production
+
+Three pieces. The page **records**, your server **keeps** the visits (the *handler*: a few routes that store them in
+your *bucket*, the place files go), and an admin page **watches** them.
+
+**1 · Record.** With the Vite plugin, name your server: `replay({ endpoint: '/api' })`. Without it, in your app's entry:
+
+```ts
+import { record } from 'replay-core'
+
+record({ tags: { user: user.id } }) // sends to /api/replay/…; tags let you find this user's visits
+```
+
+**2 · Keep.** On Node with Express or Connect, in a folder on disk:
+
+```ts
+import { folder_bucket, middleware } from 'replay-core/node'
+
+app.use(middleware({ bucket: folder_bucket('./replays'), watch: (request) => is_admin(request) }))
+```
+
+On Cloudflare Workers, Bun or Deno, the same routes as a `fetch` handler, here over an R2 bucket:
+
+```ts
+import { env } from 'cloudflare:workers'
+import { handler } from 'replay-core/handler'
+
+const replay = handler({ bucket: env.REPLAYS, watch: (request) => is_admin(request) })
+
+export default { fetch: async (request: Request) => (await replay(request)) ?? app.fetch(request) }
+```
+
+`watch` decides who may see visits. Leave it out and nobody can.
+
+**3 · Watch.** On any page of your admin:
+
+```ts
+import { viewer } from 'replay-core/viewer'
+
+viewer(document.querySelector('#replays')!, { headers: { authorization: `Bearer ${token}` } })
+```
+
+The open visit stays in the address (`#replay=…`): paste the link into a bug report.
+
+<details>
+<summary><b>SvelteKit and Next.js</b></summary>
+
+**SvelteKit**: `record()` in `hooks.client.ts`, and in `hooks.server.ts`:
+
+```ts
+const replay = handler({ bucket: folder_bucket('./replays'), watch: is_admin })
+export const handle = async ({ event, resolve }) => (await replay(event.request)) ?? resolve(event)
+```
+
+**Next.js**: add `transpilePackages: ['replay-core']` to `next.config`, `record()` in a client component, and
+`app/api/[...replay]/route.ts`:
+
+```ts
+const replay = handler({ bucket: folder_bucket('./replays'), watch: is_admin })
+const routes = async (request: Request) => (await replay(request)) ?? new Response(null, { status: 404 })
+export { routes as GET, routes as POST }
+```
+
+</details>
+
+## With Effect
+
+The same pieces as Effect values: the recorder an `Effect`, the routes a layer of your `HttpRouter`.
+
+```ts
+import { recording } from 'replay-core'
+import { routes } from 'replay-core/handler'
+
+Effect.runFork(recording({ endpoint: '/api' }))                                  // in the tab
+HttpRouter.serve(Layer.mergeAll(AppRoutes, routes({ bucket, watch: is_admin })))   // on the server
+```
+
+`effect` is a peer, so the core runs on your app's copy: one runtime. Any `4.1.x` installs; each release is tested on
+one (`4.1.5` now). Every decision underneath is a service you can replace: your own gate, storage, words or console.
+Errors are `Schema.TaggedError`s with their HTTP status. The seams, the full wiring and the typed errors:
+[docs/effect.md](docs/effect.md).
+
+## What is recorded
+
+|  |  |
+| --- | --- |
+| **Recorded** | The page as drawn, the pointer, scrolls and taps; page loads; script errors; failed and slow requests (method, path with ids cut, status) |
+| **Never** | What is typed (stars), anything inside `data-replay-block` (an empty box of its size), frames, cookies |
+| **Not at all** | Bots, Do Not Track, Global Privacy Control, pages you mark `private`, a browser with `replay=off` |
+| **Where it goes** | Only to your `endpoint`, into your bucket. The viewer's **Forget** deletes a visit for good |
+
+Text in `data-replay-mask` is masked letter by letter. For health or children's data, `record({ mask: 'body' })` masks
+every letter on the page and the layout still plays. If your law asks for consent first, call `record()` after it.
+
+## Options
+
+| `record({ … })` | Default | |
+| --- | --- | --- |
+| `endpoint` | `'/api'` | Where your handler is mounted |
+| `tags` | none | `{ user: 'u_1' }`: shown on the visit, searchable in the viewer |
+| `private` | none | Pages never recorded: `/^\/(account\|checkout)/` |
+| `mask`, `block` | `[data-replay-mask]`, `[data-replay-block]` | Elements masked, and left out |
+
+| `handler({ … })`, `middleware({ … })` | Default | |
+| --- | --- | --- |
+| `bucket` | required | `folder_bucket(dir)`, an R2 bucket, or `memory_bucket()` |
+| `watch` | nobody | `(request) => boolean`: who may see visits |
+| `admits` | everyone | `(ip) => boolean`: a rate limit for senders |
+
+## Good to know
+
+- **Cost**: a visit is about 70 kB stored (25–210 kB in production) and about 44 writes. R2's free tier holds about
+  20,000 visits a month.
+- **Next to LogRocket or FullStory**: the replay and its marked bugs, on your storage; no heatmaps, funnels or
+  analytics. Keep PostHog or Sentry for those, and tag a visit with their id (`tags: { trace }`) to go between them.
+- **Runs in production** in four products. Needs `effect` 4.1, installed with it. Shadow DOM is not recorded yet.
+- **Checks itself**: a replay that comes out blank says so, and tells your server.
+- [CHANGES.md](CHANGES.md) · [DESIGN.md](DESIGN.md) · [docs/effect.md](docs/effect.md) · Apache-2.0

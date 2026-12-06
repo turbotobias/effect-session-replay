@@ -119,6 +119,12 @@ export class ReplayTransport extends Context.Service<
     Layer.succeed(ReplayTransport, { base })
 }
 
+/** Where the replay routes are mounted when nobody says (v0.7.0, `record` and `handler`): `/api/replay/:id/:seq`. */
+export const DEFAULT_ENDPOINT = '/api'
+
+/** The opt-out cookie when nobody names one (v0.7.0): a browser holding `replay=off` is never recorded. */
+export const DEFAULT_COOKIE = 'replay'
+
 /** One chunk of a tab's replay, under the transport's base. */
 export const chunk_path = (base: string, id: string, seq: number): string =>
   `${base}/replay/${id}/${seq}`

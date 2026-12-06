@@ -32,7 +32,7 @@ import * as Schema from 'effect/Schema'
 export const MANIFEST = 'MANIFEST.json'
 
 /** What `MANIFEST.json` lists: what products run. */
-export const MANIFEST_ROOTS = ['src'] as const
+export const MANIFEST_ROOTS = ['src', 'dist'] as const
 
 /** The one pin a product may hold. */
 export const PIN = /^github:turbotobias\/replay-core#v(\d+\.\d+\.\d+)$/

@@ -411,6 +411,17 @@ whole visit for the DOM and the marks recorders, and 2.6–2.9 kB more gzipped c
 not polling: one each for clicks and errors, `fetch` wrapped so the page gets the very promise it would have, and a
 `MutationObserver` that lives one second, only after a tap on something tappable.
 
+## The one-line ways in (v0.7.0)
+
+The seams stay the core, and a product with its own console wires them itself. For everyone else there is a default
+for every seam, given in one call: `record()` in the tab, `handler()` or `middleware()` at the server, `viewer()` in an
+admin page, and `replay()` in a Vite config that does all three in dev. They are built only from the public seams, so
+nothing a product relies on moves. Two rules keep them honest:
+
+- **Safe by default.** With no `watch`, nobody may see a visit. The Vite plugin lets only the machine itself watch.
+- **Node runs them as they are.** `dist/` is `handler` and `node` built by esbuild, committed, and checked against
+  `src/` by a test; the `node` export condition points at it. Everything else is read as TypeScript, as before.
+
 ## Rules for anyone changing the core
 
 - **Nothing of a product lives in the core.** If something is needed, add a seam.
