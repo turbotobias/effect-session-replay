@@ -87,11 +87,12 @@ const version_of = (name) => {
   return said === 'catalog:' ? catalog_of(name) : said
 }
 
-// The core's peers, exactly: what the core is checked and tested on. An optional one only when used.
+// The core's peers, exactly: what the core is checked and tested on (its own dev dependency, from v0.7.0, when the
+// peer is a range others may install it within). An optional one only when used; `vite` is the plugin's, a range.
 const core = read_json(join(CORE, 'package.json'))
 const optional = core.peerDependenciesMeta ?? {}
-const differ = Object.keys(core.peerDependencies).flatMap((name) => {
-  const wants = name === '@effect/ui' ? core.devDependencies[name] : core.peerDependencies[name]
+const differ = Object.keys(core.peerDependencies).filter((name) => name !== 'vite').flatMap((name) => {
+  const wants = core.devDependencies[name] ?? core.peerDependencies[name]
   const has = version_of(name)
   if (has === undefined && optional[name]?.optional === true) return []
   return has === wants ? [] : [`${name}: the core is on ${wants}, ${relative(product, manifest)} on ${has ?? 'nothing'}`]

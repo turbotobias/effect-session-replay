@@ -3,6 +3,49 @@
 Every change to the core gets a line here (DESIGN.md, "Rules for anyone changing the core"). The log only grows: a console on a newer
 core reads a visit an older one recorded. `adopt.mjs` prints what lies between a product's pin and the new one.
 
+## v0.7.0 — 2026-12-07 · One line to add, for anyone: no Effect needed
+
+The owner, 2026-12-07: make it crazy ergonomic, for developers who use Effect and for those who don't, with the
+README, the description and the topics put to an SSR panel. Nothing changes for a product on the core: every subpath
+it imports is as it was.
+
+- **`replay-core`** (the root, `src/browser`): `record(options)` records the page with no Effect of your own, and the
+  answer stops it; `recording(options)` is the same as an Effect. Every option has a default: `endpoint` (`/api`),
+  `private`, `cookie` (`replay`), `mask`, `block`, `build` and `tags` (whose visit it is, as `ReplayTags`). The gate
+  runs first, so a tab that is not recorded never fetches the recorder; on a server it does nothing.
+- **`replay-core/handler`**: `handler(options)`, the ingest and watch routes as a `fetch` handler that answers only
+  its own paths (`undefined` for any other request), and `routes(options)`, the same as an `HttpRouter` layer. Only
+  `bucket` is required; `watch(request)` says who may see visits, and with none nobody may; `admits(ip)` is the
+  gate's rate limit. `memory_bucket` is exported from it.
+- **`replay-core/node`**: `folder_bucket(dir)` (replays in a folder, which ignores itself in git) and
+  `middleware(options)` for Express, Connect and Node's own `http`.
+- **`dist/`**: `handler` and `node` built to JavaScript (`scripts/build.mjs`, `pnpm build`), what the `node` export
+  condition gives, so plain Node runs them with no bundler. Bundlers and Workers read `src/` as before.
+  `test/dist.test.ts` fails when `dist/` is not the build of today's `src/`; `MANIFEST.json` covers `dist/` too.
+- **`replay-core/viewer`**: `viewer(element, options)`, a ready console of plain DOM in a shadow root: the visits
+  listed with their problems and tags, a search over them, the player with its story on the timeline (a moment
+  clicked jumps there), speed, **Forget** (the visit deleted for good, once confirmed), the open visit kept in the
+  address (`#replay=<name>`, so a link opens it; `link: false` for a page whose router owns the hash), and the drawn
+  check told to `drawn`. The core's models stay free of UI; this is one optional page built on them.
+- **`replay-core/vite`**: `replay()` in a Vite config. In dev every page served from an `index.html` records itself,
+  the visits are kept in `.replay/`, and `/__replay/` plays them, to this machine only. A build records to
+  `endpoint` when one is named, and adds nothing when none is.
+- **README** rewritten for a developer who has never heard of the core, and measured: 36 synthetic developers in nine
+  kinds, three seats a version (the SSR method). The Effect material moved to `docs/effect.md`.
+- **Proof**: `test/easy.test.ts` runs the handler's routes and rights, a Vite dev server over a project with the core
+  in its `node_modules` (a page recorded in Chromium, played on `/__replay/`, the typed name masked, the failed
+  request on the story, the visit found by its tag), a build with and without an `endpoint`, and the routes served by
+  plain Node. `examples/one-line.ts` type-checks every snippet in the README.
+- **`effect` is a `~4.1.5` peer** (was exactly `4.1.5`): an app on another 4.1 patch installs without a clash, and
+  the core runs on its copy. `adopt.mjs` still holds a product to the exact version the core is tested on (its dev
+  dependency), and passes over the plugin's `vite` peer.
+- `record({ mask: 'body' })` masks every letter on the page while the layout plays, proven in `test/easy.test.ts`:
+  what a page of health or children's data asks for.
+- `vite` 8.4.0 as a dev dependency (the version vitest already had: no new package in the lockfile), and an optional
+  peer for the plugin.
+
+**A product must:** nothing. Its `untouched` check now covers `dist/` too, which the tag carries.
+
 ## v0.6.0 — 2026-12-07 · The DOM format is the core's own: a film of the page, Effect only
 
 The owner, 2026-12-07: the core is Effect only, and a DOM replay must be picture perfect, like a movie, because it is

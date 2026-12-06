@@ -8,6 +8,22 @@
   "repository": "github:turbotobias/replay-core",
   "packageManager": "pnpm@10.25.0",
   "exports": {
+    ".": "./src/browser/index.ts",
+    "./browser": "./src/browser/index.ts",
+    "./handler": {
+      "types": "./src/handler/index.ts",
+      "node": "./dist/handler.js",
+      "default": "./src/handler/index.ts"
+    },
+    "./node": {
+      "types": "./src/node/index.ts",
+      "node": "./dist/node.js"
+    },
+    "./viewer": "./src/viewer/index.ts",
+    "./vite": {
+      "types": "./src/vite/index.d.ts",
+      "default": "./src/vite/index.js"
+    },
     "./domain": "./src/domain/index.ts",
     "./marks": "./src/marks/index.ts",
     "./gate": "./src/gate/index.ts",
@@ -31,14 +47,19 @@
   },
   "scripts": {
     "check": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.worker.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "build": "node scripts/build.mjs"
   },
   "peerDependencies": {
     "@effect/ui": "0.0.0",
-    "effect": "4.1.5"
+    "effect": "~4.1.5",
+    "vite": ">=6"
   },
   "peerDependenciesMeta": {
     "@effect/ui": {
+      "optional": true
+    },
+    "vite": {
       "optional": true
     }
   },
@@ -52,6 +73,7 @@
     "esbuild": "0.28.2",
     "playwright-core": "1.63.0",
     "typescript": "7.0.2",
+    "vite": "8.4.0",
     "vitest": "5.0.5"
   }
 }
