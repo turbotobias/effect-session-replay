@@ -14,7 +14,9 @@
  *   (`MutationObserver`), a field changed by a person or by a script (the
  *   fields' own setters, hooked while it records), the pointer (every 50 ms,
  *   sent each half second), a press, a tap and a click, a scroll, the window
- *   resized, a popover shown or hidden, the adopted styles changed.
+ *   resized, a popover shown or hidden, a stylesheet's rules changed by
+ *   script (`insertRule`, `deleteRule`, a rule's `setProperty`), a stylesheet
+ *   loaded after it was added, the adopted styles changed.
  *
  * What it never takes, as `@rrweb/record` was asked before it:
  *
@@ -22,14 +24,20 @@
  *   filled too; a box ticked is said, nothing else of it. A button's own
  *   words are the page's.
  * - **A reader's details**: inside the product's `personal` elements, and in
- *   anything editable, every letter is a star; anywhere else every email and
- *   run of nine digits or more (`../domain/mask.ts`), in the page's words and
- *   in the attributes that hold words (`alt`, `title`, `placeholder`, an
- *   `aria-label`…); an email or phone number in any `data-*` or `aria-*`, and
- *   in a `mailto:` or `tel:` link.
+ *   anything editable, every letter is a star, in the words and in every
+ *   attribute that may hold them (`data-*`, `aria-*`, `alt`, `title`…);
+ *   anywhere else every email and run of nine digits or more
+ *   (`../domain/mask.ts`) in those; the address of a `mailto:`, `tel:` or
+ *   `sms:` link whole; an option a page chose (`selected`) is not said, nor a
+ *   field's value after its type made it a button.
  * - **What the product leaves out** (`blocked`, and every frame): its class
  *   and its size alone, nothing inside it, ever.
  * - **Scripts**: no `<script>`, no `on…` handler, no comment, no preload.
+ *
+ * A part that becomes left out later is sent again as its size, and nothing
+ * in it after; a selector the browser cannot read stops the capture before it
+ * starts, so nothing is ever sent unmasked. Not taken: a shadow root's inside
+ * (no product draws with one).
  *
  * Plain functions over the browser's DOM, no Effect: the recorder
  * (`./index.ts`) owns its life, and a guest's page pays for every byte.
@@ -44,7 +52,7 @@ import {
   type TDomEvent,
   type TDomNode,
 } from '../domain/dom'
-import { contacts_masked, masked_text, stars } from '../domain/mask'
+import { masked_text, stars } from '../domain/mask'
 
 /** What a capture is given. */
 export type TCaptureOptions = {
@@ -146,7 +154,7 @@ export const sheet_text = (sheet: CSSStyleSheet, base: string): string | null =>
   }
 }
 
-/** Does it match, for a selector this browser may not know (`:modal`, `:popover-open`)? */
+/** Does it match a state this browser may not know (`:modal`, `:popover-open`)? Never a product's selector. */
 const matches = (element: Element, selector: string): boolean => {
   try {
     return element.matches(selector)
@@ -160,12 +168,17 @@ export const capture_dom = (options: TCaptureOptions): TCapture => {
   const { emit, now } = options
   const personal = [options.personal, '[contenteditable]:not([contenteditable="false"])'].filter((s) => s !== '').join(', ')
   const blocked = ['iframe', 'frame', 'object', 'embed', options.blocked].filter((s) => s !== '').join(', ')
+  // A selector the browser cannot read throws here, and nothing is captured: never a page sent unmasked.
+  for (const selector of [personal, blocked]) document.createDocumentFragment().querySelector(selector)
   const mask = masked_text(personal)
+  const is_blocked = (element: Element): boolean => element.matches(blocked)
 
   /** Each node sent, by its id; a node never sent has none. */
   const ids = new WeakMap<Node, number>()
   /** The parts left out: sent as a size, never what is in them. */
   const panels = new WeakSet<Node>()
+  /** The rules each `<link>` was sent with: one that loads after it was sent says its rules then. */
+  const link_css = new WeakMap<Node, string>()
   let next_id = 1
   const id_for = (node: Node): number => {
     const had = ids.get(node)
@@ -193,8 +206,11 @@ export const capture_dom = (options: TCaptureOptions): TCapture => {
   type TField = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement
   const is_field = (node: unknown): node is TField =>
     node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement || node instanceof HTMLSelectElement
+  /** Fields that held a reader's value: a type changed to a button later copies it into `value`. */
+  const held = new WeakSet<Node>()
+  const holds_value = (field: TField): boolean => !(field instanceof HTMLInputElement && PAGE_VALUE.has(field.type))
   const field_value = (field: TField): string =>
-    field instanceof HTMLInputElement && PAGE_VALUE.has(field.type) ? mask(field.value, field) : stars(field.value)
+    holds_value(field) || held.has(field) ? stars(field.value) : mask(field.value, field)
 
   /* ── An attribute, as it may be sent ──────────────────────────────────── */
 
@@ -202,13 +218,17 @@ export const capture_dom = (options: TCaptureOptions): TCapture => {
     if (name.startsWith('on')) return undefined
     if (name === 'srcset') return srcset_whole(value, base())
     if (name === 'style') return css_whole(value, base())
-    if (ADDRESS.has(name)) return /^(?:mailto|tel|sms):/i.test(value.trim()) ? contacts_masked(value) : whole(value, base())
+    if (ADDRESS.has(name)) {
+      // A contact's address, however it is written (`mailto:jane%40…`): the scheme alone is said.
+      const contact = /^(\s*(?:mailto|tel|sms|callto):)([\s\S]*)$/i.exec(value)
+      return contact === null ? whole(value, base()) : `${contact[1]}${stars(contact[2] ?? '')}`
+    }
     if (name === 'value' && is_field(element)) return field_value(element)
-    if (WORDY.has(name)) return mask(value, element)
-    // A state a stylesheet may select by (`[data-state=open]`, `[aria-expanded=true]`) keeps its
-    // letters even in a personal part; a contact in it does not.
-    if (name === 'value' || name === 'content' || name.startsWith('data-') || name.startsWith('aria-'))
-      return contacts_masked(value)
+    // The option the page chose for a reader (a form filled before): not said, as a field's value is not.
+    if (name === 'selected' && element instanceof HTMLOptionElement) return undefined
+    // Words a person may read, or a state that may hold them: every letter in a personal part, a contact anywhere.
+    if (WORDY.has(name) || name === 'value' || name === 'content' || name.startsWith('data-') || name.startsWith('aria-'))
+      return mask(value, element)
     return value
   }
 
@@ -246,7 +266,7 @@ export const capture_dom = (options: TCaptureOptions): TCapture => {
   }
 
   const element_node = (element: Element): TDomNode => {
-    if (matches(element, blocked)) return panel(element)
+    if (is_blocked(element)) return panel(element)
     const tag = element.localName
     const svg = element.namespaceURI === SVG
     const attributes: Record<string, TDomAttribute> = {}
@@ -261,6 +281,7 @@ export const capture_dom = (options: TCaptureOptions): TCapture => {
         delete attributes['rel']
         delete attributes['href']
         attributes['_cssText'] = css
+        link_css.set(element, css)
       }
     }
     if (element instanceof HTMLStyleElement && element.sheet !== null && element.childNodes.length <= 1) {
@@ -271,6 +292,7 @@ export const capture_dom = (options: TCaptureOptions): TCapture => {
       }
     }
     if (is_field(element)) {
+      if (holds_value(element)) held.add(element)
       attributes['value'] = field_value(element)
       if (element instanceof HTMLInputElement && TICKED.has(element.type)) {
         if (element.checked) attributes['checked'] = ''
@@ -368,13 +390,12 @@ export const capture_dom = (options: TCaptureOptions): TCapture => {
 
   /* ── Every change ──────────────────────────────────────────────────────── */
 
-  /** Is the node inside a part left out, or one of the wire never carries? */
+  /** Is the node inside a part left out (sent as one, or one now), or inside a field's own text? */
   const unsent = (node: Node): boolean => {
-    for (let at: Node | null = node; at !== null; at = at.parentNode) {
-      if (panels.has(at) && at !== node) return true
-      if (at !== node && at instanceof HTMLTextAreaElement) return true
-    }
-    return false
+    for (let at = node.parentNode; at !== null; at = at.parentNode)
+      if (panels.has(at) || at instanceof HTMLTextAreaElement) return true
+    const holder = node.parentElement
+    return holder !== null && holder.closest(blocked) !== null
   }
 
   const changed = (records: ReadonlyArray<MutationRecord>) => {
@@ -396,7 +417,20 @@ export const capture_dom = (options: TCaptureOptions): TCapture => {
         const names = set.get(record.target) ?? new Set<string>()
         names.add(record.attributeName)
         set.set(record.target, names)
+        // A link never sent that is now a stylesheet (a preload turned into one): sent as added.
+        if (record.target instanceof HTMLLinkElement && !ids.has(record.target) && !dropped(record.target)) added.add(record.target)
       }
+    }
+    // A part that is left out now and was not, or the other way: sent again whole as what it is now.
+    for (const element of set.keys()) {
+      const id = ids.get(element)
+      const parent_id = element.parentNode === null ? undefined : ids.get(element.parentNode)
+      if (id === undefined || parent_id === undefined || !element.isConnected || unsent(element)) continue
+      if (is_blocked(element) === panels.has(element)) continue
+      removes.push({ parentId: parent_id, id })
+      panels.delete(element)
+      ids.delete(element)
+      added.add(element)
     }
     /** Is any of its holders being added whole? */
     const in_added = (node: Node): boolean => {
@@ -407,7 +441,7 @@ export const capture_dom = (options: TCaptureOptions): TCapture => {
     // before it, so a player can always put it in place.
     const tops = [...added]
       .filter((node) => node.isConnected && !in_added(node) && !unsent(node) && node.parentNode !== null)
-      .toSorted((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? 1 : -1))
+      .sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? 1 : -1))
     const adds: Array<{ readonly parentId: number; readonly nextId: number | null; readonly node: TDomNode }> = []
     for (const node of tops) {
       const parent = node.parentNode
@@ -438,7 +472,7 @@ export const capture_dom = (options: TCaptureOptions): TCapture => {
         if (panels.has(element) && name !== 'class') continue
         const value = element.getAttribute(name)
         if (value === null) {
-          if (!name.startsWith('on')) attributes[name] = null
+          if (attribute(element, name, '') !== undefined) attributes[name] = null
           continue
         }
         const sent = attribute(element, name, value)
@@ -456,6 +490,7 @@ export const capture_dom = (options: TCaptureOptions): TCapture => {
 
   const last_input = new WeakMap<Node, string>()
   const input = (field: TField) => {
+    if (holds_value(field)) held.add(field)
     const id = ids.get(field)
     if (id === undefined || unsent(field)) return
     const ticked = field instanceof HTMLInputElement && TICKED.has(field.type)
@@ -484,12 +519,102 @@ export const capture_dom = (options: TCaptureOptions): TCapture => {
     Object.defineProperty(proto, name, {
       ...own,
       set(this: TField | HTMLOptionElement, value: unknown) {
+        if (is_field(this) && holds_value(this)) held.add(this)
         setter.call(this, value)
         const field = this instanceof HTMLOptionElement ? this.parentElement?.closest('select') : this
         if (is_field(field)) queueMicrotask(() => input(field))
       },
     })
     hooked.push(() => Object.defineProperty(proto, name, own))
+  }
+
+  /* ── A stylesheet changed by script, or loaded late ────────────────────── */
+
+  /** A method of the page's own, wrapped to say what it did after it did it. */
+  const hook_method = (proto: object, name: string, after: (self: unknown, args: ReadonlyArray<unknown>, result: unknown) => void) => {
+    const own = Object.getOwnPropertyDescriptor(proto, name)
+    const original: unknown = own?.value
+    if (own === undefined || typeof original !== 'function') return
+    Object.defineProperty(proto, name, {
+      ...own,
+      value(this: unknown, ...args: Array<unknown>) {
+        const result: unknown = original.apply(this, args)
+        try {
+          after(this, args, result)
+        } catch {
+          // Saying it failed: the page's own call went through.
+        }
+        return result
+      },
+    })
+    hooked.push(() => Object.defineProperty(proto, name, own))
+  }
+  /** A rule's place: its index in its sheet, after the index of each rule that holds it. */
+  const rule_path = (rule: CSSRule): Array<number> | null => {
+    const path: Array<number> = []
+    for (let at: CSSRule | null = rule; at !== null; at = at.parentRule) {
+      const holder = at.parentRule as CSSGroupingRule | null
+      const list = holder === null ? at.parentStyleSheet?.cssRules : holder.cssRules
+      const index = list === undefined ? -1 : Array.prototype.indexOf.call(list, at)
+      if (index < 0) return null
+      path.unshift(index)
+    }
+    return path
+  }
+  /** A sheet's change, said for its `<style>` or `<link>` once what changed before it is said. */
+  const sheet_changed = (sheet: CSSStyleSheet | null | undefined, source: number, data: Record<string, unknown>) => {
+    const owner = sheet?.ownerNode
+    const id = owner === null || owner === undefined ? undefined : ids.get(owner)
+    if (owner === null || owner === undefined || id === undefined || unsent(owner)) return
+    changed(observer.takeRecords())
+    incremental({ source, id, ...data })
+  }
+  const rule_text = (sheet: CSSStyleSheet | null, rule: CSSRule | undefined): string | null =>
+    rule === undefined ? null : css_whole(rule.cssText, sheet?.href ?? base())
+  const hook_sheets = () => {
+    hook_method(CSSStyleSheet.prototype, 'insertRule', (self, _args, at) => {
+      const sheet = self as CSSStyleSheet
+      const rule = rule_text(sheet, typeof at === 'number' ? sheet.cssRules[at] : undefined)
+      if (rule !== null) sheet_changed(sheet, DOM_SOURCE.StyleSheetRule, { adds: [{ rule, index: at }] })
+    })
+    hook_method(CSSStyleSheet.prototype, 'deleteRule', (self, args) => {
+      if (typeof args[0] === 'number') sheet_changed(self as CSSStyleSheet, DOM_SOURCE.StyleSheetRule, { removes: [{ index: args[0] }] })
+    })
+    if (typeof CSSGroupingRule === 'undefined') return
+    hook_method(CSSGroupingRule.prototype, 'insertRule', (self, _args, at) => {
+      const group = self as CSSGroupingRule
+      const path = rule_path(group)
+      const rule = rule_text(group.parentStyleSheet, typeof at === 'number' ? group.cssRules[at] : undefined)
+      if (path !== null && rule !== null)
+        sheet_changed(group.parentStyleSheet, DOM_SOURCE.StyleSheetRule, { adds: [{ rule, index: [...path, at] }] })
+    })
+    hook_method(CSSGroupingRule.prototype, 'deleteRule', (self, args) => {
+      const group = self as CSSGroupingRule
+      const path = rule_path(group)
+      if (path !== null && typeof args[0] === 'number')
+        sheet_changed(group.parentStyleSheet, DOM_SOURCE.StyleSheetRule, { removes: [{ index: [...path, args[0]] }] })
+    })
+    // A rule's own declarations; an element's (`element.style`) are its `style` attribute, said as one.
+    const declared = (self: unknown, data: Record<string, unknown>) => {
+      const rule = (self as CSSStyleDeclaration).parentRule
+      const path = rule === null ? null : rule_path(rule)
+      if (rule !== null && path !== null) sheet_changed(rule.parentStyleSheet, DOM_SOURCE.StyleDeclaration, { index: path, ...data })
+    }
+    hook_method(CSSStyleDeclaration.prototype, 'setProperty', (self, args) =>
+      declared(self, { set: { property: String(args[0]), value: args[1] === null ? null : String(args[1] ?? ''), priority: String(args[2] ?? '') } }),
+    )
+    hook_method(CSSStyleDeclaration.prototype, 'removeProperty', (self, args) => declared(self, { remove: { property: String(args[0]) } }))
+  }
+
+  const on_load = (event: Event) => {
+    const link = event.target
+    if (!(link instanceof HTMLLinkElement) || link.sheet === null || !LINK_KEPT.test(link.rel)) return
+    const id = ids.get(link)
+    const css = sheet_text(link.sheet, link.href)
+    if (id === undefined || css === null || link_css.get(link) === css || unsent(link)) return
+    link_css.set(link, css)
+    changed(observer.takeRecords())
+    incremental({ source: DOM_SOURCE.Mutation, removes: [], adds: [], texts: [], attributes: [{ id, attributes: { _cssText: css } }] })
   }
 
   /* ── The pointer, a press, a scroll, the window ────────────────────────── */
@@ -635,6 +760,7 @@ export const capture_dom = (options: TCaptureOptions): TCapture => {
   hook(HTMLSelectElement.prototype, 'value')
   hook(HTMLSelectElement.prototype, 'selectedIndex')
   hook(HTMLOptionElement.prototype, 'selected')
+  hook_sheets()
   const listen = { capture: true, passive: true } as const
   const pressing = ['pointerdown', 'pointerup', 'pointercancel', 'click', 'dblclick', 'contextmenu'] as const
   for (const type of pressing) document.addEventListener(type, pressed as EventListener, listen)
@@ -644,6 +770,7 @@ export const capture_dom = (options: TCaptureOptions): TCapture => {
   document.addEventListener('change', on_input, listen)
   document.addEventListener('scroll', on_scroll, listen)
   document.addEventListener('toggle', on_toggle, listen)
+  document.addEventListener('load', on_load, listen)
   addEventListener('resize', on_resize, listen)
   const move_timer = setInterval(send_moves, MOVE_SEND_MS)
   const adopted_timer = 'adoptedStyleSheets' in document ? setInterval(adopted_changed, ADOPTED_MS) : undefined
@@ -664,6 +791,7 @@ export const capture_dom = (options: TCaptureOptions): TCapture => {
       document.removeEventListener('change', on_input, listen)
       document.removeEventListener('scroll', on_scroll, listen)
       document.removeEventListener('toggle', on_toggle, listen)
+      document.removeEventListener('load', on_load, listen)
       removeEventListener('resize', on_resize, listen)
       clearInterval(move_timer)
       clearInterval(adopted_timer)

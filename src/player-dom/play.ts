@@ -283,6 +283,8 @@ export const dom_player = (events: ReadonlyArray<TDomEvent>, options: TPlayerOpt
   let unsettled: Array<() => void> = []
   /** Sheets whose `:hover` rules are copied for the hover class. */
   let hover_done = new WeakSet<object>()
+  /** The hover copies themselves: no rule of the page's, so a recorded index passes them by. */
+  let copies = new WeakSet<CSSRule>()
   let hovered: Array<Element> = []
   /** Constructed sheets an rrweb recording adopted, by its ids. */
   let sheets = new Map<number, CSSStyleSheet>()
@@ -309,37 +311,52 @@ export const dom_player = (events: ReadonlyArray<TDomEvent>, options: TPlayerOpt
     }
   }
 
+  /** A sheet, or a rule that holds rules (`@media`): where a rule is put. */
+  type TRuleHost = { readonly cssRules: CSSRuleList; insertRule(rule: string, at: number): number; deleteRule(at: number): void }
+  /** The rule at `at` copied for the hover class right after it, when it is a `:hover` rule. */
+  const copy_hover = (host: TRuleHost, at: number) => {
+    const rule = host.cssRules[at]
+    const selector = field(rule, 'selectorText')
+    if (typeof selector !== 'string' || !selector.includes(':hover')) return
+    const style = field(rule, 'style')
+    const text = typeof field(style, 'cssText') === 'string' ? String(field(style, 'cssText')) : ''
+    try {
+      const made = host.insertRule(`${selector.replaceAll(':hover', `.${HOVER_CLASS}`)}{${text}}`, at + 1)
+      const copy = host.cssRules[made]
+      if (copy !== undefined) copies.add(copy)
+    } catch {
+      // A selector this browser cannot write back: no hover for it.
+    }
+  }
   /** `:hover` rules copied for the hover class, so the pointer can put a page in that state. */
   const hoverize = (sheet: CSSStyleSheet | null | undefined) => {
     if (sheet === null || sheet === undefined || hover_done.has(sheet)) return
     hover_done.add(sheet)
-    const walk = (rules: CSSRuleList, put: (text: string, at: number) => void) => {
-      for (let at = rules.length - 1; at >= 0; at -= 1) {
-        const rule = rules[at]
-        if (rule === undefined) continue
-        const selector = field(rule, 'selectorText')
-        if (typeof selector === 'string') {
-          if (!selector.includes(':hover')) continue
-          const style = field(rule, 'style')
-          const text = typeof field(style, 'cssText') === 'string' ? String(field(style, 'cssText')) : ''
-          try {
-            put(`${selector.replaceAll(':hover', `.${HOVER_CLASS}`)}{${text}}`, at + 1)
-          } catch {
-            // A selector this browser cannot write back: no hover for it.
-          }
-          continue
-        }
-        const inner = field(rule, 'cssRules')
-        const group = rule as unknown as { insertRule?: (text: string, at: number) => number }
-        if (inner !== undefined && typeof group.insertRule === 'function')
-          walk(inner as CSSRuleList, (text, i) => group.insertRule?.(text, i))
+    const walk = (host: TRuleHost) => {
+      for (let at = host.cssRules.length - 1; at >= 0; at -= 1) {
+        const rule = host.cssRules[at]
+        if (rule === undefined || copies.has(rule)) continue
+        if (typeof field(rule, 'selectorText') === 'string') copy_hover(host, at)
+        else if (field(rule, 'cssRules') !== undefined && typeof field(rule, 'insertRule') === 'function')
+          walk(rule as unknown as TRuleHost)
       }
     }
     try {
-      walk(sheet.cssRules, (text, at) => sheet.insertRule(text, at))
+      walk(sheet)
     } catch {
       // A sheet that cannot be read: no hover for it.
     }
+  }
+  /** Where the page's rule at `recorded` is here, past the hover copies the player put in. */
+  const here = (rules: CSSRuleList, recorded: number): number => {
+    let seen = 0
+    for (let at = 0; at < rules.length; at += 1) {
+      const rule = rules[at]
+      if (rule !== undefined && copies.has(rule)) continue
+      if (seen === recorded) return at
+      seen += 1
+    }
+    return rules.length
   }
 
   /** A `<style>`'s text from its `_cssText`, across its text nodes as rrweb split it. */
@@ -377,7 +394,20 @@ export const dom_player = (events: ReadonlyArray<TDomEvent>, options: TPlayerOpt
   const set_attribute = (element: Element, name: string, value: TDomAttribute) => {
     const tag = element.localName
     if (name === '_cssText') {
-      if (typeof value === 'string') style_text(element, value)
+      if (typeof value !== 'string') return
+      // A `<link>` whose rules came after it loaded: drawn from them, as a `<style>` in its place.
+      if (tag === 'link' && element.parentNode !== null) {
+        const style = element.ownerDocument.createElement('style')
+        const media = element.getAttribute('media')
+        if (media !== null) style.setAttribute('media', media)
+        element.parentNode.replaceChild(style, element)
+        const id = ids.get(element)
+        forget(element)
+        if (id !== undefined) remember(id, style)
+        style_text(style, value)
+        return
+      }
+      style_text(element, value)
       return
     }
     if (name === 'rr_width' || name === 'rr_height') {
@@ -416,6 +446,8 @@ export const dom_player = (events: ReadonlyArray<TDomEvent>, options: TPlayerOpt
       if (value === null || value === false) element.removeAttribute(name)
       else if (name === 'xlink:href') element.setAttributeNS(XLINK, name, value === true ? '' : String(value))
       else element.setAttribute(name, value === true ? '' : String(value))
+      // Hovered still: a class the page set must not take the pointer's away.
+      if (name === 'class' && hovered.includes(element)) element.classList.add(HOVER_CLASS)
     } catch {
       // A name the DOM refuses (`@click`): left off.
     }
@@ -494,6 +526,7 @@ export const dom_player = (events: ReadonlyArray<TDomEvent>, options: TPlayerOpt
     ids = new WeakMap()
     unsettled = []
     hover_done = new WeakSet()
+    copies = new WeakSet()
     hovered = []
     hover_stale = mouse_at !== null
     sheets = new Map()
@@ -511,8 +544,9 @@ export const dom_player = (events: ReadonlyArray<TDomEvent>, options: TPlayerOpt
         // A second root element in a picture: the first is the page.
       }
     }
-    const rules = options.rules ?? []
-    if (rules.length > 0 && page.documentElement !== null) {
+    // A frame runs no script, so a `<noscript>` (kept by recordings before v0.6.0) would draw: hidden, as the page hid it.
+    const rules = ['noscript{display:none!important}', ...(options.rules ?? [])]
+    if (page.documentElement !== null) {
       const own = page.createElement('style')
       own.setAttribute('data-rp-player', '')
       own.textContent = rules.join('\n')
@@ -605,23 +639,40 @@ export const dom_player = (events: ReadonlyArray<TDomEvent>, options: TPlayerOpt
     let rules: CSSRuleList | undefined = sheet.cssRules
     let rule: CSSRule | null = null
     for (const at of path) {
-      rule = typeof at === 'number' ? (rules?.[at] ?? null) : null
+      rule = typeof at === 'number' && rules !== undefined ? (rules[here(rules, at)] ?? null) : null
       rules = field(rule, 'cssRules') as CSSRuleList | undefined
     }
     return rule
   }
+  /** Where an index puts a rule: the sheet, or the rule that holds it (`[2, 0]`: the first rule in the third). */
+  const host_at = (sheet: CSSStyleSheet, index: unknown): { readonly host: TRuleHost; readonly at: number | undefined } | null => {
+    if (!Array.isArray(index)) return { host: sheet, at: number(index) }
+    const at = number(index.at(-1))
+    const host = index.length <= 1 ? sheet : rule_at(sheet, index.slice(0, -1))
+    return host !== null && typeof field(host, 'insertRule') === 'function' ? { host: host as unknown as TRuleHost, at } : null
+  }
   const sheet_rules = (sheet: CSSStyleSheet, data: unknown) => {
     for (const add of list(data, 'adds')) {
-      const index = add['index']
+      const place = host_at(sheet, add['index'])
+      if (place === null) continue
       try {
-        sheet.insertRule(String(add['rule']), typeof index === 'number' ? Math.min(index, sheet.cssRules.length) : sheet.cssRules.length)
+        const rules = place.host.cssRules
+        const at = place.host.insertRule(String(add['rule']), place.at === undefined ? rules.length : here(rules, place.at))
+        if (hover_done.has(sheet)) copy_hover(place.host, at)
       } catch {
         // A rule this browser cannot read: the page draws without it.
       }
     }
     for (const remove of list(data, 'removes')) {
-      const index = number(remove['index'])
-      if (index !== undefined && index < sheet.cssRules.length) sheet.deleteRule(index)
+      const place = host_at(sheet, remove['index'])
+      if (place === null || place.at === undefined) continue
+      const rules = place.host.cssRules
+      const at = here(rules, place.at)
+      if (at >= rules.length) continue
+      place.host.deleteRule(at)
+      // Its hover copy, right after it, goes with it.
+      const after = rules[at]
+      if (after !== undefined && copies.has(after)) place.host.deleteRule(at)
     }
     const replaced = field(data, 'replaceSync') ?? field(data, 'replace')
     if (typeof replaced === 'string') sheet.replaceSync(replaced)

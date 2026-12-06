@@ -289,10 +289,12 @@ on rrweb 2's wire, so a visit kept before plays too. What it does that rrweb did
 closed by `close()`, a popover shown (`rr_popover_open`), styles a script adopted and changed in place (kept as one
 `<style>` of the wire's own after `<body>`, read every 100 ms), hover found under the pointer after a move, a scroll or
 a change (and a phone's tap kept hovered), a pointer's resting place never dropped by its sampling, words in `alt`,
-`title`, `placeholder` and `aria-label` masked as text is, anything editable masked as personal, no frame's page ever
-looked at. `test/play.test.ts` records a booking page with all of it in Chromium and compares, at four moments, every
+`title`, `placeholder` and `aria-label` masked as text is, anything editable masked as personal (in its `data-*`
+and `aria-*` too), a part left out later sent again as its size, a selector it cannot read stopping it before it
+starts, rules written by script and a stylesheet loaded late recorded, no frame's page ever looked at. A shadow root's
+inside is not recorded: no product draws with one. `test/play.test.ts` records a booking page with all of it in Chromium and compares, at four moments, every
 part's place and size, its colours, and the dialog, popover, fields and scrolls with what the player drew. A guest's
-page loads 29 kB gzipped to record (47 kB with rrweb), 12 kB of it the recorder (30 kB).
+page loads 31 kB gzipped to record (47 kB with rrweb), 13 kB of it the recorder (30 kB).
 
 ## turbotobias.com: marks (`tt1`, v0.3.0)
 

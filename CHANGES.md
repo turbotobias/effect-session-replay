@@ -16,7 +16,15 @@ same wire, so every visit kept before still plays.
     pointer (its resting place never dropped), presses, taps and clicks, scrolls, the window, a popover toggled, the
     adopted styles changed in place.
   - The same masking as before, and more: words in `alt`, `title`, `placeholder` and `aria-label` are masked as
-    text is, anything editable is masked as personal, and a contact in any `data-*` or `aria-*` is masked.
+    text is; anything editable is masked as personal; inside a personal part every attribute that may hold words
+    (`data-*`, `aria-*`, `value`, `content`) has every letter masked, and a contact is masked in them anywhere; a
+    `mailto:`, `tel:` or `sms:` address is masked however it is written; an `<option selected>` is not said; a field
+    that held a typed value keeps it masked after a script makes it a button.
+  - A part that becomes left out after the picture is sent again as its size, and nothing put in it after; a
+    `personal` or `blocked` selector the browser cannot read stops the capture before it starts (nothing sent).
+  - A stylesheet's rules changed by script (`insertRule`, `deleteRule`, in an `@media` too, a rule's
+    `setProperty`) and a `<link>` that loads after it was added are recorded; a shadow root's inside is not (no
+    product draws with one).
 - **`player-dom` draws with `dom_player`** (`src/player-dom/play.ts`):
   - It replaces rrweb's `Replayer` call for call: `play`, `pause`, `add` (`addEvent`), `live` (`startLive`),
     `total` (`getMetaData().totalTime`), `time` (`getCurrentTime`), `speed` and `skip` (`setConfig`), `on('resize'
@@ -25,13 +33,15 @@ same wire, so every visit kept before still plays.
   - Nothing of the page runs in it.
   - A `:hover` rule is drawn where the pointer is, found as the browser finds it.
   - A modal dialog is closed by `close()`.
+  - A recording from before keeps its `<noscript>` hidden, a class set on what is hovered keeps it hovered, and a
+    rule a script added lands at its place past the player's own hover rules.
   - A frame's page never takes the drawn page's place: v0.3.2's white replays cannot happen in it.
   - It brings its own look: no stylesheet to import.
 - **The proof**: `test/play.test.ts` records a booking page in Chromium (a linked stylesheet, `:hover`, adopted
   styles changed in place, typing, a box ticked, the list changed, a modal dialog, a popover, an inner and a page
-  scroll, SVG, a left-out part). At four moments, every part's place, size and colours, and the dialog, popover,
+  scroll, SVG, a left-out part, rules written by script, a late stylesheet). At four moments, every part's place, size and colours, and the dialog, popover,
   fields and scrolls, are the visitor's.
-- **Smaller**: a guest's page loads 29 kB gzipped to record, down from 47 kB. The recorder itself is 12 kB, down
+- **Smaller**: a guest's page loads 31 kB gzipped to record, down from 47 kB. The recorder itself is 13 kB, down
   from 30 kB.
 - **Gone**: the `@rrweb/record` peer and the `@rrweb/*` dev dependencies; `dom.test.ts`'s accessors made to look
   native for rrweb.

@@ -27,6 +27,7 @@ import {
   type TDomEvent,
 } from '../src/player-dom'
 import { start_dom_recording, visit_for, visit_kept, type TDomOptions, type TDomVisit } from '../src/record-dom'
+import { capture_dom } from '../src/record-dom/capture'
 import { ReplayMask, ReplayShare, ReplayTags, type TShareNow } from '../src/seams'
 import { SAMPLE_MASK, sample_seams } from '../src/testing'
 import * as Schema from 'effect/Schema'
@@ -286,5 +287,73 @@ describe('the DOM player’s model', () => {
     // The recorded events stay as they came.
     assert.include(JSON.stringify(visit[1]), 'Hi *****')
     assert.include(censor_rules({ hidden: 'Hidden for privacy\nซ่อน' }).join(''), 'Hidden for privacy \\A ซ่อน')
+  })
+})
+
+describe('what the capture never sends (v0.6.0)', () => {
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
+  /** A page captured with the sample's masks: what it sent, as text, and how to stop it. */
+  const captured = (body: string) => {
+    document.body.innerHTML = body
+    const events: Array<TDomEvent> = []
+    const capture = capture_dom({ emit: (event) => events.push(event), personal: '[data-replay-mask]', blocked: '[data-replay-block]', now: Date.now })
+    return { said: () => JSON.stringify(events), events, stop: capture.stop }
+  }
+
+  it('leaves out a part that becomes left out, and everything put in it after', async () => {
+    const page = captured('<div id="x" class="tip">hi</div>')
+    const part = document.getElementById('x')
+    part?.setAttribute('data-replay-block', '')
+    part?.append(' Jane Doe')
+    await tick()
+    part?.append(' Mali Sukjai')
+    part?.setAttribute('title', 'Mali')
+    await tick()
+    page.stop()
+    assert.notInclude(page.said(), 'Jane')
+    assert.notInclude(page.said(), 'Mali')
+    // Sent again as its size: its old self removed, a panel added in its place.
+    const mutation = page.events.find((event) => JSON.stringify(event.data).includes('rr_width'))
+    assert.isDefined(mutation)
+    assert.include(JSON.stringify(mutation?.data), '"removes":[{')
+  })
+
+  it('refuses a selector it cannot read: nothing captured, never a page sent unmasked', () => {
+    const events: Array<TDomEvent> = []
+    const pairs: ReadonlyArray<readonly [string, string]> = [
+      ['[data-replay-mask]', '[[nope'],
+      ['[[nope', '[data-replay-block]'],
+    ]
+    for (const [personal, blocked] of pairs)
+      assert.throws(() => capture_dom({ emit: (event) => events.push(event), personal, blocked, now: Date.now }))
+    assert.lengthOf(events, 0)
+  })
+
+  it('says no option a page chose, nor a typed value a type change copies into the page', async () => {
+    const page = captured('<select><option>Mr</option><option id="mrs" selected>Mrs</option></select><input id="f" type="text"><input id="b" type="submit" value="Book">')
+    document.getElementById('mrs')?.setAttribute('selected', '')
+    const field = document.getElementById('f') as HTMLInputElement
+    field.value = 'Jane Doe'
+    field.type = 'button'
+    // What a browser does on that change: the value it held becomes the attribute.
+    field.setAttribute('value', 'Jane Doe')
+    await tick()
+    page.stop()
+    assert.notInclude(page.said(), '"selected"')
+    assert.notInclude(page.said(), 'Jane')
+    assert.include(page.said(), '"value":"Book"', "a button's own words are the page's")
+  })
+
+  it('masks every letter of a personal part in its attributes too, and a contact link however it is written', async () => {
+    const page = captured(
+      '<div data-replay-mask data-tip="Jane Doe" aria-description="Jane"><span title="Jane" data-state="Jane">x</span></div>' +
+        '<a href="mailto:jane%40example.com">write</a><a href="tel:+66%2081%20234%205678">call</a><a href="/menu">menu</a>',
+    )
+    document.querySelector('[data-tip]')?.setAttribute('data-tip', 'Jane again')
+    await tick()
+    page.stop()
+    for (const never of ['Jane', 'jane', '5678']) assert.notInclude(page.said(), never)
+    assert.include(page.said(), 'mailto:')
+    assert.include(page.said(), 'https://sample.test/menu', 'a page address stays whole')
   })
 })

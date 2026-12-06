@@ -92,6 +92,9 @@ h1{margin:12px 16px;color:rgb(10,120,80)} .note{margin:0 16px} input[type=text]{
 .scroller{height:80px;overflow:auto;margin:8px 16px;background:rgb(240,240,200)}
 .pill{width:60px;height:20px;background:rgb(1,2,3);color:rgb(250,250,250)} .chat{height:90px;margin:8px 16px}`
 
+/** A stylesheet a page adds as it goes (a route's own, as Vite adds one): loaded after it was added. */
+const LATE_CSS = `.card{border:3px solid rgb(9,90,9);padding:16px}`
+
 /** A page the site no longer has: its own error page, which draws something. */
 const GONE = '<!doctype html><html><body><h1>Not found</h1></body></html>'
 
@@ -106,6 +109,7 @@ const open = async (path = '/'): Promise<Page> => {
     if (path === '/white') return route.fulfill({ status: 200, contentType: 'text/html', body: WHITE })
     if (path === '/rich') return route.fulfill({ status: 200, contentType: 'text/html', body: RICH })
     if (path === '/site.css') return route.fulfill({ status: 200, contentType: 'text/css', body: SITE_CSS })
+    if (path === '/late.css') return route.fulfill({ status: 200, contentType: 'text/css', body: LATE_CSS })
     return route.fulfill({ status: 200, contentType: 'text/html', body: PAGE })
   })
   await page.goto(`${ORIGIN}${path}`)
@@ -210,6 +214,20 @@ describe('a visit played in Chromium', () => {
         list?.append(item)
       }
       document.querySelector('.note')?.classList.add('hot')
+      // A class set on what the pointer is over: still hovered.
+      document.querySelector('.card')?.classList.add('lit')
+      // Rules a script writes into a sheet (CSS-in-JS), one inside an @media, one changed in place.
+      const own = document.querySelector('style')?.sheet
+      if (own !== undefined && own !== null) {
+        own.insertRule('h1{background:rgb(5,6,7)}', own.cssRules.length)
+        const at = own.insertRule('@media (min-width:1px){}', own.cssRules.length)
+        ;(own.cssRules[at] as CSSMediaRule).insertRule('.note{color:rgb(7,8,9)}', 0)
+        ;(own.cssRules[0] as CSSStyleRule).style.setProperty('background', 'rgb(200,30,31)')
+      }
+      const late = document.createElement('link')
+      late.rel = 'stylesheet'
+      late.href = '/late.css'
+      document.head.append(late)
       const sheet = new CSSStyleSheet()
       sheet.replaceSync('.pill{transform:translateX(40px)}')
       document.adoptedStyleSheets = [sheet]
