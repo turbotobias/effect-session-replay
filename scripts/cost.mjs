@@ -4,6 +4,7 @@
  * numbers):
  *
  *   node scripts/cost.mjs [--runs 5] [--json cost.json]
+ *   node scripts/cost.mjs --payload   only the sizes, in seconds
  *
  * - **Payload**: each tab example bundled as an app would (esbuild, minified, gzipped, split): what
  *   loads with the page and what loads only once a tab is recorded; for Effect apps, what it adds
@@ -105,6 +106,10 @@ const payload = {
   },
   viewer: { all: kb(built.viewer.all), over_effect: kb(built.effect_viewer.all - built.effect_app.all) },
   worker: kb(worker.all),
+}
+if (args.includes('--payload')) {
+  console.log(JSON.stringify(payload, null, 2))
+  process.exit(0)
 }
 
 /* ── The tab and the viewer, in Chromium ─────────────────────────────────── */
