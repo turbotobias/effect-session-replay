@@ -10,7 +10,7 @@
  * recorded here by the core's recorder, at four moments, drawn as the visitor saw it — every part
  * where it stood, its colours, its dialog and popover, its fields and its scrolls.
  *
- * Chromium: `REPLAY_CORE_CHROMIUM`, else Playwright's own engine for this version, from
+ * Chromium: `EFFECT_SESSION_REPLAY_CHROMIUM`, else Playwright's own engine for this version, from
  * `PLAYWRIGHT_BROWSERS_PATH` or the Mac's `~/.cache/pace/playwright` (Pace's perf lab installs them
  * there; `/Applications/Chromium.app`, 118, dies under Playwright 1.63). A browser that will not
  * start fails the test; it never passes it.
@@ -49,7 +49,7 @@ beforeAll(async () => {
   })
   script = bundled.outputFiles[0]?.text ?? ''
   if (process.env['PLAYWRIGHT_BROWSERS_PATH'] === undefined && existsSync(MAC_ENGINES)) process.env['PLAYWRIGHT_BROWSERS_PATH'] = MAC_ENGINES
-  const executablePath = process.env['REPLAY_CORE_CHROMIUM']
+  const executablePath = process.env['EFFECT_SESSION_REPLAY_CHROMIUM']
   // Playwright reads where its engines are as it loads: after the path is set.
   const { chromium } = await import('playwright-core')
   browser = await chromium.launch(executablePath === undefined ? {} : { executablePath })

@@ -1,0 +1,84 @@
+/**
+ * The app on the demo's left: a booking page recorded by `record()`, as any app would be. A browser
+ * that asks not to be tracked (GPC, DNT) is not recorded, as everywhere; here it may say yes.
+ */
+import * as Effect from 'effect/Effect'
+import * as Layer from 'effect/Layer'
+
+import { record } from '../src/browser'
+import { not_recorded, tab_now } from '../src/gate'
+import { ReplayGate, ReplayPages, ReplayTags, ReplayTransport } from '../src/seams'
+
+const base = new URL('.', location.href).pathname.replace(/\/$/, '')
+const endpoint = `${base}/api` as `/${string}`
+const tags = { user: 'you' }
+const NO_PAGE = /(?!)/
+const AGREED = 'demo-agreed'
+
+const $ = <E extends HTMLElement>(selector: string) => document.querySelector<E>(selector)!
+
+/** Recording for a visitor who said yes here, though their browser asks not to be tracked. */
+const agreed = async () => {
+  sessionStorage.setItem(AGREED, '1')
+  const { record_page } = await import('../src/record-dom')
+  const seams = Layer.mergeAll(ReplayGate.layer({ cookie: 'replay' }), ReplayPages.layer({ private: NO_PAGE }), ReplayTransport.layer(endpoint))
+  Effect.runFork(record_page({}).pipe(Effect.provide(seams), Effect.provideService(ReplayTags, { now: () => tags })))
+}
+
+const why = not_recorded(tab_now(), { cookie: 'replay', private: NO_PAGE })
+if (why === null) record({ endpoint, tags })
+else if (why === 'asked' && sessionStorage.getItem(AGREED) !== null) void agreed()
+else {
+  const said = {
+    asked: 'Your browser asks sites not to track it, so nothing is recorded. That is the default.',
+    machine: 'An automated browser is never recorded.',
+    owner: 'This browser opted out (the replay=off cookie).',
+    unable: 'This browser cannot record.',
+    private: 'This page is private.',
+  }[why]
+  const note = $('#not')
+  note.hidden = false
+  note.querySelector('span')!.textContent = said
+  const yes = note.querySelector('button')!
+  yes.hidden = why !== 'asked'
+  yes.addEventListener('click', () => {
+    note.hidden = true
+    void agreed()
+  })
+}
+
+/* ── The app ─────────────────────────────────────────────────────────────── */
+
+const menu = new URLSearchParams(location.search).get('page') === 'menu'
+$('#booking').hidden = menu
+$('#menu').hidden = !menu
+const status = $('#said')
+
+let seats = 2
+const seated = () => ($('#seats').textContent = String(seats))
+$('#less').addEventListener('click', () => {
+  seats = Math.max(1, seats - 1)
+  seated()
+})
+$('#more').addEventListener('click', () => {
+  seats = Math.min(12, seats + 1)
+  seated()
+})
+for (const time of document.querySelectorAll<HTMLButtonElement>('.time'))
+  time.addEventListener('click', () => {
+    for (const other of document.querySelectorAll('.time')) other.removeAttribute('aria-pressed')
+    time.setAttribute('aria-pressed', 'true')
+  })
+$('#book').addEventListener('click', async () => {
+  const button = $<HTMLButtonElement>('#book')
+  button.disabled = true
+  button.textContent = 'Booking…'
+  const answer = await fetch(`${base}/kitchen/book`, { method: 'POST' }).catch(() => undefined)
+  button.disabled = false
+  button.textContent = 'Book'
+  status.textContent = answer?.ok ? 'Booked.' : 'The booking failed (on purpose: the replay’s story shows it).'
+})
+$('#broken').addEventListener('click', () => {
+  status.textContent = 'Nothing happened (a script error, on purpose).'
+  throw new Error('The broken button, on purpose')
+})

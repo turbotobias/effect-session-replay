@@ -127,7 +127,7 @@ for (const product of products) {
     if (existsSync(scratch)) sh(`command trash "${scratch}"`)
     sh('git worktree prune', checkout)
     sh(`git worktree add -q --detach "${scratch}" origin/${product.branch}`, checkout)
-    const env = { ...process.env, REPLAY_CORE_CANDIDATE: commit }
+    const env = { ...process.env, EFFECT_SESSION_REPLAY_CANDIDATE: commit }
     loud(`node "${join(CORE, 'scripts', 'adopt.mjs')}" --ref ${commit} . --test "${product.test.replaceAll('"', '\\"')}"`, scratch, env)
     ok = true
   } catch {

@@ -3,6 +3,25 @@
 Every change to the core gets a line here (DESIGN.md, "Rules for anyone changing the core"). The log only grows: a console on a newer
 core reads a visit an older one recorded. `adopt.mjs` prints what lies between a product's pin and the new one.
 
+## v0.8.1 — 2026-12-07 · A live demo, a viewer that follows a visit, and the README by Effect first
+
+The owner, 2026-12-07: Effect first in the README, the options grouped, the cost of every example, a prompt to set it up
+with an agent, a demo of using and watching side by side, and alpha said plainly.
+
+- **`viewer(…).follow(name?)`**: a visit played as it happens, `FOLLOW_LAG_MS` (4.5 s) behind so it plays
+  smoothly: the newest by default, waiting for a first one; each chunk is added as it lands. Play, the range or a
+  moment leave the live edge, and **● Live** goes back to it. `list: false` draws the player alone, for an embed.
+- **The live demo** (`demo/`, <https://turbotobias.github.io/effect-session-replay/>): an app on the left, its replay
+  on the right as it happens. The recorder, the server (`handler` in a service worker, over the Cache API) and the
+  viewer are the library's own, and all of it stays in the visitor's browser. `node scripts/demo.mjs [--serve | --publish]`.
+- **`scripts/cost.mjs`**: what every README example costs (payload, start, CPU, memory, network), measured in
+  Chromium at a 4× slower CPU and in Node. The README's numbers are its output.
+- **README**: Effect first; alpha said at the top; the options grouped by what they decide; the cost under every
+  example; a prompt for a coding agent; SvelteKit and Next.js taken out.
+- The release's and the tests' environment variables are renamed with the core: `EFFECT_SESSION_REPLAY_CANDIDATE`,
+  `EFFECT_SESSION_REPLAY_CHROMIUM`.
+- **A product must:** nothing.
+
 ## v0.8.0 — 2026-12-07 · The core is named effect-session-replay
 
 The owner, 2026-12-07: every instance named effect-session-replay. The package, the repository
