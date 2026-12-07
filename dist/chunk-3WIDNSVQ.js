@@ -195,7 +195,7 @@ var ReplayHead = Schema2.Struct({
   ad: Schema2.optionalKey(Schema2.Literals(AD_CLICKS)),
   /**
    * The format the chunks are in — Effect UI's message log, or rrweb's events
-   * (from replay-core v0.2.0) — and the build that recorded them, which the
+   * (from effect-session-replay v0.2.0) — and the build that recorded them, which the
    * player compares with its own. A head without them is a product's older
    * recorder's (Pace's rrweb, before 2026-12-05): rrweb too.
    */
@@ -208,7 +208,7 @@ var ReplayHead = Schema2.Struct({
    */
   tags: Schema2.optionalKey(Tags),
   /**
-   * What the visit's story says so far (v0.4.0, `replay-core/story`): its errors, requests failed
+   * What the visit's story says so far (v0.4.0, `effect-session-replay/story`): its errors, requests failed
    * and slow, rage and dead taps, its slowest load and the product's steps reached. What a list
    * filters by. A head from before has none.
    */
@@ -338,12 +338,12 @@ var ReplayForbidden = class extends Schema3.TaggedError()(
   { httpApiStatus: 403 }
 ) {
 };
-var ReplayDoor = class extends HttpApiMiddleware.Service()("replay-core/ReplayDoor", {
+var ReplayDoor = class extends HttpApiMiddleware.Service()("effect-session-replay/ReplayDoor", {
   error: [ReplayRefused, ReplayTooLarge]
 }) {
 };
 var ReplayWatcher = class extends HttpApiMiddleware.Service()(
-  "replay-core/ReplayWatcher",
+  "effect-session-replay/ReplayWatcher",
   { error: ReplayForbidden }
 ) {
 };
@@ -450,31 +450,31 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 var ErrorMarksVisits = class extends Data.TaggedError("ErrorMarksVisits") {
 };
-var ReplayMarksVisits = class extends Context.Service()("replay-core/ReplayMarksVisits") {
+var ReplayMarksVisits = class extends Context.Service()("effect-session-replay/ReplayMarksVisits") {
 };
 
 // src/seams/index.ts
-var ReplayGate = class _ReplayGate extends Context2.Service()("replay-core/ReplayGate") {
+var ReplayGate = class _ReplayGate extends Context2.Service()("effect-session-replay/ReplayGate") {
   /** A gate by its cookie; every address admitted unless `admits` says otherwise (the browser never asks). */
   static make = (gate) => _ReplayGate.of({ cookie: gate.cookie, admits: gate.admits ?? (() => Effect2.succeed(true)) });
   static layer = (gate) => Layer.succeed(_ReplayGate, _ReplayGate.make(gate));
 };
 var ReplayIdentity = Context2.Reference(
-  "replay-core/ReplayIdentity",
+  "effect-session-replay/ReplayIdentity",
   { defaultValue: () => ({ told: () => {
   } }) }
 );
 var ReplayStorage = class _ReplayStorage extends Context2.Service()(
-  "replay-core/ReplayStorage"
+  "effect-session-replay/ReplayStorage"
 ) {
   static layer = (bucket) => Layer.succeed(_ReplayStorage, bucket);
 };
-var ReplayTransport = class _ReplayTransport extends Context2.Service()("replay-core/ReplayTransport") {
+var ReplayTransport = class _ReplayTransport extends Context2.Service()("effect-session-replay/ReplayTransport") {
   static layer = (base) => Layer.succeed(_ReplayTransport, { base });
 };
 var DEFAULT_ENDPOINT = "/api";
 var DEFAULT_COOKIE = "replay";
-var ReplayPages = class _ReplayPages extends Context2.Service()("replay-core/ReplayPages") {
+var ReplayPages = class _ReplayPages extends Context2.Service()("effect-session-replay/ReplayPages") {
   static make = (pages) => _ReplayPages.of({
     private: pages.private,
     here: pages.here ?? (() => location.pathname),
@@ -492,11 +492,11 @@ var WORDS_EN = {
   pause: "Pause",
   play_again: "Play again"
 };
-var ReplayWords = Context2.Reference("replay-core/ReplayWords", {
+var ReplayWords = Context2.Reference("effect-session-replay/ReplayWords", {
   defaultValue: () => WORDS_EN
 });
-var ReplayEvents = Context2.Reference("replay-core/ReplayEvents", { defaultValue: () => ({ begun: () => Effect2.void }) });
-var ReplayShare = Context2.Reference("replay-core/ReplayShare", {
+var ReplayEvents = Context2.Reference("effect-session-replay/ReplayEvents", { defaultValue: () => ({ begun: () => Effect2.void }) });
+var ReplayShare = Context2.Reference("effect-session-replay/ReplayShare", {
   defaultValue: () => ({ now: () => ({ _tag: "Own" }), heard: () => () => {
   } })
 });
@@ -505,14 +505,14 @@ var DOM_MASK = {
   blocked: "[data-replay-block]",
   cut: (json) => json
 };
-var ReplayMask = Context2.Reference("replay-core/ReplayMask", {
+var ReplayMask = Context2.Reference("effect-session-replay/ReplayMask", {
   defaultValue: () => DOM_MASK
 });
 var ReplayTags = Context2.Reference(
-  "replay-core/ReplayTags",
+  "effect-session-replay/ReplayTags",
   { defaultValue: () => ({ now: () => ({}) }) }
 );
-var ReplayVisits = Context2.Reference("replay-core/ReplayVisits", {
+var ReplayVisits = Context2.Reference("effect-session-replay/ReplayVisits", {
   defaultValue: () => replay_visits({})
 });
 var replay_visits = (given) => ({
@@ -693,7 +693,7 @@ var store = (name, attempt) => Effect4.tryPromise({
   try: attempt,
   catch: () => new ErrorReplays({ reason: "store" })
 }).pipe(Effect4.withSpan(name, { kind: "client" }));
-var Replays = class _Replays extends Context3.Service()("replay-core/Replays") {
+var Replays = class _Replays extends Context3.Service()("effect-session-replay/Replays") {
   /** Over the product's bucket (`ReplayStorage`). */
   static layer = Layer2.effect(
     _Replays,

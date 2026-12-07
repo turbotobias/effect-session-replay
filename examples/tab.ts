@@ -4,8 +4,8 @@
  */
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
-import { not_recorded, tab_now, type TGateRules } from 'replay-core/gate'
-import { ReplayGate, ReplayPages, ReplayTransport } from 'replay-core/seams'
+import { not_recorded, tab_now, type TGateRules } from 'effect-session-replay/gate'
+import { ReplayGate, ReplayPages, ReplayTransport } from 'effect-session-replay/seams'
 
 /** Who is never recorded, decided on the first load with no Effect and no Schema: a few hundred bytes. */
 const RULES: TGateRules = { cookie: 'shop_replay', private: /^\/(account|checkout)/ }
@@ -20,6 +20,6 @@ const seams = Layer.mergeAll(
 // Machines, a reader who asked not to be followed (GPC, DNT), private pages and the owner's own
 // browser are turned away here, before the recorder is even fetched.
 if (not_recorded(tab_now(), RULES) === null) {
-  const { record_page } = await import('replay-core/record-dom')
+  const { record_page } = await import('effect-session-replay/record-dom')
   Effect.runFork(record_page({ build: 'shop@2026-12-06' }).pipe(Effect.provide(seams)))
 }

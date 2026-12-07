@@ -129,7 +129,7 @@ export class Replays extends Context.Service<
     /** How many reports were heard since `since`. */
     readonly undrawn: (since: number) => Effect.Effect<number, ErrorReplays>
   }
->()('replay-core/Replays') {
+>()('effect-session-replay/Replays') {
   /** Over the product's bucket (`ReplayStorage`). */
   static readonly layer: Layer.Layer<Replays, never, ReplayStorage> = Layer.effect(
     Replays,

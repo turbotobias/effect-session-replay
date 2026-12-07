@@ -7,7 +7,7 @@
  *
  * What is known of a visit beside its chunks — its list, the visitor — is
  * the product's own (`ReplayMarksVisits`). Retention is the bucket's lifecycle
- * rule (`RETENTION_RULE`, `replay-core/server`).
+ * rule (`RETENTION_RULE`, `effect-session-replay/server`).
  *
  * @see ../marks/visit.ts — the keys
  * @see ./ingest.ts — the tab's door
@@ -70,7 +70,7 @@ export class MarksStore extends Context.Service<
     /** How many reports were heard since `since`. */
     readonly undrawn: (since: number) => Effect.Effect<number, ErrorReplays>
   }
->()('replay-core/MarksStore') {
+>()('effect-session-replay/MarksStore') {
   /** Over the product's bucket (`ReplayStorage`). */
   static readonly layer: Layer.Layer<MarksStore, never, ReplayStorage> = Layer.effect(
     MarksStore,

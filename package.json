@@ -1,11 +1,21 @@
 {
-  "name": "replay-core",
+  "name": "effect-session-replay",
   "version": "0.7.0",
   "private": true,
   "type": "module",
-  "description": "Session replay as Effect services: a visit recorded in the tab (Effect UI's message log, the page as it was drawn, or marks), kept in your own bucket, played in your console, with its story and a check that it drew. Effect 4, and nothing else. Read README.md, then DESIGN.md.",
+  "description": "Self-hosted session replay as Effect services, in one line: see what users saw, kept on your own server. Vite plugin, Node and fetch handlers, a built-in viewer. Private by default.",
+  "keywords": [
+    "session-replay",
+    "session-recording",
+    "effect",
+    "self-hosted",
+    "privacy",
+    "vite-plugin",
+    "cloudflare-workers",
+    "nodejs"
+  ],
   "license": "Apache-2.0",
-  "repository": "github:turbotobias/replay-core",
+  "repository": "github:turbotobias/effect-session-replay",
   "packageManager": "pnpm@10.25.0",
   "exports": {
     ".": "./src/browser/index.ts",

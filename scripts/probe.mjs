@@ -10,7 +10,7 @@
  * 1. **Record.** Chromium opens the product's own public page (`probe.page`), or for a product that
  *    records a guest only once they share their visit (Keawloon), an invented page served at its
  *    origin that loads its production recorder (`probe.invented`). The product's gate cookie says
- *    `probe` (`replay-core/gate`): the gate records this machine, and the Worker keeps its visit
+ *    `probe` (`effect-session-replay/gate`): the gate records this machine, and the Worker keeps its visit
  *    apart from every reader's, listed nowhere and told to nothing of the product's. The probe
  *    moves, clicks a heading or a paragraph, scrolls, types nothing, and leaves (the last chunk
  *    goes as the page closes). Every chunk must be answered 2xx.
@@ -25,10 +25,10 @@
  *
  * Anything wrong pages a person (ntfy, `ALERT_URL` read by name from Pace's apps/web/.dev.vars,
  * as Pace's ops calendar does; a macOS notification when it cannot), and nothing is said when all
- * is well. Every run is a line in ~/Library/Logs/replay-core/probe.log. `--break <product>` is the
+ * is well. Every run is a line in ~/Library/Logs/effect-session-replay/probe.log. `--break <product>` is the
  * drill: that product's visit played deliberately broken (a white page, a page gone, a log of
  * nothing), to prove the page reaches a person. `--quiet` pages nobody (prints only).
- * `--install` writes and loads the LaunchAgent `com.replay-core.probe`, nightly at 04:20.
+ * `--install` writes and loads the LaunchAgent `com.effect-session-replay.probe`, nightly at 04:20.
  *
  * Exit 0 all well, 1 something wrong, 2 the command line.
  */
@@ -41,10 +41,10 @@ import { gunzipSync } from 'node:zlib'
 import { build } from 'esbuild'
 
 const CORE = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const LOGS = join(homedir(), 'Library', 'Logs', 'replay-core')
+const LOGS = join(homedir(), 'Library', 'Logs', 'effect-session-replay')
 const ENGINES = join(homedir(), '.cache', 'pace', 'playwright')
 const DEV_VARS = join(homedir(), 'code', 'pace', 'apps', 'web', '.dev.vars')
-const LABEL = 'com.replay-core.probe'
+const LABEL = 'com.effect-session-replay.probe'
 const HEAD_HEADER = 'x-replay-head'
 /** Where the probe's own pages are served, at each product's origin: never a page of the product's. */
 const OWN = '/__replay-probe'
@@ -198,7 +198,7 @@ const probe_one = async (product) => {
   const broken = drill === product.name
   const problems = []
   const pass = probe.pass === undefined ? undefined : { header: probe.pass.header, value: keychain(probe.pass.keychain) }
-  const headers = { 'user-agent': 'replay-core-probe (+https://github.com/turbotobias/replay-core)', ...(pass === undefined ? {} : { [pass.header]: pass.value }) }
+  const headers = { 'user-agent': 'effect-session-replay-probe (+https://github.com/turbotobias/effect-session-replay)', ...(pass === undefined ? {} : { [pass.header]: pass.value }) }
 
   // 1. Record.
   const pages = { [`${OWN}/play`]: { body: PLAY_PAGE }, [`${OWN}/gone`]: { status: 404, body: GONE_PAGE } }
@@ -399,7 +399,7 @@ const failing = results.filter((result) => result.problems.length > 0)
 if (failing.length > 0 && !quiet) {
   const drilled = failing.every((result) => result.name === drill)
   const title = `Replay probe: ${failing.map((result) => result.name).join(', ')}${drilled ? ' (a drill)' : ''}`
-  const body = `${failing.map((result) => `${result.name}: ${result.problems.join('; ')}`).join('\n')}\n\nRun again: node ~/code/replay-core/scripts/probe.mjs${failing.length === 1 ? ` --only ${failing[0].name}` : ''}`
+  const body = `${failing.map((result) => `${result.name}: ${result.problems.join('; ')}`).join('\n')}\n\nRun again: node ~/code/effect-session-replay/scripts/probe.mjs${failing.length === 1 ? ` --only ${failing[0].name}` : ''}`
   const alert_url = dev_var('ALERT_URL')
   let paged = false
   if (alert_url !== undefined) {

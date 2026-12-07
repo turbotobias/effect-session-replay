@@ -5,10 +5,10 @@
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import { HttpRouter } from 'effect/http'
-import { record, recording } from 'replay-core'
-import { handler, memory_bucket, routes } from 'replay-core/handler'
-import { folder_bucket, middleware } from 'replay-core/node'
-import { viewer } from 'replay-core/viewer'
+import { record, recording } from 'effect-session-replay'
+import { handler, memory_bucket, routes } from 'effect-session-replay/handler'
+import { folder_bucket, middleware } from 'effect-session-replay/node'
+import { viewer } from 'effect-session-replay/viewer'
 
 declare const is_admin: (request: Request) => boolean
 declare const app: { readonly use: (handle: ReturnType<typeof middleware>) => void; readonly fetch: (request: Request) => Promise<Response> }

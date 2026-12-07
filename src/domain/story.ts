@@ -2,7 +2,7 @@
  * A visit's story as the formats and the wire keep it (v0.4.0): the Schemas of a mark — beside
  * Effect UI's log, a `Story` sample (`./log.ts`) — and of a visit's summary, on the head
  * (`ReplayHead.story`) and in a marks chunk's address (`MarksSummary.story`). The marks and their
- * plain functions are `replay-core/story`'s: a guest's tab carries no Schema.
+ * plain functions are `effect-session-replay/story`'s: a guest's tab carries no Schema.
  *
  * Total and synchronous, so plain values and Schemas (R1).
  *

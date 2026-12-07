@@ -40,19 +40,19 @@ a core release before it is a product's bump.
 
 | Subpath | What | Effect pieces |
 | --- | --- | --- |
-| `replay-core/domain` | The versioned Schemas: the head (`ReplayHead`, `ReplayWhere`, `Replay`), the chunk (`LogChunk`: format, Wire version, build, frames, the side samples), ids, names and keys, what the head keeps of a browser, the head's header and what it lets go when it is too heavy. `trim`: what the recorder leaves out before it encodes, and its marks (`~same`, `~truncated`). `filled` and `stand_ins` for a reader | `Schema`, brands, tagged unions; plain functions (R1) |
-| `replay-core/gate` | Who is never recorded, decided before the page mounts: machines, a reader who asked not to be followed (GPC, DNT), a tab that cannot gzip or keep its visit, a browser marked as the owner's, a private page. In every page's first load, so no Schema and no Effect, a few hundred bytes | Plain functions |
-| `replay-core/record` | The recorder: the log the runtime is mounted with, the stream beside it (scroll, pointer, presses, the window, the tab hidden, the page), encoding in the browser's idle moments, a gzipped chunk every ten seconds and when the tab is hidden, the visit kept across pages in the tab, the owner's tab stopping and deleting what it sent | `MessageLog.makeEncoder`, `HttpClient`, `Scope` |
-| `replay-core/api` | `ReplayApi`, the wire: the `ingest` group (a chunk, a tab forgetting its replay) and the `watch` group (a page of the list, one replay opened, one chunk, a replay deleted), behind `ReplayWatcher` | `HttpApi`, `HttpApiGroup`, `HttpApiMiddleware`; `Schema.TaggedError` with statuses |
-| `replay-core/server` | The store (`Replays`) over the product's bucket; the handlers of both groups; what the Worker reads off the address (`where_of`); retention | `Context.Service`, `Effect.fn` on every method, `HttpApiBuilder` |
-| `replay-core/player` | The player's model: a visit's chunks as one log, its span, its parts, a part's state at a moment, the moments on its line, the stage (window, page, scroll, pointer, presses, hidden), the build notice, the clock | Plain functions (R1) |
-| `replay-core/record-dom` | The DOM recorder (v0.2.0): a page recorded as it was drawn (the core's own capture from v0.6.0: the picture with its stylesheets whole, every change, the pointer, taps, scrolls, fields, dialogs, popovers, adopted styles), on the same gate, visit, transport and head; masked, held until a person's touch, sent in chunks, stopped at 2 h or a 410 | `Effect.fn` on every send, `Scope`; no Schema, no `HttpClient` |
-| `replay-core/player-dom` | The DOM player (v0.6.0, `dom_player`: the visit drawn in a sandboxed frame at any moment, played, followed live; hover found under the pointer as a browser finds it) and its model (v0.2.0): chunks to events, the line, where a live follow starts, what was kept back drawn as kept back | Plain functions, one `Effect.fn` (unzip) |
-| `replay-core/story` | A visit's story (v0.4.0): its marks (our errors, requests failed or slow, rage and dead taps, loads, the product's steps), the summary a list filters by, and what a console says of them. No DOM: a Worker reads it (`tsconfig.worker.json`); the collector every recorder runs is the recorders' own (`src/story/collect.ts`) | Plain functions, no Schema |
-| `replay-core/say` | What a product's page says of itself (v0.4.0): `say_step`, `say_problem`, `hear_early` | Plain, a few hundred bytes |
-| `replay-core/seams` | The seams below, each a service with the core's default where one is safe | `Context.Service`, `Context.Reference` |
-| `replay-core/conformance` | The suite a product runs against its own seams | Effect |
-| `replay-core/testing` | A bucket in memory, a sample product's seams | Layers |
+| `effect-session-replay/domain` | The versioned Schemas: the head (`ReplayHead`, `ReplayWhere`, `Replay`), the chunk (`LogChunk`: format, Wire version, build, frames, the side samples), ids, names and keys, what the head keeps of a browser, the head's header and what it lets go when it is too heavy. `trim`: what the recorder leaves out before it encodes, and its marks (`~same`, `~truncated`). `filled` and `stand_ins` for a reader | `Schema`, brands, tagged unions; plain functions (R1) |
+| `effect-session-replay/gate` | Who is never recorded, decided before the page mounts: machines, a reader who asked not to be followed (GPC, DNT), a tab that cannot gzip or keep its visit, a browser marked as the owner's, a private page. In every page's first load, so no Schema and no Effect, a few hundred bytes | Plain functions |
+| `effect-session-replay/record` | The recorder: the log the runtime is mounted with, the stream beside it (scroll, pointer, presses, the window, the tab hidden, the page), encoding in the browser's idle moments, a gzipped chunk every ten seconds and when the tab is hidden, the visit kept across pages in the tab, the owner's tab stopping and deleting what it sent | `MessageLog.makeEncoder`, `HttpClient`, `Scope` |
+| `effect-session-replay/api` | `ReplayApi`, the wire: the `ingest` group (a chunk, a tab forgetting its replay) and the `watch` group (a page of the list, one replay opened, one chunk, a replay deleted), behind `ReplayWatcher` | `HttpApi`, `HttpApiGroup`, `HttpApiMiddleware`; `Schema.TaggedError` with statuses |
+| `effect-session-replay/server` | The store (`Replays`) over the product's bucket; the handlers of both groups; what the Worker reads off the address (`where_of`); retention | `Context.Service`, `Effect.fn` on every method, `HttpApiBuilder` |
+| `effect-session-replay/player` | The player's model: a visit's chunks as one log, its span, its parts, a part's state at a moment, the moments on its line, the stage (window, page, scroll, pointer, presses, hidden), the build notice, the clock | Plain functions (R1) |
+| `effect-session-replay/record-dom` | The DOM recorder (v0.2.0): a page recorded as it was drawn (the core's own capture from v0.6.0: the picture with its stylesheets whole, every change, the pointer, taps, scrolls, fields, dialogs, popovers, adopted styles), on the same gate, visit, transport and head; masked, held until a person's touch, sent in chunks, stopped at 2 h or a 410 | `Effect.fn` on every send, `Scope`; no Schema, no `HttpClient` |
+| `effect-session-replay/player-dom` | The DOM player (v0.6.0, `dom_player`: the visit drawn in a sandboxed frame at any moment, played, followed live; hover found under the pointer as a browser finds it) and its model (v0.2.0): chunks to events, the line, where a live follow starts, what was kept back drawn as kept back | Plain functions, one `Effect.fn` (unzip) |
+| `effect-session-replay/story` | A visit's story (v0.4.0): its marks (our errors, requests failed or slow, rage and dead taps, loads, the product's steps), the summary a list filters by, and what a console says of them. No DOM: a Worker reads it (`tsconfig.worker.json`); the collector every recorder runs is the recorders' own (`src/story/collect.ts`) | Plain functions, no Schema |
+| `effect-session-replay/say` | What a product's page says of itself (v0.4.0): `say_step`, `say_problem`, `hear_early` | Plain, a few hundred bytes |
+| `effect-session-replay/seams` | The seams below, each a service with the core's default where one is safe | `Context.Service`, `Context.Reference` |
+| `effect-session-replay/conformance` | The suite a product runs against its own seams | Effect |
+| `effect-session-replay/testing` | A bucket in memory, a sample product's seams | Layers |
 
 ### The log, versioned
 
@@ -126,7 +126,7 @@ What the core reads off the request — the browser, the device, the country and
 
 ## Conformance
 
-`replay-core/conformance` runs the core's promises through a product's own Layers, in-process, and answers a list of
+`effect-session-replay/conformance` runs the core's promises through a product's own Layers, in-process, and answers a list of
 checks. A product runs it in its own tests. It proves that:
 
 - the product's gate never records a machine, a reader who asked not to be followed, or its own private screens,
@@ -146,9 +146,9 @@ none of them drew a visit. Three things stand against it now:
 
 - **Every player checks what it drew**, with its format's check (`drawn_problem`, `marks_drawn_problem`,
   `log_problem` and `drawn_or_problem`; one list of problems, `REPLAY_PROBLEMS`), and **tells its product**
-  (`tell_drawn`, `replay-core/health`) at its watch wire's `…/drawn`. The Worker keeps each report once (a visit, a
+  (`tell_drawn`, `effect-session-replay/health`) at its watch wire's `…/drawn`. The Worker keeps each report once (a visit, a
   player, a problem) under `drawn/`, logs it, and counts the last day at `…/health`.
-- **A probe plays a visit in every product every night** (`scripts/probe.mjs`, launchd `com.replay-core.probe`,
+- **A probe plays a visit in every product every night** (`scripts/probe.mjs`, launchd `com.effect-session-replay.probe`,
   04:20). It records with the product's production recorder, sends to production's door, reads its visit back,
   plays it in that format's player in Chromium (and in the product's own where one plays without a sign-in), reads
   the count, and pages a person when anything is wrong. Its browser's gate cookie says `probe`: the gate records it
@@ -165,7 +165,7 @@ none of them drew a visit. Three things stand against it now:
 ## How a product uses it
 
 ```
-replay-core/                github.com/turbotobias/replay-core (public, Apache-2.0)
+effect-session-replay/                github.com/turbotobias/effect-session-replay (public, Apache-2.0)
   package.json              one TS package; effect and @effect/ui as exact peer dependencies; subpath exports
   src/domain gate record api server player seams conformance testing
   products.json             every product on the core, and what each other one waits for
@@ -173,7 +173,7 @@ replay-core/                github.com/turbotobias/replay-core (public, Apache-2
   scripts/adopt.mjs release.mjs verify.mjs   CHANGES.md  DESIGN.md
 ```
 
-- **The pin:** `"replay-core": "github:turbotobias/replay-core#v0.1.0"`, the commit pinned in the lockfile. It ships
+- **The pin:** `"effect-session-replay": "github:turbotobias/effect-session-replay#v0.1.0"`, the commit pinned in the lockfile. It ships
   TS source with no build and no install script. Relative imports carry no extension, so a product's `tsc` checks it
   as its own source whether or not it allows `.ts` specifiers.
 - **Wiring a product** takes four parts:
@@ -184,7 +184,7 @@ replay-core/                github.com/turbotobias/replay-core (public, Apache-2
   3. the console mounts the `watch` group behind its own sign-in (`ReplayWatcher`), and draws the player's model with
      its own components and `ReplayWords`;
   4. a test runs conformance over the product's Layers, and `untouched` over its install (below).
-- **Upgrading** is `node ../replay-core/scripts/adopt.mjs 0.2.0 [product dir]`. It moves the pin, checks the product
+- **Upgrading** is `node ../effect-session-replay/scripts/adopt.mjs 0.2.0 [product dir]`. It moves the pin, checks the product
   is on the core's `effect` exactly, and on `@effect/ui` exactly where it uses it, prints
   `CHANGES.md` from the product's version to the new one, runs the product's conformance test, and checks the install
   is the release's (`verify.mjs`).
@@ -213,7 +213,7 @@ every product the same way, and no change made for one product can break another
   and deployed by that product's own rules (its gate, its deploy, its other sessions' order). A product whose pull
   request cannot merge says why in it, and stays on its tag until it can: it is never left on something untested.
 - **A product changes the core only through seams.** Its rules, words, storage and events are Layers in its own
-  files. Its own test runs `untouched` (`replay-core/untouched`), which fails when:
+  files. Its own test runs `untouched` (`effect-session-replay/untouched`), which fails when:
   - the pin is not a release's tag (a branch, a commit, a fork or a folder);
   - a patch, override or resolution names the core (package.json, the workspace root, `pnpm-workspace.yaml`,
     `patches/`);
@@ -238,7 +238,7 @@ Pace is the first product (v0.1.0). It keeps only its seams, in `apps/web`:
 - `worker/api/replay.ts`: the core's ingest routes behind its limiter (`REPLAY_LIMIT`), telling Yes of a visit
   begun, unless from Google's network (D419).
 - `worker/api/admin.ts`: the core's `watch` routes behind its admin gate, over its bucket (`REPLAYS`).
-- `test/replay-core.test.ts`: conformance over all of it.
+- `test/effect-session-replay.test.ts`: conformance over all of it.
 - The rest (`app/replay/{shape,log,trim}.ts`, `worker/replays.ts`, `app/admin/replay-log.ts`, the clock in
   `replay-said.ts`) re-exports the core under the names Pace's pages and tests already import.
 
@@ -268,7 +268,7 @@ Keawloon is the second product (v0.2.0), as chat-core's step 1 was. It keeps onl
 - `worker/replay-store.ts`: `sql_storage` over its D1 (`D1Client`), migrations/0105 the core's table to the letter.
 - `client/watch.ts`, `client/app-replay.ts`, `client/visit-thumbs.ts`: `player-dom`'s `dom_player` (rrweb's
   `Replayer` before v0.6.0) over its `censorer` and `censor_rules`.
-- `test/replay-core.test.ts`: conformance with `dom` and `sql`, and `untouched`.
+- `test/effect-session-replay.test.ts`: conformance with `dom` and `sql`, and `untouched`.
 
 Visits recorded before the move stay in R2 (`keawloon-visits`) and stay watchable until they age out (14 days,
 2026-12-19). Its staff's JSON endpoints and the iPhone app's (`/app/replay`, protocol v1) read both.
@@ -340,7 +340,7 @@ turbotobias.com keeps only its seams, in `apps/turbotobias`:
   `/admin/replays/:id/chunks/:seq` and behind Desk's key at `/api/yes/replays/:id(/chunks/:seq)`. Desk's list stays
   the site's.
 - `src/client/parts/player.ts`, `src/ui/owner/panel.ts`: the player's model drawn with its own parts.
-- `test/replay-core.test.ts`: `conformance_marks` over its routes and a D1 made from its migrations, and `untouched`.
+- `test/effect-session-replay.test.ts`: `conformance_marks` over its routes and a D1 made from its migrations, and `untouched`.
 
 ## Setyang: marks (v0.3.2)
 
@@ -361,7 +361,7 @@ the console or the admin. Its privacy notice says what is recorded and for how l
   (`REPLAYS`), and the console's sign-in in front of the watch wire; the list and a visit deleted are its console API.
 - `src/admin/visits.tsx`, `src/admin/visit-player.tsx`: the player's model drawn with its own parts, in Thai and
   English (`ReplayMarksWords` from its dictionaries).
-- `test/replay-core.test.ts`: `conformance_marks` through its whole router (a registry made from its migrations, a
+- `test/effect-session-replay.test.ts`: `conformance_marks` through its whole router (a registry made from its migrations, a
   bucket in memory), and `untouched`.
 
 ## A visit's story (v0.4.0)
@@ -370,7 +370,7 @@ The owner asked (2026-12-06) what would make a replay most useful to collect and
 guest saw; it does not say *where it went wrong*, and a console with a hundred visits has no way to find the ones that
 did. So every recorder now collects a visit's **story** beside its format, and every player puts it on its line.
 
-**What is collected** (`replay-core/story`, plain, no Schema), each a mark at its moment:
+**What is collected** (`effect-session-replay/story`, plain, no Schema), each a mark at its moment:
 
 | Mark | When | What it keeps |
 | --- | --- | --- |
@@ -379,7 +379,7 @@ did. So every recorder now collects a visit's **story** beside its format, and e
 | `rage` | 3 taps or more on one spot within a second | where |
 | `dead` | a tap on something that looks tappable (a link, a button, a pointer cursor) after which, for a second, nothing changed: no change to the page, no new page, no request, no scroll, no focus moved | where, the tag, a few words of the page's (never a field's, nor what the product masks) |
 | `load` | the page loaded | path, ms to its load event |
-| `step` | the product's own step (`say_step('deposit-asked')`, `replay-core/say`) | its name: the product's word, never a guest's |
+| `step` | the product's own step (`say_step('deposit-asked')`, `effect-session-replay/say`) | its name: the product's word, never a guest's |
 
 Another site's script, a browser extension, a request elsewhere, an aborted request and the recorder's own sends are
 never marks. At most 120 marks a page and the same error three times; past either a mark is only counted.
@@ -398,7 +398,7 @@ head (`ReplayHead.story`) for the log and rrweb, in the address (`MarksSummary.s
 says the whole visit so far. A product keeps it where its list is: the core's store has it on the head (Pace), a
 product with its own rows keeps it there (`ReplayVisits.kept`, `ReplayMarksVisits.kept`).
 
-**What a console makes of it** (`replay-core/story`'s model, and each player's reader: `story_of_log`, `story_of_dom`,
+**What a console makes of it** (`effect-session-replay/story`'s model, and each player's reader: `story_of_log`, `story_of_dom`,
 `story_of_marks`): the marks on the line in the player's own clock, each said in the console's words
 (`story_said`, `STORY_WORDS_EN`, the product's step names), `first_problem` and `next_problem` to skip to, and the
 list's filters (`TStoryFilter`: had a problem, an error, a request failed or slow, rage, a dead tap, reached a step,

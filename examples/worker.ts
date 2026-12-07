@@ -5,8 +5,8 @@
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import { HttpRouter, HttpServerRequest, type HttpServerResponse } from 'effect/http'
-import { ReplayForbidden, ReplayWatcher } from 'replay-core/api'
-import { ReplayGate, ReplayStorage, type TReplayBucket } from 'replay-core/seams'
+import { ReplayForbidden, ReplayWatcher } from 'effect-session-replay/api'
+import { ReplayGate, ReplayStorage, type TReplayBucket } from 'effect-session-replay/seams'
 import {
   Replays,
   chunk_route,
@@ -16,7 +16,7 @@ import {
   open_route,
   watch_chunk_route,
   watch_forget_route,
-} from 'replay-core/server'
+} from 'effect-session-replay/server'
 
 /** Who may watch: the console's own sign-in, in front of every watch route. */
 const signed_in = (key: string) =>

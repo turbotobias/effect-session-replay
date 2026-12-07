@@ -28,7 +28,7 @@ import { build } from 'esbuild'
 const CORE = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const DOCS = join(CORE, 'docs')
 const ENGINES = join(homedir(), '.cache', 'pace', 'playwright')
-const TITLE = 'replay-core film'
+const TITLE = 'effect-session-replay film'
 const W = 1280
 const H = 720
 

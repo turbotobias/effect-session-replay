@@ -123,7 +123,7 @@ const Visit = Schema.Struct({
 export type TVisit = typeof Visit.Type
 
 /** Where the tab keeps its visit (`sessionStorage`), when the product names nowhere else. */
-export const VISIT_KEY = 'replay-core-visit'
+export const VISIT_KEY = 'effect-session-replay-visit'
 const decode_visit = Schema.decodeUnknownOption(Schema.fromJsonString(Visit))
 const encode_visit = Schema.encodeSync(Schema.fromJsonString(Visit))
 

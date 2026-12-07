@@ -2,7 +2,7 @@
  * A visit's story (v0.4.0): what happened in it that says how it went, beside what the format
  * records of the page itself — our own script errors, a request that failed or was slow, taps on
  * one spot over and over (rage), a tap on something that looked as if it would do something and
- * did not (dead), each page's load time, and the product's own steps (`replay-core/say`).
+ * did not (dead), each page's load time, and the product's own steps (`effect-session-replay/say`).
  *
  * One mark is the same in every format; each format keeps it its own way (`./format.ts`): an rrweb
  * custom event (`story`), a `Story` sample beside Effect UI's log, the `tt1` marks' own kinds. A

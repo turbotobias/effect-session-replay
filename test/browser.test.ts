@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest'
 /**
  * What a guest's browser loads stays small: the DOM recorder and player, and the seams a page
  * provides, never reach `effect/Schema` at run time (about 42 KB a product would ship to every
- * visitor; v0.3.0's marks seams brought it into Keawloon's recorder through `replay-core/seams`).
+ * visitor; v0.3.0's marks seams brought it into Keawloon's recorder through `effect-session-replay/seams`).
  * A type-only import costs nothing and is allowed. Read from the source, as a bundler follows it.
  */
 

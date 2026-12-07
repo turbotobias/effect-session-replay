@@ -46,7 +46,7 @@ export const LOG_FORMAT = 'eui-log'
 
 /**
  * A replay recorded as rrweb's events, by a page that is not an Effect UI app
- * (`../record-dom`, replay-core v0.2.0): each chunk is a JSON array of them.
+ * (`../record-dom`, effect-session-replay v0.2.0): each chunk is a JSON array of them.
  * A head without a format is one too: Pace's recorder before 2026-12-05.
  */
 export const RRWEB_FORMAT = 'rrweb'
@@ -60,7 +60,7 @@ export const BUILD_KEPT = 40
 
 /**
  * The header the head travels in: the core's, whatever the product. Pace's
- * tabs sent `x-pace-replay` until replay-core v0.1.0.
+ * tabs sent `x-pace-replay` until effect-session-replay v0.1.0.
  */
 export const HEAD_HEADER = 'x-replay-head'
 

@@ -7,7 +7,7 @@
  * 1. refuses unless the core is on `main`, clean, level with origin, and CHANGES.md has a
  *    `## v<x.y.z>` section above every older one;
  * 2. sets package.json's version, writes MANIFEST.json (the hash of every file a product runs:
- *    what `replay-core/untouched` compares an installed copy with) and commits them as the
+ *    what `effect-session-replay/untouched` compares an installed copy with) and commits them as the
  *    release's commit;
  * 3. the core's own types and tests;
  * 4. pushes that commit as the branch `release-candidate`, never main, so no product can pin it
@@ -155,7 +155,7 @@ if (only !== undefined) {
 
 // 5. Released.
 sh('git push -q origin HEAD:main')
-sh(`git tag -a v${version} -m "replay-core v${version}: every product green on it (${results.map((r) => r.name).join(', ')})"`)
+sh(`git tag -a v${version} -m "effect-session-replay v${version}: every product green on it (${results.map((r) => r.name).join(', ')})"`)
 sh(`git push -q origin v${version}`)
 say(`\nReleased v${version} (${commit.slice(0, 7)}). Now one pull request in each product, by its own routine:`)
-for (const product of products) say(`  ${product.name}: node ../replay-core/scripts/adopt.mjs ${version} . --test "${product.test}"`)
+for (const product of products) say(`  ${product.name}: node ../effect-session-replay/scripts/adopt.mjs ${version} . --test "${product.test}"`)
