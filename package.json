@@ -56,7 +56,7 @@
     "./health": "./src/health/index.ts"
   },
   "scripts": {
-    "check": "tsrs --noEmit -p tsconfig.json && tsrs --noEmit -p tsconfig.worker.json",
+    "check": "tsrs --noEmit -p tsconfig.json && tsrs --noEmit -p tsconfig.worker.json && node scripts/effect-lint.mjs",
     "test": "vitest run",
     "build": "node scripts/build.mjs"
   },
