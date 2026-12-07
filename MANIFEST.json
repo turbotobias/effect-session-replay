@@ -1,5 +1,5 @@
 {
-  "version": "0.8.1",
+  "version": "0.8.2",
   "files": {
     "src/api/index.ts": "433fd0ad14123baf41b103bfad8b4c3847de7aeb1ab96482c99e7e33bca75fef",
     "src/browser/index.ts": "0ecb33b6d8f141fe46323696640787550de8726ed78b9affcdb9d40b6840aaa0",
