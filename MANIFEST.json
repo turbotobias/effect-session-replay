@@ -1,10 +1,10 @@
 {
-  "version": "0.8.0",
+  "version": "0.8.1",
   "files": {
     "src/api/index.ts": "433fd0ad14123baf41b103bfad8b4c3847de7aeb1ab96482c99e7e33bca75fef",
     "src/browser/index.ts": "0ecb33b6d8f141fe46323696640787550de8726ed78b9affcdb9d40b6840aaa0",
     "src/conformance/index.ts": "357a64ac3d9e41669c5dcc1179ec46c86b188e795c8a1ee236f705e6628b2e4a",
-    "src/conformance/untouched.ts": "c7f36f8de51e070d673d673aced0cde5899c797a5f6ffc82940851d3864925ef",
+    "src/conformance/untouched.ts": "a8e57456cf43f50f1f8d2b4226debebd2475cdce225c368a0269cf8a71e2c0d8",
     "src/conformance-marks/index.ts": "ba7c9dd77217a56f567d552d3763da583aec149282c7789df26ec6a8c9ca0467",
     "src/domain/dom.ts": "e8f6f4a31f9e25e1af3267f8c44ca1538a917c34583b0703db169aac23a9ac44",
     "src/domain/drawn.ts": "03c1a8b003cf9ff1fb48e214ca6eb5e26a32d3633417f89763393a6b1eeffb85",
@@ -52,7 +52,7 @@
     "src/testing/index.ts": "1b044d854cf7baca854fcbcceafe1f271cce7eaf9130715b4445eeafb4800fa4",
     "src/testing/marks.ts": "8ab69950da53b64a691c975d0fca63ea4500521e23c7f661c92693a0a0c6a3bd",
     "src/testing/sample.ts": "25a84ea9490d7c60f8654974a955dd863fe1cb37cb1e1889a67b1cc4941f6523",
-    "src/viewer/index.ts": "ed9d7c5af40a5cc2b1adb544dff7a29db542fe09b3950448b412a9f95df4def4",
+    "src/viewer/index.ts": "afcd96cfe34d1a1dc280fe6b09e28ad60a9c12eb42521ba11ede89ff92d482c1",
     "src/vite/index.d.ts": "5d02a2b060ced99180c12ae517be81130933d8d379492875df731baa89f60b0f",
     "src/vite/index.js": "914d841f0ea2017dbb2ff85d6fa316423f36b0ea9fe8096bd3e1640f2d5aed7f",
     "dist/chunk-3WIDNSVQ.js": "995736c16bc64a8a9b38845588f768724c74b4dc488450d620a32f03cd95398d",
