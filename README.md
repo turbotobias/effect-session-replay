@@ -18,7 +18,7 @@ the other as it happens. All of it runs in your browser.
 | 🗄️ **Your storage** | A folder, Cloudflare R2, or anything with `put`, `get`, `list` and `delete`. No vendor |
 | 🔒 **Private by default** | Typing is masked. Bots, Do Not Track and Global Privacy Control are never recorded |
 | 🐞 **Bugs come marked** | Errors, failed requests and rage taps sit on the timeline. Click one to jump to it |
-| 🪶 **Light** | 23.3 kB at page load; the recorder (10.7 kB) loads only for visitors who are recorded |
+| ⚖️ **Cost on the label** | 23.3 kB at page load, and the recorder (10.7 kB) only for visitors who are recorded. Every example below shows what it costs |
 
 ```mermaid
 flowchart LR
@@ -30,64 +30,73 @@ flowchart LR
 ## Install
 
 ```bash
-npm i github:turbotobias/effect-session-replay#v0.8.1 effect@4.1
+npm i github:turbotobias/effect-session-replay#v0.8.2 effect@4.1
 ```
 
 ## Set it up with an agent
 
-Paste this into Claude Code, Cursor or any coding agent:
+Paste this one line into Claude Code, Cursor or any coding agent:
 
 ```text
-Add session replay to this app with effect-session-replay (https://github.com/turbotobias/effect-session-replay).
-1. Install github:turbotobias/effect-session-replay#v0.8.1 and effect 4.1 (if missing) with the project's package manager.
-2. In the browser entry, once at startup: if the app uses Effect, Effect.runFork(recording({ tags })) from
-   'effect-session-replay'; otherwise record({ tags }). tags = { user: <signed-in user id> } when there is one.
-3. On the server, mount the routes at /api:
-   - Effect HttpRouter: add routes({ bucket, watch }) from 'effect-session-replay/handler' as a layer.
-   - Workers, Bun, Deno, Hono: in fetch, first `const answer = await handler({ bucket, watch })(request)`; if it is
-     undefined, fall through to the app.
-   - Node, Express, Connect: app.use(middleware({ bucket: folder_bucket('.replays'), watch })) from 'effect-session-replay/node'.
-   bucket: the R2 binding on Cloudflare, else folder_bucket. watch(request) returns true only for the app's admins,
-   through the app's own auth. Add .replays/ to .gitignore if a folder is used.
-4. Add an admin-only page that calls viewer(element, { headers }) from 'effect-session-replay/viewer'.
-5. In a Vite project, also add sessionReplay() from 'effect-session-replay/vite' to the plugins.
-6. Privacy: add data-replay-block to payment and identity fields, data-replay-mask to text with personal data, and
-   private: /^\/(account|checkout)/ (adapt) for pages that must never be recorded.
-7. Run the app, click around, open the viewer and play the visit. Change nothing else.
+Add session replay to this app by following https://raw.githubusercontent.com/turbotobias/effect-session-replay/v0.8.2/docs/setup.md
 ```
+
+The steps it follows are in [docs/setup.md](docs/setup.md).
 
 ## With Effect
 
-**1 · Record**, in the tab:
+**1 · Record**, in the tab
 
 ```ts
 import { Effect } from 'effect'
 import { recording } from 'effect-session-replay'
 
 Effect.runFork(recording({ tags: { user: user.id } }))
+
+// ⚖️ on a mid phone
+//    load      +5 kB over your Effect app, +10.7 kB once recorded
+//    start     23 ms
+//    CPU       138 ms per minute of use
+//    memory    +0.8 MB
+//    network   19.4 kB per minute
 ```
 
-<sub>⚖️ **+5 kB** at load over your Effect app · **+10.7 kB** once recorded · **23 ms** to start · **138 ms** CPU per minute of use · **+0.8 MB** memory · **19.4 kB** sent per minute</sub>
-
-**2 · Keep**, on your server: the routes as a layer of your `HttpRouter`.
+**2 · Keep**, on your server, as a layer of your `HttpRouter`
 
 ```ts
+import { Layer } from 'effect'
+import { HttpRouter } from 'effect/http'
 import { routes } from 'effect-session-replay/handler'
 
-HttpRouter.serve(Layer.mergeAll(AppRoutes, routes({ bucket: env.REPLAYS, watch: is_admin })))
+const ReplayRoutes = routes({
+  bucket: env.REPLAYS, // an R2 binding, folder_bucket(dir), or your own
+  watch: is_admin,     // (request) => boolean: who may play visits
+})
+
+HttpRouter.serve(Layer.mergeAll(AppRoutes, ReplayRoutes))
+
+// ⚖️ in Node, counting Effect's own load
+//    start     183 ms
+//    memory    +13.7 MB
+//    CPU       0.39 ms per chunk kept
 ```
 
-<sub>⚖️ **183 ms** to start · **+13.7 MB** memory, Effect's own included · **0.39 ms** CPU per chunk kept</sub>
-
-**3 · Watch**, on an admin page:
+**3 · Watch**, on an admin page
 
 ```ts
 import { viewer } from 'effect-session-replay/viewer'
 
-viewer(document.querySelector('#replays')!, { headers: { authorization: `Bearer ${token}` } })
-```
+viewer(document.querySelector('#replays')!, {
+  headers: { authorization: `Bearer ${token}` }, // what watch() reads
+})
 
-<sub>⚖️ **33.5 kB** (**+14.6 kB** over your Effect app) · lists in **27 ms** · opens a visit in **17 ms** · **9.7 ms** CPU per second of play · **+2.3 MB** memory</sub>
+// ⚖️ on a mid phone
+//    load      33.5 kB, +14.6 kB over your Effect app
+//    list      27 ms
+//    open      17 ms per visit
+//    CPU       9.7 ms per second of play
+//    memory    +2.3 MB
+```
 
 `effect` is a peer, so the core runs on your app's copy: one runtime. Every decision underneath is a service you can
 replace: the gate, the storage, the words, the console. Errors are `Schema.TaggedError`s with their HTTP status. The
@@ -99,47 +108,73 @@ seams, the full wiring and the typed errors: [docs/effect.md](docs/effect.md).
 
 The same three pieces as plain functions. `effect` still installs as a dependency, and its code is bundled in.
 
-**Vite, in dev:** one plugin records every page and plays the visits at **`/__session-replay/`**.
+**Vite**, in dev: records every page and plays the visits at **`/__session-replay/`**
 
 ```ts
 // vite.config.ts
+import { defineConfig } from 'vite'
 import sessionReplay from 'effect-session-replay/vite'
 
-export default defineConfig({ plugins: [sessionReplay()] })
+export default defineConfig({
+  plugins: [sessionReplay()],
+})
+
+// ⚖️ dev only
+//    first page  +93 ms, once, while Vite pre-bundles the recorder
+//    build       0 kB, unless you set endpoint
 ```
 
-<sub>⚖️ dev only: the first page **+93 ms**, once, while Vite pre-bundles the recorder · a build adds **0 kB** unless you name an `endpoint`</sub>
-
-**1 · Record**, in the tab:
+**1 · Record**, in the tab
 
 ```ts
 import { record } from 'effect-session-replay'
 
-record({ tags: { user: user.id } })
+const stop = record({ tags: { user: user.id } })
+
+// ⚖️ on a mid phone
+//    load      23.3 kB, +10.7 kB once recorded
+//    start     23 ms
+//    CPU       138 ms per minute of use
+//    memory    +0.8 MB
+//    network   19.4 kB per minute
 ```
 
-<sub>⚖️ **23.3 kB** at load · **+10.7 kB** once recorded · **23 ms** to start · **138 ms** CPU per minute of use · **+0.8 MB** memory · **19.4 kB** sent per minute</sub>
-
-**2 · Keep**, on your server. Node with Express, Connect or `node:http`, in a folder:
+**2 · Keep**, on Node: Express, Connect or `node:http`, in a folder
 
 ```ts
 import { folder_bucket, middleware } from 'effect-session-replay/node'
 
-app.use(middleware({ bucket: folder_bucket('.replays'), watch: is_admin }))
+app.use(
+  middleware({
+    bucket: folder_bucket('.replays'),
+    watch: is_admin,
+  }),
+)
+
+// ⚖️ in Node, counting Effect's own load
+//    start     121 ms
+//    memory    +14.2 MB
+//    CPU       1.27 ms per chunk written to disk
 ```
 
-<sub>⚖️ **121 ms** to start · **+14.2 MB** memory, Effect's own included · **1.27 ms** CPU per chunk written to disk</sub>
-
-Cloudflare Workers, Bun or Deno, as a `fetch` handler (here over R2):
+…or on Cloudflare Workers, Bun or Deno, as a `fetch` handler (R2 here)
 
 ```ts
+import { env } from 'cloudflare:workers'
 import { handler } from 'effect-session-replay/handler'
 
 const replay = handler({ bucket: env.REPLAYS, watch: is_admin })
-export default { fetch: async (request: Request) => (await replay(request)) ?? app.fetch(request) }
-```
 
-<sub>⚖️ **+119.3 kB** in your Worker · **183 ms** to start · **+13.7 MB** memory, Effect's own included · **0.39 ms** CPU per chunk kept</sub>
+export default {
+  fetch: async (request: Request) => (await replay(request)) ?? app.fetch(request),
+}
+
+// ⚖️ counting Effect's own load
+//    bundle    +119.3 kB in your Worker
+//    start     183 ms, in Node
+//    memory    +13.7 MB
+//    CPU       0.39 ms per chunk kept
+```
 
 **3 · Watch**: `viewer()` as above. It needs no Effect of yours.
 
@@ -220,6 +255,10 @@ visit is about 70 kB (25–210 kB in production) in about 44 writes, so R2's fre
 
 - **Next to LogRocket or FullStory**: the replay and its marked bugs, on your storage; no heatmaps, funnels or
   analytics. Keep PostHog or Sentry for those, and tag a visit with their id (`tags: { trace }`) to go between them.
+- **Imports**: one entry for each place code runs: `effect-session-replay` (the tab), `/handler` (any server), `/node`,
+  `/viewer`, `/vite`. A tab never loads server code. Import Effect in your app as its docs do
+  (`import { Effect, Layer } from 'effect'`); your bundler drops what you don't use. The core itself imports
+  `effect/Effect` and the like, so Node and Vitest load only the modules it uses.
 - **Needs** `effect` 4.1. Any `4.1.x` installs; each release is tested on one (`4.1.5` now). Shadow DOM is not recorded yet.
 - **Checks itself**: a replay that comes out blank says so, and tells your server.
 - [CHANGES.md](CHANGES.md) · [DESIGN.md](DESIGN.md) · [docs/effect.md](docs/effect.md) · Apache-2.0

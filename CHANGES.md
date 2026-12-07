@@ -3,6 +3,19 @@
 Every change to the core gets a line here (DESIGN.md, "Rules for anyone changing the core"). The log only grows: a console on a newer
 core reads a visit an older one recorded. `adopt.mjs` prints what lies between a product's pin and the new one.
 
+## v0.8.2 — 2026-12-07 · tsrs, and the README's code laid out
+
+The owner, 2026-12-07: the cost lines read clunky; better code formatting and design; the imports as Effect would
+have them; tsrs, which every repo must use; a one-line prompt for an agent; "Light" said only as a measure.
+
+
+- **Types are checked by tsrs**, TypeScript 7.1's Rust port (`pnpm check`), as in Pace and turbotobias.
+- **The README's snippets** are each a file in `examples/readme/`, type-checked as shown, every import
+  included; `examples/one-line.ts` is gone. Each snippet's cost is a comment at its end, one figure a line.
+- **`docs/setup.md`**: the steps a coding agent follows, which the README's one-line prompt points to.
+
+A product must: nothing.
+
 ## v0.8.1 — 2026-12-07 · A live demo, a viewer that follows a visit, and the README by Effect first
 
 The owner, 2026-12-07: Effect first in the README, the options grouped, the cost of every example, a prompt to set it up
