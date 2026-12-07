@@ -56,7 +56,7 @@
     "./health": "./src/health/index.ts"
   },
   "scripts": {
-    "check": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.worker.json",
+    "check": "tsrs --noEmit -p tsconfig.json && tsrs --noEmit -p tsconfig.worker.json",
     "test": "vitest run",
     "build": "node scripts/build.mjs"
   },
@@ -82,6 +82,7 @@
     "effect": "4.1.5",
     "esbuild": "0.28.2",
     "playwright-core": "1.63.0",
+    "tsrs": "7.1.0-beta.tsrs5",
     "typescript": "7.0.2",
     "vite": "8.4.0",
     "vitest": "5.0.5"
