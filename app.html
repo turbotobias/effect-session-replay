@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Bistro</title>
+    <style>
+      :root { color-scheme: light; font: 16px/1.45 system-ui, -apple-system, sans-serif; color: #1c1917; background: #fafaf9; }
+      body { margin: 0; padding: 24px 16px; }
+      .card { max-width: 420px; margin: 0 auto; background: #fff; border: 1px solid #e7e5e4; border-radius: 16px; padding: 22px; box-shadow: 0 8px 30px rgb(0 0 0 / 6%); }
+      h1 { font-size: 22px; margin: 0 0 4px; }
+      .sub { color: #78716c; margin: 0 0 18px; font-size: 14px; }
+      label { display: block; font-size: 13px; color: #57534e; margin: 12px 0 4px; }
+      input { width: 100%; box-sizing: border-box; padding: 10px 12px; border: 1px solid #d6d3d1; border-radius: 10px; font: inherit; }
+      input:focus { outline: 2px solid #ea580c; border-color: transparent; }
+      .row { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
+      .row output { min-width: 28px; text-align: center; font-weight: 700; font-size: 18px; }
+      button { font: inherit; cursor: pointer; border-radius: 10px; border: 1px solid #d6d3d1; background: #fff; padding: 8px 14px; }
+      .round { width: 38px; height: 38px; padding: 0; border-radius: 19px; font-size: 20px; }
+      .time[aria-pressed='true'] { background: #1c1917; color: #fff; border-color: #1c1917; }
+      .primary { width: 100%; margin-top: 18px; padding: 13px; background: #ea580c; color: #fff; border: 0; font-weight: 700; font-size: 16px; }
+      .primary:disabled { opacity: 0.6; cursor: progress; }
+      .ghost { width: 100%; margin-top: 8px; color: #78716c; border-style: dashed; }
+      .blocked { margin-top: 12px; }
+      #said { min-height: 1.4em; font-size: 14px; color: #b91c1c; margin: 12px 0 0; }
+      nav { margin-top: 16px; font-size: 14px; display: flex; gap: 14px; }
+      nav a { color: #ea580c; }
+      .dish { display: flex; justify-content: space-between; padding: 10px 0; border-bottom: 1px solid #f5f5f4; }
+      #not { max-width: 420px; margin: 0 auto 12px; padding: 12px 14px; border-radius: 12px; background: #fef3c7; font-size: 14px; display: flex; gap: 10px; align-items: center; }
+      #not[hidden] { display: none; }
+    </style>
+  </head>
+  <body>
+    <div id="not" hidden><span></span><button type="button">Record me here</button></div>
+    <main class="card">
+      <section id="booking">
+        <h1>Bistro Lumen</h1>
+        <p class="sub">A table for tonight</p>
+        <label for="name">Name</label>
+        <input id="name" autocomplete="off" placeholder="Ada Lovelace" />
+        <label for="email">Email</label>
+        <input id="email" type="email" autocomplete="off" placeholder="ada@example.com" />
+        <label>Guests</label>
+        <div class="row">
+          <button id="less" class="round" type="button" aria-label="Fewer">−</button>
+          <output id="seats">2</output>
+          <button id="more" class="round" type="button" aria-label="More">+</button>
+        </div>
+        <label>Time</label>
+        <div class="row">
+          <button class="time" type="button">18:00</button>
+          <button class="time" type="button" aria-pressed="true">19:30</button>
+          <button class="time" type="button">21:00</button>
+        </div>
+        <div class="blocked" data-replay-block>
+          <label for="card">Card (left out of the replay)</label>
+          <input id="card" autocomplete="off" placeholder="4242 4242 4242 4242" />
+        </div>
+        <button id="book" class="primary" type="button">Book</button>
+        <button id="broken" class="ghost" type="button">A broken button</button>
+        <p id="said" role="status"></p>
+      </section>
+      <section id="menu" hidden>
+        <h1>Tonight’s menu</h1>
+        <p class="sub">Three courses</p>
+        <div class="dish"><span>Burnt leek, hazelnut</span><b>14</b></div>
+        <div class="dish"><span>Cod, brown butter, capers</span><b>29</b></div>
+        <div class="dish"><span>Plum tart, crème fraîche</span><b>11</b></div>
+      </section>
+      <nav><a href="?">Book</a><a href="?page=menu">Menu</a></nav>
+    </main>
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>
