@@ -422,6 +422,11 @@ nothing a product relies on moves. Two rules keep them honest:
 - **Node runs them as they are.** `dist/` is `handler` and `node` built by esbuild, committed, and checked against
   `src/` by a test; the `node` export condition points at it. Everything else is read as TypeScript, as before.
 
+**The demo and the costs (v0.8.1).** `demo/` is the README's first link: the library's own recorder, server and viewer
+in one page, the server being `handler` in a service worker over the Cache API, so it is a static site (GitHub Pages,
+the `gh-pages` branch, `node scripts/demo.mjs --publish`). `scripts/cost.mjs` measures what each README example costs;
+the README's numbers are its output, measured again when a change could move them.
+
 ## Rules for anyone changing the core
 
 - **Nothing of a product lives in the core.** If something is needed, add a seam.

@@ -143,7 +143,7 @@ beforeAll(async () => {
   await writeFile(join(project, 'index.html'), PAGE)
   await writeFile(join(project, 'package.json'), '{ "name": "shop", "type": "module", "private": true }')
   if (process.env['PLAYWRIGHT_BROWSERS_PATH'] === undefined && existsSync(MAC_ENGINES)) process.env['PLAYWRIGHT_BROWSERS_PATH'] = MAC_ENGINES
-  const executablePath = process.env['REPLAY_CORE_CHROMIUM']
+  const executablePath = process.env['EFFECT_SESSION_REPLAY_CHROMIUM']
   const { chromium } = await import('playwright-core')
   browser = await chromium.launch({
     ...(executablePath === undefined ? {} : { executablePath }),

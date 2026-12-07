@@ -141,7 +141,7 @@ const PLAYERS = bundled.outputFiles[0]?.text ?? ''
 if (process.env['PLAYWRIGHT_BROWSERS_PATH'] === undefined && existsSync(ENGINES)) process.env['PLAYWRIGHT_BROWSERS_PATH'] = ENGINES
 // Playwright reads where its engines are as it loads: after the path is set.
 const { chromium } = await import('playwright-core')
-const browser = await chromium.launch(process.env['REPLAY_CORE_CHROMIUM'] === undefined ? {} : { executablePath: process.env['REPLAY_CORE_CHROMIUM'] })
+const browser = await chromium.launch(process.env['EFFECT_SESSION_REPLAY_CHROMIUM'] === undefined ? {} : { executablePath: process.env['EFFECT_SESSION_REPLAY_CHROMIUM'] })
 
 /** The probe's own pages, served at the product's origin. */
 const PLAY_PAGE = '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>replay probe</title></head><body></body></html>'

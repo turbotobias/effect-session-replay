@@ -11,7 +11,7 @@
  * - **the pin** is a tag, `github:turbotobias/effect-session-replay#v<x.y.z>`: not a
  *   branch, a commit, a fork or a folder. A release's own check
  *   (`scripts/release.mjs`) pins the candidate's commit and says so in
- *   `REPLAY_CORE_CANDIDATE`, the one other pin allowed;
+ *   `EFFECT_SESSION_REPLAY_CANDIDATE`, the one other pin allowed;
  * - **no other way in**: no patch, override or resolution names the core, in
  *   the package, the workspace root or `pnpm-workspace.yaml`, and no file
  *   under `patches/` is the core's;
@@ -55,7 +55,7 @@ export class ErrorUntouched extends Schema.TaggedError<ErrorUntouched>()('ErrorU
 export interface TUntouched {
   /** The product's package that depends on `effect-session-replay` (Pace: `apps/web`). */
   readonly package_dir: string
-  /** The commit a release's check pins: `REPLAY_CORE_CANDIDATE` by default. */
+  /** The commit a release's check pins: `EFFECT_SESSION_REPLAY_CANDIDATE` by default. */
   readonly candidate?: string | undefined
 }
 
@@ -162,7 +162,7 @@ export const untouched_problems = (options: TUntouched): Array<string> => {
   const problems: Array<string> = []
   const package_dir = options.package_dir
   const root = root_of(package_dir)
-  const candidate = options.candidate ?? process.env['REPLAY_CORE_CANDIDATE']
+  const candidate = options.candidate ?? process.env['EFFECT_SESSION_REPLAY_CANDIDATE']
   const own: unknown = JSON.parse(read(join(package_dir, 'package.json')))
 
   // The pin.

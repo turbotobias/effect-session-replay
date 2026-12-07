@@ -45,6 +45,8 @@ export type TViewerOptions = {
    * carries. On by default; off for a page whose router owns the hash.
    */
   readonly link?: boolean
+  /** The list of visits beside the player: on by default; off for a small embed that shows one visit (`follow`). */
+  readonly list?: boolean
 }
 
 /** The visit a link names, from the address's hash. */
@@ -59,6 +61,12 @@ export type TViewer = {
   readonly refresh: () => Promise<void>
   /** Open one visit by its name. */
   readonly open: (name: string) => Promise<void>
+  /**
+   * Watch a visit as it happens: the one named, or the newest (waiting for a first one when there is
+   * none yet). What the tab sends is added as it lands, and it plays {@link FOLLOW_LAG_MS} behind,
+   * so it plays smoothly. Play, the range or a moment leave the live edge; **Live** goes back to it.
+   */
+  readonly follow: (name?: string) => Promise<void>
   readonly destroy: () => void
 }
 
@@ -75,6 +83,10 @@ const CHECK_MS = 2_500
 
 /** How many chunks are asked for at once. */
 const AT_ONCE = 4
+/** How often a followed visit asks for what it has not got. */
+const FOLLOW_MS = 1_500
+/** How far behind a followed visit plays: more than a chunk's wait in the tab (2.5 s) and an ask. */
+export const FOLLOW_LAG_MS = 4_500
 
 /* ── What it asks ────────────────────────────────────────────────────────── */
 
@@ -102,10 +114,11 @@ const asked = (options: TViewerOptions) => {
     list: Effect.fn('replay.viewer.list')(function* (problems: boolean) {
       return yield* json<TReplayList>(problems ? '?story=problem' : '')
     }),
-    open: Effect.fn('replay.viewer.open')(function* (name: string) {
+    open: Effect.fn('replay.viewer.open')(function* (name: string, have: ReadonlySet<number> = new Set()) {
       const opened = yield* json<TReplayOpened>(`/${encodeURIComponent(name)}`)
+      const fresh = opened.chunks.filter((seq) => !have.has(seq))
       const chunks = yield* Effect.forEach(
-        opened.chunks,
+        fresh,
         (seq) =>
           answer(`/${encodeURIComponent(name)}/${seq}`).pipe(
             Effect.flatMap((response) =>
@@ -118,7 +131,7 @@ const asked = (options: TViewerOptions) => {
         { concurrency: AT_ONCE },
       )
       const events = chunks.flat().toSorted((a, b) => a.timestamp - b.timestamp)
-      return { replay: opened.replay, events }
+      return { replay: opened.replay, events, chunks: fresh }
     }),
     forget: (name: string) => answer(`/${encodeURIComponent(name)}/forget`, { method: 'POST' }),
     drawn: (name: string, problem: string) =>
@@ -170,6 +183,11 @@ const STYLE = `
 @media (prefers-color-scheme: dark) { :host { --bg: #0b0b0c; --fg: #f4f4f5; --muted: #a1a1aa; --line: #27272a; --soft: #18181b; --accent: #60a5fa; --bad: #f87171; } }
 * { box-sizing: border-box; }
 .app { display: grid; grid-template-columns: 300px 1fr; height: 100%; }
+.app.solo { grid-template-columns: 1fr; grid-template-rows: 1fr; }
+.app.solo .side { display: none; }
+.live { display: none; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); cursor: pointer; font-size: 12px; font-weight: 600; }
+.live.on { display: inline-block; }
+.live[aria-pressed=true] { color: var(--bad); border-color: var(--bad); }
 @media (max-width: 760px) { .app { grid-template-columns: 1fr; grid-template-rows: 40% 60%; } }
 .side { display: flex; flex-direction: column; border-right: 1px solid var(--line); min-height: 0; }
 .top { display: flex; gap: 8px; align-items: center; padding: 10px 12px; border-bottom: 1px solid var(--line); }
@@ -236,14 +254,15 @@ export const viewer = (root: HTMLElement, options: TViewerOptions = {}): TViewer
   const time = el('span', { class: 'time' }, '0:00 / 0:00')
   const speed = el('select', { 'aria-label': 'Speed' }, el('option', { value: '1' }, '1×'), el('option', { value: '2' }, '2×'), el('option', { value: '4' }, '4×'))
   const forget = el('button', { class: 'small', type: 'button', title: 'Delete this visit for good' }, 'Forget')
-  const bar = el('div', { class: 'bar' }, play, track, time, speed, forget)
+  const live = el('button', { class: 'live', type: 'button', 'aria-pressed': 'false', title: 'Play as it happens' }, '● Live')
+  const bar = el('div', { class: 'bar' }, play, live, track, time, speed, forget)
   const story = el('div', { class: 'story' })
   const stage = el('div', { class: 'stage' }, screen, bar, story)
   shadow.replaceChildren(
     el('style', {}, STYLE),
     el(
       'div',
-      { class: 'app' },
+      { class: options.list === false ? 'app solo' : 'app' },
       el('div', { class: 'side' }, el('div', { class: 'top' }, el('b', {}, 'Replays'), count, el('label', { class: 'muted' }, problems_only, ' problems'), again), find, list),
       stage,
     ),
@@ -253,9 +272,19 @@ export const viewer = (root: HTMLElement, options: TViewerOptions = {}): TViewer
   let opened: string | undefined
   let ticking = 0
   let checking = 0
+  let following = 0
+  /** At the live edge of a followed visit, playing as it happens. */
+  let at_edge = false
+  /** The newest moment a followed visit holds, and how it goes back to it. */
+  let to_edge: (() => void) | undefined
   const stop_player = () => {
     window.clearInterval(ticking)
     window.clearTimeout(checking)
+    window.clearInterval(following)
+    following = 0
+    at_edge = false
+    to_edge = undefined
+    live.classList.remove('on')
     player?.destroy()
     player = undefined
   }
@@ -273,6 +302,7 @@ export const viewer = (root: HTMLElement, options: TViewerOptions = {}): TViewer
     time.textContent = `${clock(at)} / ${clock(total)}`
     play.textContent = player.playing() ? '❚❚' : '▶'
     play.setAttribute('aria-label', player.playing() ? 'Pause' : 'Play')
+    live.setAttribute('aria-pressed', String(at_edge))
   }
 
   const draw_story = (moments: ReadonlyArray<TStoryMoment>, total: number) => {
@@ -291,6 +321,7 @@ export const viewer = (root: HTMLElement, options: TViewerOptions = {}): TViewer
           el('span', { class: 'what' }, story_said(moment.mark)),
         )
         row.addEventListener('click', () => {
+          at_edge = false
           player?.play(Math.max(0, moment.at - 1_500))
           tick()
         })
@@ -299,7 +330,7 @@ export const viewer = (root: HTMLElement, options: TViewerOptions = {}): TViewer
     )
   }
 
-  const open = async (name: string) => {
+  const open = async (name: string, follows = false) => {
     const row = list.querySelector<HTMLElement>(`[data-name="${CSS.escape(name)}"]`)
     row?.setAttribute('aria-busy', 'true')
     stop_player()
@@ -317,8 +348,9 @@ export const viewer = (root: HTMLElement, options: TViewerOptions = {}): TViewer
       screen.replaceChildren(el('div', { class: 'empty' }, 'This visit could not be read.'))
       return
     }
-    const events = exit.value.events.map(censorer())
-    if (events.length === 0) {
+    const censor = censorer()
+    const events = exit.value.events.map(censor)
+    if (events.length === 0 && !follows) {
       screen.replaceChildren(el('div', { class: 'empty' }, 'Nothing of this visit was kept.'))
       return
     }
@@ -329,7 +361,31 @@ export const viewer = (root: HTMLElement, options: TViewerOptions = {}): TViewer
     made.on('resize', ({ width, height }) => fit(box, width, height))
     made.speed(Number(speed.value))
     draw_story(story_of_dom(events), made.total())
-    made.play(0)
+    if (follows) {
+      const all = [...events]
+      const have = new Set(exit.value.chunks)
+      const newest = () => all.reduce((latest, event) => Math.max(latest, event.timestamp), 0)
+      to_edge = () => {
+        at_edge = true
+        made.live(Math.max(newest() - FOLLOW_LAG_MS, all[0]?.timestamp ?? 0))
+      }
+      to_edge()
+      live.classList.add('on')
+      let asking = false
+      following = window.setInterval(() => {
+        if (asking || player !== made) return
+        asking = true
+        void Effect.runPromiseExit(ask.open(name, have)).then((more) => {
+          asking = false
+          if (player !== made || Exit.isFailure(more) || more.value.events.length === 0) return
+          for (const seq of more.value.chunks) have.add(seq)
+          const fresh = more.value.events.map(censor)
+          for (const event of fresh) made.add(event)
+          all.push(...fresh)
+          draw_story(story_of_dom(all), made.total())
+        })
+      }, FOLLOW_MS)
+    } else made.play(0)
     ticking = window.setInterval(tick, 200)
     checking = window.setTimeout(() => {
       const problem = drawn_problem(made.iframe.contentDocument, events)
@@ -387,12 +443,18 @@ export const viewer = (root: HTMLElement, options: TViewerOptions = {}): TViewer
 
   play.addEventListener('click', () => {
     if (player === undefined) return
+    at_edge = false
     if (player.playing()) player.pause()
     else player.play(player.time() >= player.total() ? 0 : undefined)
     tick()
   })
+  live.addEventListener('click', () => {
+    to_edge?.()
+    tick()
+  })
   range.addEventListener('input', () => {
     if (player === undefined) return
+    at_edge = false
     const was = player.playing()
     player.pause(Number(range.value))
     if (was) player.play()
@@ -428,9 +490,27 @@ export const viewer = (root: HTMLElement, options: TViewerOptions = {}): TViewer
     const name = options.link === false ? undefined : linked()
     if (name !== undefined) void open(name)
   })
+  /** The newest visit, once there is one. */
+  const newest_name = async (): Promise<string> => {
+    for (;;) {
+      const exit = await Effect.runPromiseExit(ask.list(false))
+      const first = Exit.isSuccess(exit) ? exit.value.replays[0]?.name : undefined
+      if (first !== undefined) return first
+      await new Promise((done) => window.setTimeout(done, FOLLOW_MS))
+    }
+  }
+
+  const follow = async (name?: string) => {
+    if (name === undefined) screen.replaceChildren(el('div', { class: 'empty' }, 'Waiting for a visit…'))
+    const which = name ?? (await newest_name())
+    await refresh()
+    await open(which, true)
+  }
+
   return {
     refresh,
-    open,
+    open: (name: string) => open(name),
+    follow,
     destroy: () => {
       stop_player()
       resized.disconnect()
