@@ -1,6 +1,6 @@
 {
   "name": "effect-session-replay",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "private": true,
   "type": "module",
   "description": "Self-hosted session replay as Effect services, in one line: see what users saw, kept on your own server. Vite plugin, Node and fetch handlers, a built-in viewer. Private by default.",
