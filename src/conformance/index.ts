@@ -77,7 +77,7 @@ export interface TConformanceProduct {
   readonly words: ReadonlyArray<TReplayWords>
   /** A fresh door: `admits` false turns every address away, as its limiter would. */
   readonly door: (admits: boolean) => TConformanceDoor
-  /** v0.2.0: a product that records its pages with the DOM recorder (`replay-core/record-dom`). */
+  /** v0.2.0: a product that records its pages with the DOM recorder (`effect-session-replay/record-dom`). */
   readonly dom?: TConformanceDom
   /**
    * v0.2.0: a product whose replays are in its database: its `SqlClient`, its

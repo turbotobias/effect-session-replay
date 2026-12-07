@@ -2,12 +2,12 @@
  * Session replay on a page, in one line and with no Effect of your own (v0.7.0):
  *
  * ```ts
- * import { record } from 'replay-core'
+ * import { record } from 'effect-session-replay'
  * record()
  * ```
  *
  * The page is recorded as it was drawn (the DOM format) and sent to your server's replay routes
- * (`replay-core/handler`, under `/api` by default). A tab that is not recorded — a machine, a
+ * (`effect-session-replay/handler`, under `/api` by default). A tab that is not recorded — a machine, a
  * reader who sent GPC or DNT, a private page, a browser holding the opt-out cookie — loads this
  * file and the gate, and never fetches the recorder.
  *

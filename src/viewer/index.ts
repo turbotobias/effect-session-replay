@@ -3,7 +3,7 @@
  * each visit's story on its line.
  *
  * ```ts
- * import { viewer } from 'replay-core/viewer'
+ * import { viewer } from 'effect-session-replay/viewer'
  * viewer(document.body, { endpoint: '/api', headers: { authorization: `Bearer ${key}` } })
  * ```
  *
@@ -11,7 +11,7 @@
  * own never meet: the DOM player (`dom_player`), every event through the `censorer`, the story
  * (`story_of_dom`), and the check that the replay drew (`drawn_problem`), told to the routes'
  * `drawn` when it did not. A product with its own console uses the same models in its own
- * components instead; this is for everyone else, and for the Vite plugin's `/__replay/`.
+ * components instead; this is for everyone else, and for the Vite plugin's `/__session-replay/`.
  */
 import * as Data from 'effect/Data'
 import * as Effect from 'effect/Effect'

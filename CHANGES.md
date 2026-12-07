@@ -3,31 +3,48 @@
 Every change to the core gets a line here (DESIGN.md, "Rules for anyone changing the core"). The log only grows: a console on a newer
 core reads a visit an older one recorded. `adopt.mjs` prints what lies between a product's pin and the new one.
 
+## v0.8.0 — 2026-12-07 · The core is named effect-session-replay
+
+The owner, 2026-12-07: every instance named effect-session-replay. The package, the repository
+(`github.com/turbotobias/effect-session-replay`; GitHub redirects the old address), the folder (`~/code/effect-session-replay`),
+every subpath (`effect-session-replay/gate`, `/server`, `/marks`, …), the services' keys, the Vite plugin, the probe's
+LaunchAgent (`com.effect-session-replay.probe`) and its log folder. Nothing a visit stores changes: its chunks, heads and tables
+read as before.
+
+- **A product must:** rename the dependency to `"effect-session-replay": "github:turbotobias/effect-session-replay#v0.8.0"`,
+  every import `replay-core…` to `effect-session-replay…` (and any `inline` or `paths` that name it), and its conformance
+  test to `test/effect-session-replay.test.ts` (products.json runs that name). `adopt.mjs` refuses a product that still
+  pins the old name and says so. A migration already applied keeps its file name.
+- The tab's keys in `sessionStorage` are renamed with it, so a tab open across the deploy starts a new visit.
+- **The Vite plugin is named as Vite's own are:** `import sessionReplay from 'effect-session-replay/vite'` (also a
+  named export), `plugins: [sessionReplay()]`; the plugin's name is `vite-plugin-effect-session-replay`. In dev the
+  visits are kept in `.session-replay/` and played at `/__session-replay/`.
+
 ## v0.7.0 — 2026-12-07 · One line to add, for anyone: no Effect needed
 
 The owner, 2026-12-07: make it crazy ergonomic, for developers who use Effect and for those who don't, with the
 README, the description and the topics put to an SSR panel. Nothing changes for a product on the core: every subpath
 it imports is as it was.
 
-- **`replay-core`** (the root, `src/browser`): `record(options)` records the page with no Effect of your own, and the
+- **`effect-session-replay`** (the root, `src/browser`): `record(options)` records the page with no Effect of your own, and the
   answer stops it; `recording(options)` is the same as an Effect. Every option has a default: `endpoint` (`/api`),
   `private`, `cookie` (`replay`), `mask`, `block`, `build` and `tags` (whose visit it is, as `ReplayTags`). The gate
   runs first, so a tab that is not recorded never fetches the recorder; on a server it does nothing.
-- **`replay-core/handler`**: `handler(options)`, the ingest and watch routes as a `fetch` handler that answers only
+- **`effect-session-replay/handler`**: `handler(options)`, the ingest and watch routes as a `fetch` handler that answers only
   its own paths (`undefined` for any other request), and `routes(options)`, the same as an `HttpRouter` layer. Only
   `bucket` is required; `watch(request)` says who may see visits, and with none nobody may; `admits(ip)` is the
   gate's rate limit. `memory_bucket` is exported from it.
-- **`replay-core/node`**: `folder_bucket(dir)` (replays in a folder, which ignores itself in git) and
+- **`effect-session-replay/node`**: `folder_bucket(dir)` (replays in a folder, which ignores itself in git) and
   `middleware(options)` for Express, Connect and Node's own `http`.
 - **`dist/`**: `handler` and `node` built to JavaScript (`scripts/build.mjs`, `pnpm build`), what the `node` export
   condition gives, so plain Node runs them with no bundler. Bundlers and Workers read `src/` as before.
   `test/dist.test.ts` fails when `dist/` is not the build of today's `src/`; `MANIFEST.json` covers `dist/` too.
-- **`replay-core/viewer`**: `viewer(element, options)`, a ready console of plain DOM in a shadow root: the visits
+- **`effect-session-replay/viewer`**: `viewer(element, options)`, a ready console of plain DOM in a shadow root: the visits
   listed with their problems and tags, a search over them, the player with its story on the timeline (a moment
   clicked jumps there), speed, **Forget** (the visit deleted for good, once confirmed), the open visit kept in the
   address (`#replay=<name>`, so a link opens it; `link: false` for a page whose router owns the hash), and the drawn
   check told to `drawn`. The core's models stay free of UI; this is one optional page built on them.
-- **`replay-core/vite`**: `replay()` in a Vite config. In dev every page served from an `index.html` records itself,
+- **`effect-session-replay/vite`**: `replay()` in a Vite config. In dev every page served from an `index.html` records itself,
   the visits are kept in `.replay/`, and `/__replay/` plays them, to this machine only. A build records to
   `endpoint` when one is named, and adds nothing when none is.
 - **README** rewritten for a developer who has never heard of the core, and measured: 36 synthetic developers in nine
@@ -108,10 +125,10 @@ Worker can drop the workaround.
   `spaced_text` now (`src/story/collect.ts`): a space between child elements, layout-free (no reflow on a tap, as
   `innerText` would force), and no further than the first 200 characters, so a big tappable card costs no more than
   its first words. Visits recorded before keep their words as they were.
-- **`replay-core/story` has no DOM in it.** It re-exported the collector, which listens to a tab and named `Window`
+- **`effect-session-replay/story` has no DOM in it.** It re-exported the collector, which listens to a tab and named `Window`
   through `say`, so a product's Worker that only read a summary (`story_filter_of`, `summary_of`) failed to type
   without the DOM's types. The collector is the recorders' own now, exported by no entry (no product imported it).
-- **`replay-core/say` types in a Worker.** `hear_early` listens on a `TEarlyTab` of its own shape, not the DOM's
+- **`effect-session-replay/say` types in a Worker.** `hear_early` listens on a `TEarlyTab` of its own shape, not the DOM's
   `Window`, and in a Worker (no `location`) hears nothing. `tsconfig.worker.json` checks `story` and `say` both.
 
 ## 2026-12-06 · The core is open source, with a README to build from and two films of what it does
@@ -156,7 +173,7 @@ v0.3.3 ended Keawloon's white replays, but not what let a day of them go unseen:
 and nothing played a visit end to end. Now every format's player checks what it drew, tells its product, and a
 nightly probe records a visit of its own in each product, through production, and plays it.
 
-- **One check a format, one name for each problem** (`replay-core/health`, and each player's own): `drawn_problem`
+- **One check a format, one name for each problem** (`effect-session-replay/health`, and each player's own): `drawn_problem`
   (DOM, v0.3.3), **`marks_drawn_problem(stage, doc, status)`** (`player-marks`: no marks, marks with nowhere to go,
   today's page gone or white) and **`log_problem({ chunks, read, log })`** with **`drawn_or_problem(draw)`**
   (`player`: a chunk that did not read, a log of nothing, no part mounted, a player that threw). The problems are one
@@ -167,7 +184,7 @@ nightly probe records a visit of its own in each product, through production, an
   problem, under `drawn/`, and the Worker logs it (`replay undrawn`, the player and the problem): the product's
   telemetry. **`GET <ingest>/replay/health`** (`health_route`) and **`GET <base>/replays/health`**
   (`marks_health_route`) answer how many in the last 26 hours, a count and nothing of any visit.
-- **The nightly probe** (`scripts/probe.mjs`, launchd `com.replay-core.probe`): Chromium opens each product's own
+- **The nightly probe** (`scripts/probe.mjs`, launchd `com.effect-session-replay.probe`): Chromium opens each product's own
   public page with the product's cookie set to **`probe`**, moves, clicks and scrolls; the product's real recorder
   sends to production's ingest; the probe reads its visit back, plays it in that format's player in Chromium, reads
   the product's health count, and pages a person (ntfy) on anything wrong. It types nothing and opens no reader's
@@ -199,10 +216,10 @@ rage taps (3+ within a second on one spot), dead taps (a tap on something tappab
 second), each page's load time, and the product's own steps. Each visit's summary of them goes with every chunk, so a
 list can be filtered by what happened (DESIGN.md, "A visit's story").
 
-- **`replay-core/story`** (new): the marks, the collector, the summary (`TStorySummary`, `story_counted`), and the
+- **`effect-session-replay/story`** (new): the marks, the collector, the summary (`TStorySummary`, `story_counted`), and the
   console's model: `story_said` and `STORY_WORDS_EN`, `first_problem`, `next_problem`, the filters (`TStoryFilter`,
   `story_filter_of`, `story_matches`, `problems_of`).
-- **`replay-core/say`** (new, a few hundred bytes): `say_step(name)`, `say_problem(what)`, and `hear_early()` for a
+- **`effect-session-replay/say`** (new, a few hundred bytes): `say_step(name)`, `say_problem(what)`, and `hear_early()` for a
   page's errors before its recorder has loaded. Said before the recorder listens, it waits in the tab.
 - **Each format keeps the marks**: rrweb a custom event (`story`); the log a `Story` side sample; `tt1` the kinds
   `error`, `request`, `dead`, `load`, `step` (rage stays the clicks' own). A player that does not know one leaves it
@@ -239,7 +256,7 @@ the frame's document as a change attaching it to the frame (`isAttachIframe`). T
 frame as a panel, a `div`, so rrweb had no frame to put that document in and built it into the replay's own page:
 the page gone, white. Nothing said so: the players draw quietly, and no check drew a visit.
 
-- **`left_out`** (`replay-core/domain`, re-exported by `player-dom`): what lies inside a left-out part, followed
+- **`left_out`** (`effect-session-replay/domain`, re-exported by `player-dom`): what lies inside a left-out part, followed
   through a recording. The **recorder** never sends it (a frame's page was being sent, against "every frame is sent
   as its size alone"), and the **`censorer`** never draws it, so every visit already recorded plays.
 - **`drawn_problem(doc, events)`** (`player-dom`): what is wrong with what a player drew — `no-picture`,
@@ -271,18 +288,18 @@ every visitor, so its console draws today's page under the marks, as turbotobias
   `check` now proves the Worker's entry points under `tsconfig.worker.json` (no DOM). Types only: nothing runs
   differently.
 - **`products.json`** lists Setyang, checked for this release on the branch that moves it
-  (`--branch setyang=claude/replay-core-fc29a9`).
+  (`--branch setyang=claude/effect-session-replay-fc29a9`).
 
 **A product must:**
 
 - **Pace, Keawloon, turbotobias:** nothing but the pin (`adopt.mjs 0.3.2`).
-- **Setyang:** pin `github:turbotobias/replay-core#v0.3.2`, add `replay-core` to vitest's `server.deps.inline`, give
-  its seams (DESIGN.md, "Setyang: marks"), and run `conformance_marks` and `untouched` in `test/replay-core.test.ts`.
+- **Setyang:** pin `github:turbotobias/effect-session-replay#v0.3.2`, add `effect-session-replay` to vitest's `server.deps.inline`, give
+  its seams (DESIGN.md, "Setyang: marks"), and run `conformance_marks` and `untouched` in `test/effect-session-replay.test.ts`.
 
 ## v0.3.1 — 2026-12-05 · The seams page-light again
 
 v0.3.0's marks seams defined `ErrorMarksVisits` with `Schema.TaggedError`, so every page that imports
-`replay-core/seams` shipped `effect/Schema`: Keawloon's recorder, loaded by each guest who shares a visit, grew from
+`effect-session-replay/seams` shipped `effect/Schema`: Keawloon's recorder, loaded by each guest who shares a visit, grew from
 140 KB to 192 KB (45 to 63 KB zipped).
 
 - **`ErrorMarksVisits`** is a `Data.TaggedError` with the same constructor (`new ErrorMarksVisits({ cause })`) and
@@ -298,7 +315,7 @@ which it never used as one.
 A third format, for a product that records what its reader did rather than its page: turbotobias.com's own, moved
 in whole and under its own name, so the visits it kept still read (DESIGN.md, "turbotobias.com: marks").
 
-- **New subpaths**, each its own, nothing of the log's or rrweb's changed: `replay-core/marks` (the events, a chunk's
+- **New subpaths**, each its own, nothing of the log's or rrweb's changed: `effect-session-replay/marks` (the events, a chunk's
   address, the tally), `record-marks` (the recorder), `server-marks` (the door, the watch wire, `MarksStore`),
   `player-marks` (the player's model), `conformance-marks` (the suite a marks product runs).
 - **New seams**, with defaults: `ReplayMarksBlocks`, `ReplayMarksTags`, `ReplayMarksEvents`, `ReplayMarksWords`; and
@@ -306,14 +323,14 @@ in whole and under its own name, so the visits it kept still read (DESIGN.md, "t
 - **`adopt.mjs`** installs where the product's package keeps its lockfile: the workspace's root, or a package that
   stands alone (turbotobias's `apps/turbotobias`).
 - **`products.json`** lists turbotobias, checked for this release on the branch that moves it
-  (`--branch turbotobias=claude/replay-core-21bfca`).
+  (`--branch turbotobias=claude/effect-session-replay-21bfca`).
 
 **A product must:**
 
 - **Pace, Keawloon:** nothing but the pin (`adopt.mjs 0.3.0`).
-- **turbotobias:** pin `github:turbotobias/replay-core#v0.3.0` in `apps/turbotobias`, add `replay-core` to vitest's
+- **turbotobias:** pin `github:turbotobias/effect-session-replay#v0.3.0` in `apps/turbotobias`, add `effect-session-replay` to vitest's
   `server.deps.inline`, give its seams (above), and run `conformance_marks` and `untouched` in
-  `test/replay-core.test.ts`.
+  `test/effect-session-replay.test.ts`.
 
 ## v0.2.0 — 2026-12-05 · The rrweb format, a DOM recorder and player, and the store in SQL
 
@@ -325,17 +342,17 @@ that is not one. All of it is additive: a product on the log changes nothing.
 - **The format `rrweb`**: `ReplayHead.format` is `eui-log` or `rrweb`. A head may carry the product's **tags**
   (`tags`: at most 8, a name of lowercase letters, digits and `_`, a value up to 120 characters), which the header lets
   go first when it is too heavy.
-- **`replay-core/record-dom`**: the DOM recorder over `@rrweb/record` 2.1.7, an exact and optional peer. It runs on
+- **`effect-session-replay/record-dom`**: the DOM recorder over `@rrweb/record` 2.1.7, an exact and optional peer. It runs on
   the same gate, visit, transport and head as the log's recorder. Every field is masked, every email and run of nine
   digits or more anywhere, the product's `personal` parts every letter. Nothing is sent until a person's own touch. A
   chunk goes every 2.5 s or 400 events, gzipped, and an `alive` mark every 15 s while the page is in view. A closing
   page's small last chunk goes as it is, `keepalive`. It stops at 2 h, and when the Worker answers 410. Its chunk
   carries no Schema and no `HttpClient`: 45 kB gzipped with rrweb's 23 (Keawloon's bundle).
-- **`replay-core/player-dom`**: a chunk's bytes to rrweb's events, the visit's line (pages, taps), where a live follow
+- **`effect-session-replay/player-dom`**: a chunk's bytes to rrweb's events, the visit's line (pages, taps), where a live follow
   starts, and what was kept back drawn as kept back: a hatched panel in the product's words (`censor_rules`), every
   masked letter a bar (`censorer`). Drawing is rrweb's `Replayer`, the product's. 6 kB gzipped for a console that only
   draws.
-- **`ReplayStorage`'s SqlClient half** (`replay-core/server` `sql_storage`, `sql_bucket`): heads and chunks in the
+- **`ReplayStorage`'s SqlClient half** (`effect-session-replay/server` `sql_storage`, `sql_bucket`): heads and chunks in the
   product's own database, in the core's table `replay_object`. `REPLAY_MIGRATIONS` and `migration_sql()` are its
   migration, to put in the product's own migrations to the letter; `migrate()` runs it for a test.
 - **Seams**: `ReplayShare` (which visit: the recorder's own, the product's by its id, or none), `ReplayMask`
@@ -354,12 +371,12 @@ that is not one. All of it is additive: a product on the log changes nothing.
 **What a product must do**
 
 - **Pace**: nothing but the pin (`adopt.mjs 0.2.0`). Its conformance answers the same twenty.
-- **Keawloon** (joins): pin `github:turbotobias/replay-core#v0.2.0`, with `@rrweb/record` 2.1.7 and no `@effect/ui`.
+- **Keawloon** (joins): pin `github:turbotobias/effect-session-replay#v0.2.0`, with `@rrweb/record` 2.1.7 and no `@effect/ui`.
   Put `migration_sql()` in a migration of its own. Mount `chunk_route` and `forget_route` under `/api`. Give its
   seams (its gate's rules, `ReplayShare` from the chat's box, its mask, tags and visits). Run conformance with `dom`
-  and `sql`, and `untouched`, in `test/replay-core.test.ts`.
+  and `sql`, and `untouched`, in `test/effect-session-replay.test.ts`.
 - **A product recording the rrweb format**: give at least `ReplayTransport`, `ReplayPages` and `ReplayGate` to
-  `record_page`, and read chunks with `replay-core/player-dom`.
+  `record_page`, and read chunks with `effect-session-replay/player-dom`.
 
 ## v0.1.1 — 2026-12-05 · Every product checked before a release, and none can edit its copy
 
@@ -368,7 +385,7 @@ Nothing a page or a Worker runs changed. What changed is how a release is made a
 - **`scripts/release.mjs <x.y.z>`** makes every release from now on. It writes the version and `MANIFEST.json`, and
   runs the core's checks. Then it runs every product in `products.json` on the candidate, each in a scratch worktree
   of its own branch. It tags only when all of them are green (DESIGN.md, "How a change reaches every product").
-- **`replay-core/untouched`**, the guard a product's own test runs. It fails on a pin that is not a tag, on a patch,
+- **`effect-session-replay/untouched`**, the guard a product's own test runs. It fails on a pin that is not a tag, on a patch,
   override or resolution of the core, on an installed copy that differs from `MANIFEST.json`, and on a copy of a core
   service in the product. `scripts/verify.mjs` runs the same check from a shell.
 - **`adopt.mjs`** checks the install with the guard, and takes `--ref <commit>` for a release's check.
@@ -377,7 +394,7 @@ Nothing a page or a Worker runs changed. What changed is how a release is made a
 **A product must:** add the guard to the test that runs conformance:
 
 ```ts
-import { untouched } from 'replay-core/untouched'
+import { untouched } from 'effect-session-replay/untouched'
 it.effect('the pinned core is untouched', () =>
   Effect.gen(function* () {
     assert.deepStrictEqual(yield* untouched({ package_dir: fileURLToPath(new URL('..', import.meta.url)) }), [])
@@ -413,8 +430,8 @@ Pace's session replay (its D598, one day old) taken out of `apps/web`, with Pace
 
 **What a product must do**
 
-- Pin `github:turbotobias/replay-core#v0.1.0`. Be on `effect` 4.1.5 and `@effect/ui` at
-  `https://pkg.pr.new/Effect-TS/ui/@effect/ui@9a74c82`, exactly. Under vitest, add `replay-core` to
+- Pin `github:turbotobias/effect-session-replay#v0.1.0`. Be on `effect` 4.1.5 and `@effect/ui` at
+  `https://pkg.pr.new/Effect-TS/ui/@effect/ui@9a74c82`, exactly. Under vitest, add `effect-session-replay` to
   `server.deps.inline`: the core ships TS source.
 - Give the seams (DESIGN.md, "The seams, as services"), mount the routes, and run `conformance` in a test.
 - Set the bucket's lifecycle rule (`RETENTION_RULE`), or call `Replays.sweep` on a schedule.

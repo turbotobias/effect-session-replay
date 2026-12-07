@@ -4,11 +4,11 @@
  * seams, and a fix reaches every product only through a release.
  *
  * Node only (it reads the product's files): its own subpath,
- * `replay-core/untouched`, never imported by anything a browser loads.
+ * `effect-session-replay/untouched`, never imported by anything a browser loads.
  *
  * It says what it found wrong, one line each; a product's test asserts none:
  *
- * - **the pin** is a tag, `github:turbotobias/replay-core#v<x.y.z>`: not a
+ * - **the pin** is a tag, `github:turbotobias/effect-session-replay#v<x.y.z>`: not a
  *   branch, a commit, a fork or a folder. A release's own check
  *   (`scripts/release.mjs`) pins the candidate's commit and says so in
  *   `REPLAY_CORE_CANDIDATE`, the one other pin allowed;
@@ -18,7 +18,7 @@
  * - **the installed copy** is the release's, byte for byte: every file
  *   `MANIFEST.json` lists has its hash, and nothing is added beside them;
  * - **no fork**: no file of the product's declares one of the core's services
- *   (`…)('replay-core/…'`), which only a copy of the core would; what the
+ *   (`…)('effect-session-replay/…'`), which only a copy of the core would; what the
  *   product builds into a folder git ignores is the pin bundled, not a copy.
  */
 import { createHash } from 'node:crypto'
@@ -35,13 +35,13 @@ export const MANIFEST = 'MANIFEST.json'
 export const MANIFEST_ROOTS = ['src', 'dist'] as const
 
 /** The one pin a product may hold. */
-export const PIN = /^github:turbotobias\/replay-core#v(\d+\.\d+\.\d+)$/
+export const PIN = /^github:turbotobias\/effect-session-replay#v(\d+\.\d+\.\d+)$/
 
 /** A release candidate's pin, in a release's own check only. */
-const CANDIDATE = /^github:turbotobias\/replay-core#([0-9a-f]{40})$/
+const CANDIDATE = /^github:turbotobias\/effect-session-replay#([0-9a-f]{40})$/
 
-/** A core service's key, as only the core declares one: `Context.Service<…>()('replay-core/…')`. */
-const FORK = /\)\(\s*['"`]replay-core\//
+/** A core service's key, as only the core declares one: `Context.Service<…>()('effect-session-replay/…')`. */
+const FORK = /\)\(\s*['"`]effect-session-replay\//
 
 /** Folders of a product that are not its own code. */
 const NOT_OURS: ReadonlyArray<string> = ['node_modules', 'dist', 'coverage', 'build', 'out']
@@ -53,7 +53,7 @@ export class ErrorUntouched extends Schema.TaggedError<ErrorUntouched>()('ErrorU
 }) {}
 
 export interface TUntouched {
-  /** The product's package that depends on `replay-core` (Pace: `apps/web`). */
+  /** The product's package that depends on `effect-session-replay` (Pace: `apps/web`). */
   readonly package_dir: string
   /** The commit a release's check pins: `REPLAY_CORE_CANDIDATE` by default. */
   readonly candidate?: string | undefined
@@ -134,7 +134,7 @@ const CHANNELS: ReadonlyArray<string> = ['overrides', 'resolutions', 'patchedDep
 const names_core = (block: unknown): boolean =>
   typeof block === 'object' &&
   block !== null &&
-  Object.keys(block).some((key) => key.includes('replay-core'))
+  Object.keys(block).some((key) => key.includes('effect-session-replay'))
 
 const field = (value: unknown, key: string): unknown =>
   typeof value === 'object' && value !== null ? Reflect.get(value, key) : undefined
@@ -152,7 +152,7 @@ const yaml_channels = (text: string): Array<string> => {
   for (const line of text.split('\n')) {
     const top = /^([A-Za-z][\w-]*):/.exec(line)
     if (top !== null) block = top[1] ?? ''
-    else if (CHANNELS.includes(block) && line.includes('replay-core') && !said.includes(block)) said.push(block)
+    else if (CHANNELS.includes(block) && line.includes('effect-session-replay') && !said.includes(block)) said.push(block)
   }
   return said
 }
@@ -166,13 +166,13 @@ export const untouched_problems = (options: TUntouched): Array<string> => {
   const own: unknown = JSON.parse(read(join(package_dir, 'package.json')))
 
   // The pin.
-  const pin = field(field(own, 'dependencies'), 'replay-core')
+  const pin = field(field(own, 'dependencies'), 'effect-session-replay')
   const tagged = typeof pin === 'string' ? PIN.exec(pin) : null
   const as_candidate = typeof pin === 'string' ? CANDIDATE.exec(pin) : null
   const version = tagged?.[1]
   if (tagged === null && !(as_candidate !== null && as_candidate[1] === candidate))
     problems.push(
-      `the pin is ${typeof pin === 'string' ? `"${pin}"` : 'missing'}: a product pins a release, "github:turbotobias/replay-core#v<x.y.z>"`,
+      `the pin is ${typeof pin === 'string' ? `"${pin}"` : 'missing'}: a product pins a release, "github:turbotobias/effect-session-replay#v<x.y.z>"`,
     )
 
   // No other way in.
@@ -188,12 +188,12 @@ export const untouched_problems = (options: TUntouched): Array<string> => {
   if (existsSync(workspace))
     for (const channel of yaml_channels(read(workspace)))
       problems.push(`pnpm-workspace.yaml changes the core through "${channel}": a product changes the core only through its seams`)
-  for (const patch of files_under(root, 'patches').filter((path) => path.includes('replay-core')))
+  for (const patch of files_under(root, 'patches').filter((path) => path.includes('effect-session-replay')))
     problems.push(`${patch} patches the core: a fix goes into the core, then the product moves its pin`)
 
   // The installed copy.
-  const installed = join(package_dir, 'node_modules', 'replay-core')
-  if (!existsSync(installed)) problems.push('replay-core is not installed: run the install')
+  const installed = join(package_dir, 'node_modules', 'effect-session-replay')
+  if (!existsSync(installed)) problems.push('effect-session-replay is not installed: run the install')
   else {
     const at = realpathSync(installed)
     if (!existsSync(join(at, MANIFEST)))

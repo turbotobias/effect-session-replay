@@ -56,7 +56,7 @@ export const REPLAY_MIGRATIONS: ReadonlyArray<{
 
 /** The migrations as one file's SQL, as a product writes it under its next number. */
 export const migration_sql = (): string =>
-  `-- replay-core's tables (REPLAY_MIGRATIONS in replay-core/server): written by the core, never edited.\n${REPLAY_MIGRATIONS.flatMap(
+  `-- effect-session-replay's tables (REPLAY_MIGRATIONS in effect-session-replay/server): written by the core, never edited.\n${REPLAY_MIGRATIONS.flatMap(
     (migration) => migration.statements.map((statement) => `${statement};\n`),
   ).join('')}`
 

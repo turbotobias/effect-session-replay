@@ -97,7 +97,7 @@ export class ReplayForbidden extends Schema.TaggedError<ReplayForbidden>()(
  * the body is read, a browser marked as the owner's is answered 204 as though
  * kept, and a chunk that says it is too large or a head too heavy is refused.
  */
-export class ReplayDoor extends HttpApiMiddleware.Service<ReplayDoor>()('replay-core/ReplayDoor', {
+export class ReplayDoor extends HttpApiMiddleware.Service<ReplayDoor>()('effect-session-replay/ReplayDoor', {
   error: [ReplayRefused, ReplayTooLarge],
 }) {}
 
@@ -107,7 +107,7 @@ export class ReplayDoor extends HttpApiMiddleware.Service<ReplayDoor>()('replay-
  * stands around the routes says so with `../server`'s `watched_behind`.
  */
 export class ReplayWatcher extends HttpApiMiddleware.Service<ReplayWatcher>()(
-  'replay-core/ReplayWatcher',
+  'effect-session-replay/ReplayWatcher',
   { error: ReplayForbidden },
 ) {}
 

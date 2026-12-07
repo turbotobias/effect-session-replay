@@ -1,7 +1,7 @@
 /**
  * The one-line ways in (v0.7.0): `handler` as a plain `fetch` handler, and the Vite plugin end to
  * end — a real Vite dev server over a project with the core installed in its `node_modules`, a page
- * recorded in Chromium, and the visit played back on `/__replay/`. Then a build: the recorder is
+ * recorded in Chromium, and the visit played back on `/__session-replay/`. Then a build: the recorder is
  * in it only when an `endpoint` is named.
  *
  * Chromium as `play.test.ts` finds it. It runs without automation's flag, so the gate takes it for
@@ -133,8 +133,8 @@ const as_a_person = async (page: Page) => {
 
 beforeAll(async () => {
   // A project with the core installed as a package manager would: a copy in its node_modules.
-  project = await mkdtemp(join(tmpdir(), 'replay-core-vite-'))
-  const installed = join(project, 'node_modules', 'replay-core')
+  project = await mkdtemp(join(tmpdir(), 'effect-session-replay-vite-'))
+  const installed = join(project, 'node_modules', 'effect-session-replay')
   await mkdir(installed, { recursive: true })
   await cp(join(CORE, 'src'), join(installed, 'src'), { recursive: true })
   await cp(join(CORE, 'dist'), join(installed, 'dist'), { recursive: true })
@@ -157,10 +157,10 @@ afterAll(async () => {
 })
 
 describe('the Vite plugin', () => {
-  it('records a page in dev and plays it on /__replay/', async () => {
+  it('records a page in dev and plays it on /__session-replay/', async () => {
     const { createServer } = await import('vite')
-    const { default: replay } = (await import(join(project, 'node_modules', 'replay-core', 'src', 'vite', 'index.js'))) as {
-      default: (options?: object) => import('vite').Plugin
+    const { sessionReplay: replay } = (await import(join(project, 'node_modules', 'effect-session-replay', 'src', 'vite', 'index.js'))) as {
+      sessionReplay: (options?: object) => import('vite').Plugin
     }
     const server = await createServer({
       root: project,
@@ -176,7 +176,7 @@ describe('the Vite plugin', () => {
       const page = await context.newPage()
       await as_a_person(page)
       await page.goto(`${origin}/`)
-      await page.waitForFunction(() => sessionStorage.getItem('replay-core-dom-visit') !== null, undefined, { timeout: 20_000 })
+      await page.waitForFunction(() => sessionStorage.getItem('effect-session-replay-dom-visit') !== null, undefined, { timeout: 20_000 })
       await page.mouse.move(200, 200)
       await page.click('#name')
       await page.keyboard.type('Ada')
@@ -184,7 +184,7 @@ describe('the Vite plugin', () => {
       await page.waitForTimeout(300)
       await page.close({ runBeforeUnload: true })
       // What was left goes as the page closes; the first chunk went on the timer.
-      const kept = join(project, '.replay')
+      const kept = join(project, '.session-replay')
       for (let tries = 0; tries < 50 && !(await readdir(kept).catch(() => [] as string[])).some((name) => name.endsWith('.bin')); tries++) {
         await new Promise((done) => setTimeout(done, 200))
       }
@@ -192,7 +192,7 @@ describe('the Vite plugin', () => {
 
       const watch = await context.newPage()
       await as_a_person(watch)
-      await watch.goto(`${origin}/__replay/`)
+      await watch.goto(`${origin}/__session-replay/`)
       const row = watch.locator('.row').first()
       await row.waitFor({ timeout: 20_000 })
       await row.click()
@@ -231,7 +231,7 @@ describe('the Vite plugin', () => {
 
   it('masks every letter on the page with `mask: body`, and the page still plays', async () => {
     const { createServer } = await import('vite')
-    const { default: replay } = (await import(join(project, 'node_modules', 'replay-core', 'src', 'vite', 'index.js'))) as {
+    const { default: replay } = (await import(join(project, 'node_modules', 'effect-session-replay', 'src', 'vite', 'index.js'))) as {
       default: (options?: object) => import('vite').Plugin
     }
     const server = await createServer({
@@ -239,7 +239,7 @@ describe('the Vite plugin', () => {
       configFile: false,
       logLevel: 'silent',
       server: { port: 0, host: '127.0.0.1' },
-      plugins: [replay({ mask: 'body', dir: '.replay-masked' })],
+      plugins: [replay({ mask: 'body', dir: '.session-replay-masked' })],
     })
     await server.listen()
     const origin = server.resolvedUrls?.local[0]?.replace(/\/$/, '') ?? ''
@@ -248,18 +248,18 @@ describe('the Vite plugin', () => {
       const page = await context.newPage()
       await as_a_person(page)
       await page.goto(`${origin}/`)
-      await page.waitForFunction(() => sessionStorage.getItem('replay-core-dom-visit') !== null, undefined, { timeout: 20_000 })
+      await page.waitForFunction(() => sessionStorage.getItem('effect-session-replay-dom-visit') !== null, undefined, { timeout: 20_000 })
       await page.mouse.move(200, 200)
       await page.click('#book')
       await page.waitForTimeout(300)
       await page.close({ runBeforeUnload: true })
-      const kept = join(project, '.replay-masked')
+      const kept = join(project, '.session-replay-masked')
       for (let tries = 0; tries < 50 && !(await readdir(kept).catch(() => [] as string[])).some((name) => name.endsWith('.bin')); tries++) {
         await new Promise((done) => setTimeout(done, 200))
       }
       const watch = await context.newPage()
       await as_a_person(watch)
-      await watch.goto(`${origin}/__replay/`)
+      await watch.goto(`${origin}/__session-replay/`)
       await watch.locator('.row').first().click()
       const heading = watch.frameLocator('iframe').first().locator('h1')
       await heading.waitFor({ timeout: 20_000 })
@@ -274,7 +274,7 @@ describe('the Vite plugin', () => {
 
   it('adds the recorder to a build only when an endpoint is named', async () => {
     const { build } = await import('vite')
-    const { default: replay } = (await import(join(project, 'node_modules', 'replay-core', 'src', 'vite', 'index.js'))) as {
+    const { default: replay } = (await import(join(project, 'node_modules', 'effect-session-replay', 'src', 'vite', 'index.js'))) as {
       default: (options?: object) => import('vite').Plugin
     }
     const built = async (options: object) => {
@@ -284,16 +284,16 @@ describe('the Vite plugin', () => {
       const code = await Promise.all(assets.filter((name) => name.endsWith('.js')).map((name) => readFile(join(out, 'assets', name), 'utf8')))
       return code.join('\n')
     }
-    assert.notInclude(await built({}), 'replay-core-dom-visit')
+    assert.notInclude(await built({}), 'effect-session-replay-dom-visit')
     const recorded = await built({ endpoint: '/api' })
     assert.include(recorded, '/api')
-    assert.include(recorded, 'replay-core-dom-visit')
+    assert.include(recorded, 'effect-session-replay-dom-visit')
   }, 90_000)
 
   it('serves the routes from plain Node, with no bundler', async () => {
     await writeFile(
       join(project, 'server.mjs'),
-      `import { folder_bucket, middleware } from 'replay-core/node'
+      `import { folder_bucket, middleware } from 'effect-session-replay/node'
 const routes = middleware({ bucket: folder_bucket('./kept'), watch: () => true })
 const started = Date.now() - 60_000
 const arity = routes.length // Express takes four for an error handler: three is plain middleware

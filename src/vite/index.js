@@ -1,18 +1,18 @@
 /**
- * replay-core in a Vite app, in one line (v0.7.0):
+ * effect-session-replay in a Vite app, in one line (v0.7.0; named as Vite's plugins are from v0.8.0):
  *
  * ```js
- * import replay from 'replay-core/vite'
- * export default defineConfig({ plugins: [replay()] })
+ * import sessionReplay from 'effect-session-replay/vite'
+ * export default defineConfig({ plugins: [sessionReplay()] })
  * ```
  *
  * - **In dev**, every page Vite serves from an `index.html` records itself. The visits are kept in
- *   `.replay/` beside your config (it ignores itself in git), and `/__replay/` plays them. Only
+ *   `.session-replay/` beside your config (it ignores itself in git), and `/__session-replay/` plays them. Only
  *   this machine may watch them: a request from anywhere else is refused.
  * - **In a build**, nothing is added unless you name an `endpoint`: then the built pages record to
- *   your server's replay routes there (`replay-core/handler`, `replay-core/node`).
+ *   your server's replay routes there (`effect-session-replay/handler`, `effect-session-replay/node`).
  *
- * Plain JavaScript, so Node loads it as it is; the routes are `replay-core/node`'s middleware as
+ * Plain JavaScript, so Node loads it as it is; the routes are `effect-session-replay/node`'s middleware as
  * built for Node (`dist/`), over a folder (`folder_bucket`).
  */
 import { resolve } from 'node:path'
@@ -22,7 +22,7 @@ import { folder_bucket, middleware } from '../../dist/node.js'
 export { folder_bucket }
 
 /** Where the dev server keeps and plays its visits. */
-const DEV_PATH = '/__replay'
+const DEV_PATH = '/__session-replay'
 
 /** The options a page's `record` is given, as a line of JavaScript. */
 const options_said = (options) =>
@@ -38,11 +38,11 @@ const options_said = (options) =>
 const recorder_tag = (options) => ({
   tag: 'script',
   attrs: { type: 'module' },
-  children: `import { record } from 'replay-core'\nrecord(${options_said(options)})`,
+  children: `import { record } from 'effect-session-replay'\nrecord(${options_said(options)})`,
   injectTo: 'head',
 })
 
-/** The page `/__replay/` serves: the core's viewer over the dev server's own visits. */
+/** The page `/__session-replay/` serves: the core's viewer over the dev server's own visits. */
 const VIEWER_PAGE = `<!doctype html>
 <html lang="en">
   <head>
@@ -53,7 +53,7 @@ const VIEWER_PAGE = `<!doctype html>
   </head>
   <body>
     <script type="module">
-      import { viewer } from 'replay-core/viewer'
+      import { viewer } from 'effect-session-replay/viewer'
       viewer(document.body, { endpoint: '${DEV_PATH}' })
     </script>
   </body>
@@ -65,19 +65,20 @@ const loopback = (address) =>
   address === undefined || address === '::1' || address.startsWith('127.') || address === '::ffff:127.0.0.1'
 
 /**
- * The plugin. Every option but `endpoint` and `dir` is `record`'s (`replay-core`), and goes to the
+ * The plugin. Every option but `endpoint` and `dir` is `record`'s (`effect-session-replay`), and goes to the
  * page as it is (a function cannot: `tags` is for `record` itself); `dir` is where the dev server
- * keeps visits (`.replay` by default).
+ * keeps visits (`.session-replay` by default). Named as Vite's own plugins are: a camelCase factory, and
+ * `vite-plugin-…` as the plugin's name in Vite's errors and its inspector.
  */
-export default function replay(options = {}) {
-  const { endpoint, dir = '.replay', ...recorded } = options
+export function sessionReplay(options = {}) {
+  const { endpoint, dir = '.session-replay', ...recorded } = options
   let root = process.cwd()
   let building = false
   return {
-    name: 'replay-core',
+    name: 'vite-plugin-effect-session-replay',
     config: (_config, env) => {
       building = env.command === 'build'
-      return building ? {} : { optimizeDeps: { include: ['replay-core', 'replay-core/viewer'] } }
+      return building ? {} : { optimizeDeps: { include: ['effect-session-replay', 'effect-session-replay/viewer'] } }
     },
     configResolved: (config) => {
       root = config.root
@@ -117,3 +118,5 @@ export default function replay(options = {}) {
     },
   }
 }
+
+export default sessionReplay

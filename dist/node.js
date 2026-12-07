@@ -3,7 +3,7 @@ import {
   handler,
   memory_bucket,
   routes
-} from "./chunk-UOHAIRV7.js";
+} from "./chunk-3WIDNSVQ.js";
 
 // src/node/index.ts
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -12,7 +12,7 @@ import { Readable } from "node:stream";
 var folder_bucket = (dir) => {
   const file = (key) => join(dir, encodeURIComponent(key));
   const ready = mkdir(dir, { recursive: true }).then(
-    () => writeFile(join(dir, ".gitignore"), "# replay-core's visits, never committed\n*\n")
+    () => writeFile(join(dir, ".gitignore"), "# effect-session-replay's visits, never committed\n*\n")
   );
   return {
     put: async (key, body, options) => {

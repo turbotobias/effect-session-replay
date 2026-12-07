@@ -3,7 +3,7 @@
  * over your own bucket.
  *
  * ```ts
- * import { handler } from 'replay-core/handler'
+ * import { handler } from 'effect-session-replay/handler'
  * const replay = handler({ bucket: env.REPLAYS, watch: (request) => signed_in(request) })
  * // in your fetch: return (await replay(request)) ?? your_app(request)
  * ```

@@ -232,10 +232,11 @@ describe('the marks recorder', () => {
       second.state.now += 60_000
       const two = yield* start_marks({ tab: second.tab }).pipe(Effect.provide(seams(wrote)))
       assert.strictEqual(two.id(), one.id())
-      const before = fake.sent.length
+      // The first page's own send may still be landing: wait for the second page's chunk itself.
+      const second_chunk = () => fake.sent.find((chunk) => decode_address(Object.fromEntries(chunk.url.searchParams)).seq === 2)
       two.flush(false)
-      yield* until(() => fake.sent.length > before)
-      const last = yield* read(fake.sent.at(-1))
+      yield* until(() => second_chunk() !== undefined)
+      const last = yield* read(second_chunk())
       assert.strictEqual(last.address.seq, 2)
       assert.deepStrictEqual(last.address.paths.split(','), ['/en/me', '/en/work'])
       assert.isUndefined(last.address.e)

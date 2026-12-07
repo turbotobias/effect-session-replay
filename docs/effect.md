@@ -1,4 +1,4 @@
-# replay-core with Effect
+# effect-session-replay with Effect
 
 Everything in the [README](../README.md) is built from Effect services, and every one of them is yours to replace.
 This page is for when one line is not enough: your own gate, your own storage, your own console.
@@ -6,8 +6,8 @@ This page is for when one line is not enough: your own gate, your own storage, y
 The one-line pieces as Effect values:
 
 ```ts
-import { recording } from 'replay-core'            // Effect<void>: fork it in the tab
-import { routes } from 'replay-core/handler'       // a Layer of HttpRouter routes: merge it into your router
+import { recording } from 'effect-session-replay'            // Effect<void>: fork it in the tab
+import { routes } from 'effect-session-replay/handler'       // a Layer of HttpRouter routes: merge it into your router
 
 yield* Effect.forkScoped(recording({ endpoint: '/api' }))
 HttpRouter.serve(Layer.mergeAll(AppRoutes, routes({ bucket: env.REPLAYS, watch })))
@@ -23,7 +23,7 @@ HttpRouter.serve(Layer.mergeAll(AppRoutes, routes({ bucket: env.REPLAYS, watch }
 - **The wire is `HttpApi` and `Schema`.** The `ingest` and `watch` groups use typed endpoints, failures are
   `Schema.TaggedError`s with HTTP statuses, and chunks are versioned Schemas that only grow. Mount the groups with
   `HttpApiBuilder`, or use the ready routes with `HttpRouter`.
-- **Conformance runs on your Layers.** `replay-core/conformance` runs the core's promises through your own gate,
+- **Conformance runs on your Layers.** `effect-session-replay/conformance` runs the core's promises through your own gate,
   bucket and words in your own tests. `untouched` fails if your installed copy differs from the release by a byte.
 - **Plain code where it must be.** The gate runs on every first page load, so it is a few hundred bytes of plain
   functions, with no Effect runtime and no Schema. The players' models are total, synchronous functions.
@@ -42,7 +42,7 @@ All three share the gate, the visit, the transport, the head, the story and the 
 
 ```jsonc
 // package.json: pin a release tag. The lockfile pins its commit.
-"replay-core": "github:turbotobias/replay-core#v0.7.0",
+"effect-session-replay": "github:turbotobias/effect-session-replay#v0.8.0",
 "effect": "4.1.5"             // exact peer, and the only one (@effect/ui too, for eui-log)
 ```
 
@@ -62,7 +62,7 @@ const seams = Layer.mergeAll(
   ReplayTransport.layer('/api'),
 )
 if (not_recorded(tab_now(), RULES) === null) {
-  const { record_page } = await import('replay-core/record-dom')
+  const { record_page } = await import('effect-session-replay/record-dom')
   Effect.runFork(record_page({ build: 'shop@2026-12-06' }).pipe(Effect.provide(seams)))
 }
 ```
@@ -84,7 +84,7 @@ HttpRouter.addAll([
 ```
 
 **3 · In the console:** read a visit with the format's player model (`events_in`, `censorer`, `story_of_dom`, …), draw
-it with your own components, and say it in your own `ReplayWords`. The core ships the model; `replay-core/viewer` is one ready page built on it, for those who want no console of their
+it with your own components, and say it in your own `ReplayWords`. The core ships the model; `effect-session-replay/viewer` is one ready page built on it, for those who want no console of their
 own.
 
 **4 · In your tests:** `assert.deepStrictEqual(failures(yield* conformance(PRODUCT)), [])`, plus
@@ -113,7 +113,7 @@ Each seam is a `Context.Service` (required) or a `Context.Reference` (with a saf
 
 Every recorder collects the same marks beside its format: our script's errors, requests to your site that failed or
 were slow, rage taps (three within a second), dead taps (a tap on something tappable that changed nothing), page
-loads, and your own steps (`say_step('paid')`, `say_problem(what)` from `replay-core/say`). The head counts them, so a
+loads, and your own steps (`say_step('paid')`, `say_problem(what)` from `effect-session-replay/say`). The head counts them, so a
 console can list "visits with a failed request" without opening any.
 
 ## When a replay draws nothing, it says so

@@ -7,7 +7,7 @@
       "checkout": "~/code/pace",
       "branch": "main",
       "package": "apps/web",
-      "test": "./pace test apps/web/test/replay-core.test.ts apps/web/test/replay.test.ts apps/web/test/replay-log.test.ts apps/web/test/replay-privacy.test.ts apps/web/test/replay-record.test.ts apps/web/test/yes-replays.test.ts",
+      "test": "./pace test apps/web/test/effect-session-replay.test.ts apps/web/test/replay.test.ts apps/web/test/replay-log.test.ts apps/web/test/replay-privacy.test.ts apps/web/test/replay-record.test.ts apps/web/test/yes-replays.test.ts",
       "probe": {
         "origin": "https://pacepacepace.com",
         "format": "log",
@@ -26,7 +26,7 @@
       "checkout": "~/code/keawloon",
       "branch": "main",
       "package": ".",
-      "test": "node scripts/build-client.mjs && npx vp test run test/replay-core.test.ts test/visits.test.ts test/visitors.test.ts test/visit-guest.test.ts test/mask.test.ts test/censor.test.ts",
+      "test": "node scripts/build-client.mjs && npx vp test run test/effect-session-replay.test.ts test/visits.test.ts test/visitors.test.ts test/visit-guest.test.ts test/mask.test.ts test/censor.test.ts",
       "probe": {
         "origin": "https://keawloon.com",
         "format": "dom",
@@ -51,7 +51,7 @@
       "checkout": "~/code/turbotobias",
       "branch": "main",
       "package": "apps/turbotobias",
-      "test": "cd apps/turbotobias && npx vp test --run test/replay-core.test.ts test/owner.test.ts",
+      "test": "cd apps/turbotobias && npx vp test --run test/effect-session-replay.test.ts test/owner.test.ts",
       "probe": {
         "origin": "https://turbotobias.com",
         "format": "marks",
@@ -66,7 +66,7 @@
       "checkout": "~/code/setyang",
       "branch": "main",
       "package": ".",
-      "test": "pnpm exec tsc --noEmit -p tsconfig.worker.json && pnpm exec vp test --run test/replay-core.test.ts test/platform-ops.test.ts",
+      "test": "pnpm exec tsc --noEmit -p tsconfig.worker.json && pnpm exec vp test --run test/effect-session-replay.test.ts test/platform-ops.test.ts",
       "probe": {
         "origin": "https://setyang.com",
         "format": "marks",

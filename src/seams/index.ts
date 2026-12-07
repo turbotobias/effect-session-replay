@@ -34,7 +34,7 @@ export class ReplayGate extends Context.Service<
     readonly cookie: string
     readonly admits: (address: string) => Effect.Effect<boolean>
   }
->()('replay-core/ReplayGate') {
+>()('effect-session-replay/ReplayGate') {
   /** A gate by its cookie; every address admitted unless `admits` says otherwise (the browser never asks). */
   static readonly make = (gate: {
     readonly cookie: string
@@ -56,7 +56,7 @@ export class ReplayGate extends Context.Service<
  * deletes what it sent.
  */
 export const ReplayIdentity = Context.Reference<{ readonly told: (owner: boolean) => void }>(
-  'replay-core/ReplayIdentity',
+  'effect-session-replay/ReplayIdentity',
   { defaultValue: () => ({ told: () => {} }) },
 )
 
@@ -98,7 +98,7 @@ export type TReplayBucket = {
  * own (`RETENTION_RULE`, `../server`). The store (`Replays`) is built over it.
  */
 export class ReplayStorage extends Context.Service<ReplayStorage, TReplayBucket>()(
-  'replay-core/ReplayStorage',
+  'effect-session-replay/ReplayStorage',
 ) {
   static readonly layer = (bucket: TReplayBucket): Layer.Layer<ReplayStorage> =>
     Layer.succeed(ReplayStorage, bucket)
@@ -114,7 +114,7 @@ export class ReplayStorage extends Context.Service<ReplayStorage, TReplayBucket>
 export class ReplayTransport extends Context.Service<
   ReplayTransport,
   { readonly base: `/${string}` | '' }
->()('replay-core/ReplayTransport') {
+>()('effect-session-replay/ReplayTransport') {
   static readonly layer = (base: `/${string}` | ''): Layer.Layer<ReplayTransport> =>
     Layer.succeed(ReplayTransport, { base })
 }
@@ -154,7 +154,7 @@ export class ReplayPages extends Context.Service<
     readonly private: RegExp
     readonly label: (path: string) => string
   }
->()('replay-core/ReplayPages') {
+>()('effect-session-replay/ReplayPages') {
   static readonly make = (pages: {
     readonly private: RegExp
     readonly here?: () => string
@@ -202,7 +202,7 @@ export const WORDS_EN: TReplayWords = {
 }
 
 /** The words a console's player says: English unless the product gives its own. */
-export const ReplayWords = Context.Reference<TReplayWords>('replay-core/ReplayWords', {
+export const ReplayWords = Context.Reference<TReplayWords>('effect-session-replay/ReplayWords', {
   defaultValue: () => WORDS_EN,
 })
 
@@ -223,7 +223,7 @@ export type TVisitBegun = {
  */
 export const ReplayEvents = Context.Reference<{
   readonly begun: (visit: TVisitBegun) => Effect.Effect<void>
-}>('replay-core/ReplayEvents', { defaultValue: () => ({ begun: () => Effect.void }) })
+}>('effect-session-replay/ReplayEvents', { defaultValue: () => ({ begun: () => Effect.void }) })
 
 /* ── v0.2.0: the rrweb format's seams ────────────────────────────────────── */
 
@@ -252,7 +252,7 @@ export type TShareNow =
 export const ReplayShare = Context.Reference<{
   readonly now: () => TShareNow
   readonly heard: (then: () => void) => () => void
-}>('replay-core/ReplayShare', {
+}>('effect-session-replay/ReplayShare', {
   defaultValue: () => ({ now: () => ({ _tag: 'Own' }), heard: () => () => {} }),
 })
 
@@ -283,7 +283,7 @@ export const DOM_MASK: TDomMask = {
 }
 
 /** What the DOM recorder masks, leaves out and cuts on the product's pages. */
-export const ReplayMask = Context.Reference<TDomMask>('replay-core/ReplayMask', {
+export const ReplayMask = Context.Reference<TDomMask>('effect-session-replay/ReplayMask', {
   defaultValue: () => DOM_MASK,
 })
 
@@ -294,7 +294,7 @@ export const ReplayMask = Context.Reference<TDomMask>('replay-core/ReplayMask', 
  * default none.
  */
 export const ReplayTags = Context.Reference<{ readonly now: () => Readonly<Record<string, string>> }>(
-  'replay-core/ReplayTags',
+  'effect-session-replay/ReplayTags',
   { defaultValue: () => ({ now: () => ({}) }) },
 )
 
@@ -338,7 +338,7 @@ export type TReplayVisits = {
   readonly forgotten: (visit: { readonly id: string; readonly name: string }) => Effect.Effect<void>
 }
 
-export const ReplayVisits = Context.Reference<TReplayVisits>('replay-core/ReplayVisits', {
+export const ReplayVisits = Context.Reference<TReplayVisits>('effect-session-replay/ReplayVisits', {
   defaultValue: () => replay_visits({}),
 })
 
@@ -353,14 +353,14 @@ export const replay_visits = (given: Partial<TReplayVisits>): TReplayVisits => (
 /* ── A visit's story (v0.4.0) ────────────────────────────────────────────── */
 
 /**
- * What the product says of its visits' stories (`replay-core/story`): whether its recorders
+ * What the product says of its visits' stories (`effect-session-replay/story`): whether its recorders
  * collect them (`on`, yes by default), and how a request's path is cut before it is kept (`cut`;
  * the core's `cut_path` by default, which cuts every part that looks like a key). A product whose
  * paths carry a key the core would not see gives its own (Keawloon: a booking's token).
  */
 export type TStorySeam = { readonly on: boolean; readonly cut: (path: string) => string }
 
-export const ReplayStory = /* @__PURE__ */ Context.Reference<TStorySeam>('replay-core/ReplayStory', {
+export const ReplayStory = /* @__PURE__ */ Context.Reference<TStorySeam>('effect-session-replay/ReplayStory', {
   defaultValue: () => ({ on: true, cut: cut_path }),
 })
 

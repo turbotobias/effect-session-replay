@@ -176,7 +176,7 @@ export const ReplayHead = Schema.Struct({
   ad: Schema.optionalKey(Schema.Literals(AD_CLICKS)),
   /**
    * The format the chunks are in — Effect UI's message log, or rrweb's events
-   * (from replay-core v0.2.0) — and the build that recorded them, which the
+   * (from effect-session-replay v0.2.0) — and the build that recorded them, which the
    * player compares with its own. A head without them is a product's older
    * recorder's (Pace's rrweb, before 2026-12-05): rrweb too.
    */
@@ -189,7 +189,7 @@ export const ReplayHead = Schema.Struct({
    */
   tags: Schema.optionalKey(Tags),
   /**
-   * What the visit's story says so far (v0.4.0, `replay-core/story`): its errors, requests failed
+   * What the visit's story says so far (v0.4.0, `effect-session-replay/story`): its errors, requests failed
    * and slow, rage and dead taps, its slowest load and the product's steps reached. What a list
    * filters by. A head from before has none.
    */

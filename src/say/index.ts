@@ -6,7 +6,7 @@
  * that never records, it is never read. Nothing here sends anything.
  *
  * `hear_early()` keeps the page's own script errors from its first moment, before the recorder's
- * chunk has loaded: a product calls it once its gate lets the tab record (`replay-core/gate`).
+ * chunk has loaded: a product calls it once its gate lets the tab record (`effect-session-replay/gate`).
  *
  * @see ../story — the recorder's half: what it collects, and how each format keeps it
  */
@@ -23,8 +23,8 @@ export type TSaid =
   | { readonly k: 'error'; readonly at: number; readonly what: string; readonly where: string }
 
 /** Where what was said waits in the tab, and the recorder's ear once it listens. */
-const QUEUE = '__replay_core_said'
-const EAR = '__replay_core_ear'
+const QUEUE = '__effect_session_replay_said'
+const EAR = '__effect_session_replay_ear'
 
 type THolder = { [QUEUE]?: Array<TSaid>; [EAR]?: (said: TSaid) => void }
 const holder = (): THolder => globalThis as THolder

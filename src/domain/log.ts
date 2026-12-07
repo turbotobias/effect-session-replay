@@ -41,7 +41,7 @@ const Px = Schema.Int
  * - `Viewport` — the window's inner size, as the visit starts and after it changes;
  * - `Visibility` — the tab hidden or in sight again;
  * - `Page` — the page the tab is on, as the router moves it;
- * - `Story` — a mark of the visit's story (v0.4.0, `replay-core/story`): an error, a request
+ * - `Story` — a mark of the visit's story (v0.4.0, `effect-session-replay/story`): an error, a request
  *   failed or slow, a rage or dead tap, the page's load, the product's step.
  *
  * A member a player does not know is left out, never the chunk (`log_chunk_of`).

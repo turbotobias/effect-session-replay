@@ -11,7 +11,7 @@ import { dirname, join } from 'node:path'
 import { hash_of, untouched } from '../src/conformance/untouched'
 
 const RECORD = "export const record = () => 'recorded'\n"
-const SERVICE = "export class Replays extends Context.Service<Replays, {}>()('replay-core/Replays') {}\n"
+const SERVICE = "export class Replays extends Context.Service<Replays, {}>()('effect-session-replay/Replays') {}\n"
 
 const write = (path: string, text: string) => {
   mkdirSync(dirname(path), { recursive: true })
@@ -19,12 +19,12 @@ const write = (path: string, text: string) => {
 }
 
 /** A product as a release leaves it: pinned at v0.1.1, the release installed as its manifest says. */
-const product = (pin = 'github:turbotobias/replay-core#v0.1.1') => {
-  const root = mkdtempSync(join(tmpdir(), 'replay-core-untouched-'))
+const product = (pin = 'github:turbotobias/effect-session-replay#v0.1.1') => {
+  const root = mkdtempSync(join(tmpdir(), 'effect-session-replay-untouched-'))
   write(join(root, '.git', 'HEAD'), 'ref: refs/heads/main\n')
-  write(join(root, 'package.json'), JSON.stringify({ name: 'shop', dependencies: { 'replay-core': pin } }))
-  write(join(root, 'src', 'page.ts'), "import { record } from 'replay-core/record'\nconst lazy = import('replay-core/player')\n")
-  const core = join(root, 'node_modules', 'replay-core')
+  write(join(root, 'package.json'), JSON.stringify({ name: 'shop', dependencies: { 'effect-session-replay': pin } }))
+  write(join(root, 'src', 'page.ts'), "import { record } from 'effect-session-replay/record'\nconst lazy = import('effect-session-replay/player')\n")
+  const core = join(root, 'node_modules', 'effect-session-replay')
   write(join(core, 'src', 'record', 'index.ts'), RECORD)
   write(join(core, 'src', 'server', 'store.ts'), SERVICE)
   write(
@@ -52,10 +52,10 @@ describe('untouched', () => {
 
   it.effect('a pin that is not a release is named; a release check’s own candidate is allowed', () =>
     Effect.gen(function* () {
-      const branch = product('github:turbotobias/replay-core#main')
-      assert.match((yield* problems(branch.root))[0] ?? '', /the pin is "github:turbotobias\/replay-core#main"/)
+      const branch = product('github:turbotobias/effect-session-replay#main')
+      assert.match((yield* problems(branch.root))[0] ?? '', /the pin is "github:turbotobias\/effect-session-replay#main"/)
       const commit = 'a'.repeat(40)
-      const candidate = product(`github:turbotobias/replay-core#${commit}`)
+      const candidate = product(`github:turbotobias/effect-session-replay#${commit}`)
       assert.lengthOf(yield* problems(candidate.root), 1)
       assert.deepStrictEqual(yield* problems(candidate.root, commit), [])
     }),
@@ -79,19 +79,19 @@ describe('untouched', () => {
       write(
         join(root, 'package.json'),
         JSON.stringify({
-          dependencies: { 'replay-core': 'github:turbotobias/replay-core#v0.1.1' },
-          pnpm: { patchedDependencies: { 'replay-core': 'patches/replay-core.patch' } },
-          resolutions: { 'replay-core': 'file:../replay-core' },
+          dependencies: { 'effect-session-replay': 'github:turbotobias/effect-session-replay#v0.1.1' },
+          pnpm: { patchedDependencies: { 'effect-session-replay': 'patches/effect-session-replay.patch' } },
+          resolutions: { 'effect-session-replay': 'file:../effect-session-replay' },
         }),
       )
-      write(join(root, 'patches', 'replay-core.patch'), '')
-      write(join(root, 'pnpm-workspace.yaml'), "overrides:\n  replay-core: link:../replay-core\ncatalog:\n  effect: 4.1.5\n")
+      write(join(root, 'patches', 'effect-session-replay.patch'), '')
+      write(join(root, 'pnpm-workspace.yaml'), "overrides:\n  effect-session-replay: link:../effect-session-replay\ncatalog:\n  effect: 4.1.5\n")
       const said = yield* problems(root)
       assert.deepStrictEqual(said, [
         'package.json changes the core through "resolutions": a product changes the core only through its seams',
         'package.json changes the core through "pnpm.patchedDependencies": a product changes the core only through its seams',
         'pnpm-workspace.yaml changes the core through "overrides": a product changes the core only through its seams',
-        'patches/replay-core.patch patches the core: a fix goes into the core, then the product moves its pin',
+        'patches/effect-session-replay.patch patches the core: a fix goes into the core, then the product moves its pin',
       ])
     }),
   )

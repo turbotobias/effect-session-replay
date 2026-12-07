@@ -1,4 +1,4 @@
-# replay-core
+# effect-session-replay
 
 **Session replay you host yourself.** Watch what a visitor saw — every click, scroll and failed request — kept on your
 own server, sent to no one else. Like rrweb, with the storage, the viewer and the privacy already done.
@@ -14,17 +14,17 @@ own server, sent to no one else. Like rrweb, with the storage, the viewer and th
 ## Try it in 30 seconds
 
 ```bash
-npm i github:turbotobias/replay-core#v0.7.0
+npm i github:turbotobias/effect-session-replay#v0.8.0
 ```
 
 ```ts
 // vite.config.ts
-import replay from 'replay-core/vite'
+import sessionReplay from 'effect-session-replay/vite'
 
-export default defineConfig({ plugins: [replay()] })
+export default defineConfig({ plugins: [sessionReplay()] })
 ```
 
-Run `npm run dev`, click around your app, and open **http://localhost:5173/__replay/**.
+Run `npm run dev`, click around your app, and open **http://localhost:5173/__session-replay/**.
 
 ![The viewer: visits listed on the left with their problems counted, one playing on the right with the typed name masked, its story below](docs/viewer.png)
 
@@ -36,7 +36,7 @@ your *bucket*, the place files go), and an admin page **watches** them.
 **1 · Record.** With the Vite plugin, name your server: `replay({ endpoint: '/api' })`. Without it, in your app's entry:
 
 ```ts
-import { record } from 'replay-core'
+import { record } from 'effect-session-replay'
 
 record({ tags: { user: user.id } }) // sends to /api/replay/…; tags let you find this user's visits
 ```
@@ -44,7 +44,7 @@ record({ tags: { user: user.id } }) // sends to /api/replay/…; tags let you fi
 **2 · Keep.** On Node with Express or Connect, in a folder on disk:
 
 ```ts
-import { folder_bucket, middleware } from 'replay-core/node'
+import { folder_bucket, middleware } from 'effect-session-replay/node'
 
 app.use(middleware({ bucket: folder_bucket('./replays'), watch: (request) => is_admin(request) }))
 ```
@@ -53,7 +53,7 @@ On Cloudflare Workers, Bun or Deno, the same routes as a `fetch` handler, here o
 
 ```ts
 import { env } from 'cloudflare:workers'
-import { handler } from 'replay-core/handler'
+import { handler } from 'effect-session-replay/handler'
 
 const replay = handler({ bucket: env.REPLAYS, watch: (request) => is_admin(request) })
 
@@ -65,7 +65,7 @@ export default { fetch: async (request: Request) => (await replay(request)) ?? a
 **3 · Watch.** On any page of your admin:
 
 ```ts
-import { viewer } from 'replay-core/viewer'
+import { viewer } from 'effect-session-replay/viewer'
 
 viewer(document.querySelector('#replays')!, { headers: { authorization: `Bearer ${token}` } })
 ```
@@ -82,7 +82,7 @@ const replay = handler({ bucket: folder_bucket('./replays'), watch: is_admin })
 export const handle = async ({ event, resolve }) => (await replay(event.request)) ?? resolve(event)
 ```
 
-**Next.js**: add `transpilePackages: ['replay-core']` to `next.config`, `record()` in a client component, and
+**Next.js**: add `transpilePackages: ['effect-session-replay']` to `next.config`, `record()` in a client component, and
 `app/api/[...replay]/route.ts`:
 
 ```ts
@@ -98,8 +98,8 @@ export { routes as GET, routes as POST }
 The same pieces as Effect values: the recorder an `Effect`, the routes a layer of your `HttpRouter`.
 
 ```ts
-import { recording } from 'replay-core'
-import { routes } from 'replay-core/handler'
+import { recording } from 'effect-session-replay'
+import { routes } from 'effect-session-replay/handler'
 
 Effect.runFork(recording({ endpoint: '/api' }))                                  // in the tab
 HttpRouter.serve(Layer.mergeAll(AppRoutes, routes({ bucket, watch: is_admin })))   // on the server

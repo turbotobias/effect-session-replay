@@ -119,7 +119,7 @@ export const BEACON_CHARS = 60_000
 const KEEPALIVE_BYTES = 60 * 1024
 
 /** Where the tab keeps the visit it records between pages (`sessionStorage`), unless the product names another key. */
-export const DOM_VISIT_KEY = 'replay-core-dom-visit'
+export const DOM_VISIT_KEY = 'effect-session-replay-dom-visit'
 
 /**
  * A send that did not land: the Worker refused it, or did not answer. A `Data` error, not a

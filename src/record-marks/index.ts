@@ -1,5 +1,5 @@
 /**
- * The tab's half of the marks format (`tt1`, `replay-core/marks`): records a
+ * The tab's half of the marks format (`tt1`, `effect-session-replay/marks`): records a
  * visit for the product's owner to replay — not the page itself, but where
  * the pointer went, what was clicked and scrolled, which pages, and the marks
  * that tell what the reader did (a link to another site, the product's chat,
@@ -15,7 +15,7 @@
  *   is (its id, the next chunk, the tally so far) is kept in the tab's
  *   `sessionStorage`, which goes when the tab does. No cookie, nothing kept
  *   longer. Half an hour away starts a new visit.
- * - **Who is never recorded** is the gate's (`replay-core/gate`), decided by
+ * - **Who is never recorded** is the gate's (`effect-session-replay/gate`), decided by
  *   the product's first load before it loads this chunk; a private page
  *   (`ReplayPages.private`) records nothing here either.
  * - **It costs little**: it starts once the page is idle, throttles what
@@ -62,7 +62,7 @@ const AD_IDS = ['gclid', 'gbraid', 'wbraid', 'fbclid', 'msclkid', 'li_fat_id', '
 const FIELDS = 'input, textarea, select, [contenteditable=""], [contenteditable="true"]'
 
 /** Where the tab keeps its visit, when the product names nowhere else (turbotobias: `tt-replay`). */
-export const MARKS_VISIT_KEY = 'replay-core-marks'
+export const MARKS_VISIT_KEY = 'effect-session-replay-marks'
 
 /** Where the recording is, kept in the tab between its pages. */
 export const MarksVisit = Schema.Struct({
@@ -571,7 +571,7 @@ export const page_idle: Effect.Effect<void> = Effect.callback<void>((resume) => 
 
 /**
  * Record this page, once it is idle: what a product's client calls after its
- * gate let the tab record (`replay-core/gate`), with its seams and its
+ * gate let the tab record (`effect-session-replay/gate`), with its seams and its
  * `HttpClient` provided.
  */
 export const record_marks = (options: TMarksOptions = {}) => page_idle.pipe(Effect.andThen(start_marks(options)))

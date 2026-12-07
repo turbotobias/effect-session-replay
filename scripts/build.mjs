@@ -1,6 +1,6 @@
 /**
  * The core built to JavaScript, for Node (v0.7.0): `dist/`, what the package's `node` exports
- * point to, so `replay-core/handler` and `replay-core/node` run under plain Node with no bundler.
+ * point to, so `effect-session-replay/handler` and `effect-session-replay/node` run under plain Node with no bundler.
  * Bundlers and Workers read the TypeScript in `src/` as before. Committed, and `test/dist.test.ts`
  * fails when it is not this build of today's `src/`.
  *

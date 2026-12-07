@@ -1,7 +1,7 @@
 /**
  * The tab's half of a visit's story (v0.4.0): what every recorder collects beside its own format —
  * our own script errors, a request to our site that failed or was slow, rage taps, dead taps, the
- * page's load time, and the product's own steps (`replay-core/say`) — and counts as it goes.
+ * page's load time, and the product's own steps (`effect-session-replay/say`) — and counts as it goes.
  *
  * It costs a recorded tab little, and nothing it would not pay otherwise:
  *

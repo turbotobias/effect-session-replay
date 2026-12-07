@@ -2,14 +2,14 @@
 /**
  * Move a product onto another version of the core:
  *
- *   node ../replay-core/scripts/adopt.mjs <version> [product dir] [--test "<command>"]
- *   node ../replay-core/scripts/adopt.mjs --ref <commit> [product dir] [--test "<command>"]
+ *   node ../effect-session-replay/scripts/adopt.mjs <version> [product dir] [--test "<command>"]
+ *   node ../effect-session-replay/scripts/adopt.mjs --ref <commit> [product dir] [--test "<command>"]
  *
  * `--ref` pins a release candidate's commit, for `release.mjs`'s check in a scratch worktree only:
- * a product's own test refuses any pin but a tag (`replay-core/untouched`).
+ * a product's own test refuses any pin but a tag (`effect-session-replay/untouched`).
  *
- * 1. finds the package.json under the product dir that depends on `replay-core` (the dir's own,
- *    or one of its workspace's packages) and moves its pin to `github:turbotobias/replay-core#v<version>`;
+ * 1. finds the package.json under the product dir that depends on `effect-session-replay` (the dir's own,
+ *    or one of its workspace's packages) and moves its pin to `github:turbotobias/effect-session-replay#v<version>`;
  * 2. refuses unless that package is on the core's `effect` exactly, and on its `@effect/ui`
  *    exactly when it uses it (its own version, or its workspace catalog's when it says
  *    `catalog:`): the core's peers are exact, `@effect/ui` optional (a product that records the
@@ -17,7 +17,7 @@
  * 3. prints CHANGES.md from the product's version up to the new one — what to read before moving;
  * 4. installs (where the package keeps its lockfile: the workspace's root, or a package that stands
  *    alone), and runs the product's conformance test: `--test` names the command, or the test
- *    file under the package's `test/` that imports `replay-core/conformance` is run with vitest;
+ *    file under the package's `test/` that imports `effect-session-replay/conformance` is run with vitest;
  * 5. checks the installed core is the release's, untouched (`verify.mjs`).
  *
  * It reads and writes package.json and nothing else of the product's; the install writes its
@@ -48,7 +48,7 @@ const [version, dir = '.'] =
   ref === undefined ? positional : [JSON.parse(readFileSync(join(CORE, 'package.json'), 'utf8')).version, positional[0] ?? '.']
 if (version === undefined || !/^\d+\.\d+\.\d+$/.test(version))
   fail('usage: adopt.mjs <x.y.z> [product dir] [--test "<command>"], or --ref <commit> [product dir]')
-const PIN = ref === undefined ? `github:turbotobias/replay-core#v${version}` : `github:turbotobias/replay-core#${ref}`
+const PIN = ref === undefined ? `github:turbotobias/effect-session-replay#v${version}` : `github:turbotobias/effect-session-replay#${ref}`
 
 const read_json = (path) => JSON.parse(readFileSync(path, 'utf8'))
 const product = resolve(dir)
@@ -59,13 +59,18 @@ const pinned_in = () => {
   for (const group of ['apps', 'libs', 'packages'])
     if (existsSync(join(product, group)))
       for (const name of readdirSync(join(product, group))) candidates.push(join(product, group, name, 'package.json'))
-  return candidates.find((path) => existsSync(path) && read_json(path).dependencies?.['replay-core'] !== undefined)
+  return candidates.find((path) => existsSync(path) && read_json(path).dependencies?.['effect-session-replay'] !== undefined)
 }
 
 const manifest = pinned_in()
-if (manifest === undefined) fail(`nothing under ${product} depends on replay-core`)
+if (manifest === undefined)
+  fail(
+    existsSync(join(product, 'package.json')) && readFileSync(join(product, 'package.json'), 'utf8').includes('"replay-core"')
+      ? 'this product still pins the core by its old name, replay-core: rename the dependency, its imports and its test first (CHANGES.md, v0.8.0)'
+      : `nothing under ${product} depends on effect-session-replay`,
+  )
 const pkg = read_json(manifest)
-const before = /#v(\d+\.\d+\.\d+)$/.exec(pkg.dependencies['replay-core'])?.[1] ?? '0.0.0'
+const before = /#v(\d+\.\d+\.\d+)$/.exec(pkg.dependencies['effect-session-replay'])?.[1] ?? '0.0.0'
 
 /** What the workspace's catalog says of a dependency, for a package that says `catalog:`. */
 const catalog_of = (name) => {
@@ -109,10 +114,10 @@ const read = sections.filter((section) => {
   const said = /^## v(\d+\.\d+\.\d+)/.exec(section)?.[1]
   return said !== undefined && older(said, before) > 0 && older(said, version) <= 0
 })
-say(`replay-core ${before} → ${version} in ${relative(product, manifest) || 'package.json'}\n`)
+say(`effect-session-replay ${before} → ${version} in ${relative(product, manifest) || 'package.json'}\n`)
 say(read.length === 0 ? '(CHANGES.md says nothing between them)\n' : read.join('\n'))
 
-pkg.dependencies['replay-core'] = PIN
+pkg.dependencies['effect-session-replay'] = PIN
 writeFileSync(manifest, `${JSON.stringify(pkg, null, 2)}\n`)
 
 const run = (command, cwd) => {
@@ -122,7 +127,7 @@ const run = (command, cwd) => {
 const conformance_file = () => {
   const tests = join(dirname(manifest), 'test')
   if (!existsSync(tests)) return undefined
-  const file = readdirSync(tests).find((name) => /\.test\.ts$/.test(name) && readFileSync(join(tests, name), 'utf8').includes('replay-core/conformance'))
+  const file = readdirSync(tests).find((name) => /\.test\.ts$/.test(name) && readFileSync(join(tests, name), 'utf8').includes('effect-session-replay/conformance'))
   return file === undefined ? undefined : join('test', file)
 }
 /** Where the package's install runs: the nearest folder up from it, within the product, with a lockfile. */
@@ -139,7 +144,7 @@ try {
   const file = conformance_file()
   if (test !== undefined) run(test, product)
   else if (file !== undefined) run(`npx vitest run ${file}`, dirname(manifest))
-  else fail('no test imports replay-core/conformance: a product runs it against its seams (DESIGN.md, "Conformance")')
+  else fail('no test imports effect-session-replay/conformance: a product runs it against its seams (DESIGN.md, "Conformance")')
   run(`node "${join(CORE, 'scripts', 'verify.mjs')}" "${dirname(manifest)}"`, product)
 } catch {
   fail('the install or the conformance run failed: the pin is moved, nothing else is; read the output above')

@@ -6,7 +6,7 @@
  * reacts and a part that does not, quick taps on one spot, requests that land, fail and are slow, a
  * script error — against the same visit recording nothing. The median of `--runs` (5) each.
  *
- *   node scripts/bench.mjs [--runs 5] [--json out.json] [--base ../replay-core]
+ *   node scripts/bench.mjs [--runs 5] [--json out.json] [--base ../effect-session-replay]
  *
  * With `--base`, another checkout of the core (the release before) is measured the same way, its
  * runs interleaved with this one's, so a busy machine's drift falls on both alike.

@@ -65,7 +65,7 @@ export const Text = (max: number) => Schema.String.check(Schema.isMaxLength(max)
  * - `chat`, `wrote` — opened the product's chat; wrote in it (never what);
  * - `copy` — copied: the words, unless out of a field;
  * - `depth` — how far down the page they have seen, in %;
- * - `error`, `request`, `dead`, `load`, `step` — the visit's story (v0.4.0, `replay-core/story`):
+ * - `error`, `request`, `dead`, `load`, `step` — the visit's story (v0.4.0, `effect-session-replay/story`):
  *   our own script's error, a request to our site failed or slow (its method, its path with keys
  *   cut, its status, its ms — never its query or a body), a tap on what looked tappable and did
  *   nothing, the page's load time, the product's own step. Rage is the clicks' own (`./tally.ts`).

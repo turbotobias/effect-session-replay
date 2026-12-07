@@ -4,7 +4,7 @@
  *
  * ```ts
  * import express from 'express'
- * import { folder_bucket, middleware } from 'replay-core/node'
+ * import { folder_bucket, middleware } from 'effect-session-replay/node'
  *
  * const app = express()
  * app.use(middleware({ bucket: folder_bucket('./replays'), watch: (request) => is_admin(request) }))
@@ -31,7 +31,7 @@ export { handler, memory_bucket, routes, type THandlerOptions } from '../handler
 export const folder_bucket = (dir: string): TReplayBucket => {
   const file = (key: string) => join(dir, encodeURIComponent(key))
   const ready = mkdir(dir, { recursive: true }).then(() =>
-    writeFile(join(dir, '.gitignore'), "# replay-core's visits, never committed\n*\n"),
+    writeFile(join(dir, '.gitignore'), "# effect-session-replay's visits, never committed\n*\n"),
   )
   return {
     put: async (key, body, options) => {

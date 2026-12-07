@@ -94,7 +94,7 @@ export const MarksSummary = Schema.Struct({
   /** Each page and how long they were on it. */
   pages: or(Schema.Array(Schema.Tuple([Text(200), Int(0, MAX_MS)])).check(Schema.isMaxLength(50)), []),
   /**
-   * What the visit's story says so far (v0.4.0, `replay-core/story`): errors, requests failed and
+   * What the visit's story says so far (v0.4.0, `effect-session-replay/story`): errors, requests failed and
    * slow, rage (the tally's own) and dead taps, the slowest load, the product's steps reached. What a
    * product's list filters by; a chunk from before has none.
    */
