@@ -1,26 +1,25 @@
 # effect-session-replay
 
-**Session replay you host yourself, built on Effect.** See what each user saw, with every click, scroll and failed
-request, kept on your own server and sent to no one else.
+**Session replay, ported from rrweb to Effect.** See what each user saw, with every click, scroll and failed
+request, hosted on self
 
-**[▶ Live demo](https://turbotobias.github.io/effect-session-replay/)**: use an app on one side and watch its replay on
-the other as it happens. All of it runs in your browser.
+**[▶ Live demo](https://turbotobias.github.io/effect-session-replay/)**
 
-**[⚖️ How it compares](#how-it-compares)** with rrweb, PostHog, Sentry, LogRocket, FullStory and others.
+**[⚖️ How it compares](#how-it-compares)** with rrweb and others
 
 > [!NOTE]
 > **Alpha.** It runs in production in four products, but its API may change between minor versions until 1.0. Pin a
-> tag, and read [CHANGES.md](CHANGES.md) before you move to a new one.
+> tag and read [CHANGES.md](CHANGES.md) before you upgrade 
 
 ![A booking page on the left, its replay a moment behind on the right, and the visit's story below: load, POST /api/book · 500, error, rage tap](docs/replay.gif)
 
 |  |  |
 | --- | --- |
-| 🧩 **Effect-native** | The recorder is an `Effect`, the server a layer of your `HttpRouter`, every decision a service you can replace |
-| 🗄️ **Your storage** | A folder, Cloudflare R2, or anything with `put`, `get`, `list` and `delete`. No vendor |
-| 🔒 **Private by default** | Typing is masked. Bots, Do Not Track and Global Privacy Control are never recorded |
-| 🐞 **Bugs come marked** | Errors, failed requests and rage taps sit on the timeline. Click one to jump to it |
-| ⚖️ **Cost on the label** | 23.3 kB at page load, and the recorder (10.7 kB) only for visitors who are recorded. Every example below shows what it costs |
+| 🧩 **Effect** | The recorder is an `Effect` and the server is a `HttpRouter` layer |
+| 🗄️ **Storage** | Anything with `put`, `get`, `list` and `delete` (a folder, Cloudflare R2)|
+| 🔒 **Private** | Typing is masked by default. Bots, Do Not Track and Global Privacy Control are never recorded |
+| 🐞 **Bugs** | Click on errors, failed requests and rage taps on the timeline |
+| ⚖️ **Cost** | 23.3 kB at page load, and 10.7 kB only for recorded visitors |
 
 ```mermaid
 flowchart LR
@@ -53,7 +52,11 @@ The steps it follows are in [docs/setup.md](docs/setup.md).
 import { Effect } from 'effect'
 import { recording } from 'effect-session-replay'
 
-Effect.runFork(recording({ tags: { user: user.id } }))
+Effect.runFork(
+  recording({ 
+    tags: { user: user.id } 
+  })
+)
 
 // ⚖️ on a mid phone
 //    load      +5 kB over your Effect app, +10.7 kB once recorded
@@ -75,7 +78,12 @@ const ReplayRoutes = routes({
   watch: is_admin,     // (request) => boolean: who may play visits
 })
 
-HttpRouter.serve(Layer.mergeAll(AppRoutes, ReplayRoutes))
+HttpRouter.serve(
+  Layer.mergeAll(
+    AppRoutes, 
+    ReplayRoutes
+  )
+)
 
 // ⚖️ in Node, counting Effect's own load
 //    start     183 ms
@@ -131,7 +139,9 @@ export default defineConfig({
 ```ts
 import { record } from 'effect-session-replay'
 
-const stop = record({ tags: { user: user.id } })
+const stop = record({ 
+  tags: { user: user.id } 
+})
 
 // ⚖️ on a mid phone
 //    load      23.3 kB, +10.7 kB once recorded
@@ -165,10 +175,16 @@ app.use(
 import { env } from 'cloudflare:workers'
 import { handler } from 'effect-session-replay/handler'
 
-const replay = handler({ bucket: env.REPLAYS, watch: is_admin })
+const replay = handler({ 
+  bucket: env.REPLAYS, 
+  watch: is_admin 
+})
 
 export default {
-  fetch: async (request: Request) => (await replay(request)) ?? app.fetch(request),
+  fetch: async (request: Request) => {
+    return (await replay(request)) ?? 
+      app.fetch(request)
+  }
 }
 
 // ⚖️ counting Effect's own load
