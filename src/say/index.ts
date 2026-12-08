@@ -73,6 +73,15 @@ const ours = (address: string, origin: string): string | null => {
   return address.slice(origin.length).split(/[?#]/)[0] ?? null
 }
 
+/**
+ * What a browser says of itself, never of a script (v0.8.3): `ResizeObserver loop completed with
+ * undelivered notifications` is a layout that settled a frame late, nothing a visitor sees.
+ */
+const BROWSER_SAYS = /^(?:Uncaught )?(?:Error: )?ResizeObserver loop/i
+
+/** An address without its query and fragment. */
+const bare = (address: string): string => address.split(/[?#]/)[0] ?? address
+
 /** The first line of a stack that names a script of ours, as `path:line:column`. */
 const stack_where = (stack: string, origin: string): string | null => {
   for (const line of stack.split('\n')) {
@@ -90,17 +99,32 @@ const text_of = (value: unknown): string => (typeof value === 'string' ? value :
  * A script error, when it is ours: thrown by a script from the page's own `origin`, by its file,
  * or by its stack for a promise nobody caught. Another site's script (a browser says only "Script
  * error." of one) and an extension's are not ours, and are none.
+ *
+ * Nor, given the `page`'s own address (v0.8.3), what an app's own browser put into it: Instagram's
+ * and LINE's inject scripts of their own, and WebKit names the page itself as where they failed
+ * (`Can't find variable: _AutofillCallbackHandler`, five visits of Keawloon's in three days). A
+ * product's scripts are files; the page's own address is never one of them. Nor what the browser
+ * says of its layout ({@link BROWSER_SAYS}).
  */
-export const error_said = (event: TErrorEvent | TRejection, origin: string, at: number): TSaid | null => {
+export const error_said = (
+  event: TErrorEvent | TRejection,
+  origin: string,
+  at: number,
+  page?: string,
+): TSaid | null => {
+  const own = page === undefined ? null : ours(bare(page), origin)
   if ('reason' in event) {
     const reason = event.reason
     if (!(reason instanceof Error) || typeof reason.stack !== 'string') return null
     if (reason.name === 'AbortError') return null
+    if (BROWSER_SAYS.test(reason.message)) return null
     const where = stack_where(reason.stack, origin)
-    return where === null ? null : { k: 'error', at, what: `${reason.name}: ${reason.message}`.slice(0, 300), where }
+    if (where === null || (own !== null && where.startsWith(`${own}:`))) return null
+    return { k: 'error', at, what: `${reason.name}: ${reason.message}`.slice(0, 300), where }
   }
+  if (BROWSER_SAYS.test(text_of(event.message))) return null
   const file = ours(text_of(event.filename), origin)
-  if (file === null) return null
+  if (file === null || file === own) return null
   const line = typeof event.lineno === 'number' ? event.lineno : 0
   const column = typeof event.colno === 'number' ? event.colno : 0
   return { k: 'error', at, what: text_of(event.message).slice(0, 300), where: `${file}:${line}:${column}` }
@@ -111,7 +135,7 @@ export const error_said = (event: TErrorEvent | TRejection, origin: string, at: 
  * `Window`, so a product's Worker can type a module that imports this one (it says a step).
  */
 export type TEarlyTab = {
-  readonly location: { readonly origin: string }
+  readonly location: { readonly origin: string; readonly href?: string }
   addEventListener(type: 'error' | 'unhandledrejection', heard: (event: TErrorEvent | TRejection) => void): void
   removeEventListener(type: 'error' | 'unhandledrejection', heard: (event: TErrorEvent | TRejection) => void): void
 }
@@ -132,7 +156,7 @@ export const hear_early = (win: TEarlyTab | undefined = tab_here()): (() => void
   if (win === undefined) return () => {}
   const heard = (event: TErrorEvent | TRejection) => {
     if (holder()[EAR] !== undefined) return
-    const item = error_said(event, win.location.origin, Date.now())
+    const item = error_said(event, win.location.origin, Date.now(), win.location.href)
     if (item !== null) said(item)
   }
   win.addEventListener('error', heard)

@@ -16,11 +16,11 @@ import { HEAD_HEADER, LogChunkJson, ReplayHead, StoryMark, StorySummary, log_chu
 import { MarksAddress, events_of } from '../src/marks'
 import { story_of_marks } from '../src/player-marks'
 import { story_of_log, visit_log_of } from '../src/player'
-import { story_of_dom } from '../src/player-dom'
+import { fitted, is_phone, shell_side, story_of_dom } from '../src/player-dom'
 import { start_recording, type TTabWindow } from '../src/record'
 import { start_marks, type TMarksTab } from '../src/record-marks'
 import { listen_said, say_problem, say_step } from '../src/say'
-import { collect_story, spaced_text } from '../src/story/collect'
+import { NO_ANSWER_WAIT_MS, collect_story, spaced_text } from '../src/story/collect'
 import { Replays } from '../src/server'
 import {
   STORY_NONE,
@@ -37,6 +37,7 @@ import {
   story_matches,
   story_moments,
   story_said,
+  story_told,
   summary_of,
   type TStoryMark,
   type TStorySummary,
@@ -127,7 +128,7 @@ describe('a mark and a summary', () => {
     assert.strictEqual(said({ k: 'dead', at: AT, x: 0, y: 0, tag: 'button', text: 'Book' }), 'Tapped “Book”, nothing happened')
     assert.strictEqual(said({ k: 'step', at: AT, name: 'deposit-asked' }), 'Deposit asked')
     assert.strictEqual(said({ k: 'step', at: AT, name: 'booked' }), 'booked')
-    assert.strictEqual(said({ k: 'load', at: AT, path: '/', ms: 12_400 }), 'Page loaded in 12 s')
+    assert.strictEqual(said({ k: 'load', at: AT, path: '/', ms: 12_400 }), 'Took 12 s to show the page')
     assert.isFalse(is_problem({ k: 'request', at: AT, method: 'GET', path: '/x', status: 200, ms: 100 }))
     assert.isFalse(is_problem({ k: 'load', at: AT, path: '/', ms: 1000 }))
     assert.isTrue(is_problem({ k: 'load', at: AT, path: '/', ms: 9000 }))
@@ -197,6 +198,14 @@ describe('the collector', () => {
     window.dispatchEvent(new ErrorEvent('error', { message: 'TypeError: a is undefined', filename: 'https://sample.test/assets/app-1a2b.js?v=3', lineno: 10, colno: 4 }))
     window.dispatchEvent(new ErrorEvent('error', { message: 'Script error.', filename: '' }))
     window.dispatchEvent(new ErrorEvent('error', { message: 'boom', filename: 'https://ads.example.com/tag.js', lineno: 1, colno: 1 }))
+    // What an app's own browser put into the page fails at the page's own address: not ours.
+    window.dispatchEvent(
+      new ErrorEvent('error', { message: "ReferenceError: Can't find variable: _AutofillCallbackHandler", filename: location.href, lineno: 1, colno: 9 }),
+    )
+    // Nor what the browser says of its layout, at our own file.
+    window.dispatchEvent(
+      new ErrorEvent('error', { message: 'ResizeObserver loop completed with undelivered notifications.', filename: 'https://sample.test/assets/app-1a2b.js', lineno: 0, colno: 0 }),
+    )
     collector.stop()
     say_step('booked')
     const said = marks.map(({ mark }) => mark)
@@ -228,7 +237,14 @@ describe('the collector', () => {
     await fetch('/api/gone').catch(() => 'gone')
     await fetch('/api/replay/abc/0', { method: 'POST' })
     await fetch('https://elsewhere.example/api/fail')
-    await wait(0)
+    // A beacon, sent to outlive the page, is not waited on.
+    await fetch('/api/gone', { method: 'POST', keepalive: true }).catch(() => 'gone')
+    // An unanswered one is a mark only once the page is still here a second later.
+    await wait(NO_ANSWER_WAIT_MS + 100)
+    // One cut off as the page is left: never.
+    await fetch('/api/gone').catch(() => 'gone')
+    window.dispatchEvent(new Event('pagehide'))
+    await wait(NO_ANSWER_WAIT_MS + 100)
     collector.stop()
     assert.deepStrictEqual(
       marks.map(({ mark }) => (mark.k === 'request' ? `${mark.method} ${mark.path} ${mark.status} ${mark.ms >= 3000 ? 'slow' : 'quick'}` : mark.k)),
@@ -270,6 +286,32 @@ describe('the collector', () => {
         ['button', '', AT + 2_400],
       ],
     )
+  }, 8_000)
+
+  it('calls quick taps that change the page each time no rage, and a tap that saves or shares no dead one', async () => {
+    document.body.innerHTML = `
+      <button id="more">+</button><span id="count">1</span>
+      <a id="save" href="/receipt.png" download>Save receipt</a>
+      <button id="share">Share</button>`
+    const element = (id: string) => document.getElementById(id) ?? assert.fail(id)
+    element('more').addEventListener('click', () => {
+      element('count').textContent = String(Number(element('count').textContent) + 1)
+    })
+    const sheet = { opened: 0 }
+    Object.assign(navigator, { share: async () => void (sheet.opened += 1) })
+    const { clock, collector, kinds } = collecting(async () => new Response('ok'))
+    for (const x of [100, 101, 102, 101]) {
+      tap(element('more'), x, 100)
+      clock.now += 100
+    }
+    element('share').addEventListener('click', () => void navigator.share({ title: 'Receipt' }))
+    clock.now += 2_000
+    tap(element('share'), 300, 400)
+    await wait(1_200)
+    collector.stop()
+    assert.deepStrictEqual(kinds(), [])
+    assert.strictEqual(sheet.opened, 1)
+    Reflect.deleteProperty(navigator, 'share')
   }, 8_000)
 
   it('reads a tapped control’s words apart, as they read, and no further than its first ones', () => {
@@ -449,4 +491,33 @@ describe('the list', () => {
       assert.lengthOf(all.replays, 5)
     }).pipe(Effect.provide(Replays.layerTest(memory_bucket()))),
   )
+})
+
+describe('a problem said whole, and the phone it is drawn in', () => {
+  it('says what each problem means, in the product’s words where it gives them', () => {
+    const gone: TStoryMark = { k: 'request', at: AT, method: 'GET', path: '/api/pay/:key', status: 0, ms: 504 }
+    assert.include(story_told(gone), 'GET /api/pay/:key, and no answer came back (0.5 s)')
+    assert.include(story_told({ k: 'load', at: AT, path: '/', ms: 5_300 }), '5.3 s')
+    assert.strictEqual(story_told({ k: 'step', at: AT, name: 'booked' }), '')
+    const thai = { ...STORY_WORDS_EN, told: { rage: 'แตะซ้ำ' } }
+    assert.strictEqual(story_told({ k: 'rage', at: AT, x: 1, y: 1 }, thai), 'แตะซ้ำ')
+    assert.include(story_told({ k: 'dead', at: AT, x: 1, y: 1, tag: 'a', text: '' }, thai), 'nothing changed')
+  })
+
+  it('draws a phone’s visit in a phone, its sides beside it and nothing above or below', () => {
+    const phone = { width: 402, height: 720 }
+    assert.isTrue(is_phone(phone))
+    assert.isFalse(is_phone({ width: 1280, height: 800 }))
+    assert.strictEqual(shell_side({ width: 1280, height: 800 }), 0)
+    assert.strictEqual(shell_side(phone), 14)
+    // A wide room: the page as tall as the room, its phone's sides beside it.
+    const wide = fitted(phone, { width: 740, height: 720 }, true)
+    assert.strictEqual(wide.scale, 1)
+    assert.strictEqual(wide.top, 0)
+    // A narrow one: the page and its sides together as wide as the room.
+    const narrow = fitted(phone, { width: 215, height: 720 }, true)
+    assert.closeTo(narrow.scale, 0.5, 1e-9)
+    assert.closeTo(narrow.left, 7, 1e-9)
+    assert.closeTo(fitted(phone, { width: 201, height: 720 }, false).scale, 0.5, 1e-9)
+  })
 })

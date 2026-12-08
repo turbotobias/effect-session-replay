@@ -37,6 +37,7 @@ import {
   type TDomEvent,
   type TDomNode,
 } from '../domain/dom'
+import { fitted, shell_draw, shell_of } from './shell'
 
 /** The pointer's trail: its colour, its width in px, how long a point of it stays (ms). */
 export type TPlayerTail = { readonly color: string; readonly width: number; readonly duration: number }
@@ -53,6 +54,8 @@ export type TPlayerOptions = {
   readonly skip?: boolean
   /** The pointer's trail, or none (the default). */
   readonly tail?: TPlayerTail | false
+  /** A visit on a phone drawn in a phone (`./shell.ts`, v0.8.3): on unless `false`. */
+  readonly shell?: boolean
 }
 
 /** The visitor's window, as the frame is drawn at. */
@@ -87,6 +90,13 @@ export type TDomPlayer = {
   readonly playing: () => boolean
   readonly speed: (times: number) => void
   readonly skip: (on: boolean) => void
+  /** The visitor's window, as drawn. */
+  readonly size: () => TPlayerSize
+  /**
+   * The page as large as fits `box` (the room the product gives it, in its pixels), in its middle,
+   * its phone's sides beside it (v0.8.3): the wrapper moved and scaled to it.
+   */
+  readonly fit: (box: TPlayerSize) => void
   readonly destroy: () => void
 }
 
@@ -196,7 +206,9 @@ export const dom_player = (events: ReadonlyArray<TDomEvent>, options: TPlayerOpt
   iframe.setAttribute('sandbox', 'allow-same-origin')
   iframe.setAttribute('scrolling', 'no')
   iframe.setAttribute('tabindex', '-1')
-  Object.assign(iframe.style, { border: '0', display: 'block', pointerEvents: 'none', background: '#fff' })
+  // Placed, so the phone drawn behind it (positioned too, and before it) stays behind.
+  Object.assign(iframe.style, { border: '0', display: 'block', pointerEvents: 'none', background: '#fff', position: 'relative' })
+  const shell = options.shell === false ? null : shell_of(host)
   const mouse = host.createElement('div')
   mouse.className = 'replayer-mouse'
   Object.assign(mouse.style, {
@@ -220,6 +232,7 @@ export const dom_player = (events: ReadonlyArray<TDomEvent>, options: TPlayerOpt
     Object.assign(trail.style, { position: 'absolute', left: '0', top: '0', pointerEvents: 'none', zIndex: '1' })
   }
   // appendChild, not append: a product built with Workers' types sees HTMLRewriter's Element.append.
+  if (shell !== null) wrapper.appendChild(shell)
   wrapper.appendChild(iframe)
   if (trail !== null) wrapper.appendChild(trail)
   wrapper.appendChild(mouse)
@@ -514,6 +527,7 @@ export const dom_player = (events: ReadonlyArray<TDomEvent>, options: TPlayerOpt
     iframe.setAttribute('height', String(height))
     wrapper.style.width = `${width}px`
     wrapper.style.height = `${height}px`
+    if (shell !== null) shell_draw(shell, size)
     if (trail !== null) {
       trail.width = width
       trail.height = height
@@ -970,6 +984,12 @@ export const dom_player = (events: ReadonlyArray<TDomEvent>, options: TPlayerOpt
     },
     skip: (on) => {
       skipping = on
+    },
+    size: () => size,
+    fit: (box) => {
+      const { scale, left, top } = fitted(size, box, shell !== null)
+      wrapper.style.transformOrigin = 'top left'
+      wrapper.style.transform = `translate(${left}px, ${top}px) scale(${scale})`
     },
     destroy: () => {
       halt()

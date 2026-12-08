@@ -49,6 +49,17 @@ const SAME_ERROR = 3
 /** Dead taps watched at once, at most. */
 const WATCHING_MOST = 3
 
+/**
+ * How long a request that got no answer waits before it is a mark (v0.8.3): a page that is left or
+ * reloaded cuts its requests off, and the browser calls each a network failure. Keawloon's pay page
+ * reloaded on "paid" while one more ask was out (2026-12-08): marked "got no answer", though the
+ * server had answered. A page still here a second later, and not left meanwhile, had a real one.
+ */
+export const NO_ANSWER_WAIT_MS = 1_000
+
+/** A download, as a page starts one: a link that saves, or a file it made. Never a dead tap. */
+const SAVES = 'a[download], a[href^="blob:"], a[href^="data:"]'
+
 /** What a recorder tells its story's collector. */
 export type TStoryCollect = {
   readonly win: Window
@@ -143,7 +154,7 @@ export const collect_story = (options: TStoryCollect): TStoryCollector => {
   }
   const unheard = listen_said(heard)
   const on_error = (event: ErrorEvent | PromiseRejectionEvent) => {
-    const said = error_said(event, win.location.origin, now())
+    const said = error_said(event, win.location.origin, now(), win.location.href)
     if (said !== null) heard(said, true)
   }
 
@@ -166,11 +177,24 @@ export const collect_story = (options: TStoryCollect): TStoryCollector => {
       if (status === NO_ANSWER || status >= 400 || ms >= SLOW_MS)
         add({ k: 'request', at: now(), method, path: cut(url.pathname), status, ms })
     }
+    // A request sent to outlive its page (`keepalive`: a beacon of the product's own) is not the
+    // page waiting on an answer: one cut off as the page closes is nothing a visitor met.
+    const beacon = init?.keepalive === true || (input instanceof Request && input.keepalive)
+    const unanswered = () => {
+      const at = now()
+      const ms = Math.max(0, at - started)
+      const left = away
+      win.setTimeout(() => {
+        if (stopped || away !== left) return
+        add({ k: 'request', at, method, path: cut(url.pathname), status: NO_ANSWER, ms })
+      }, NO_ANSWER_WAIT_MS)
+    }
     // The page gets the very promise `fetch` gave: this only listens beside it.
     promise.then(
       (response) => said(response.status),
       (error: unknown) => {
-        if (!(error instanceof Error && error.name === 'AbortError')) said(NO_ANSWER)
+        if (error instanceof Error && error.name === 'AbortError') return
+        if (!beacon) unanswered()
       },
     )
     return promise
@@ -181,6 +205,36 @@ export const collect_story = (options: TStoryCollect): TStoryCollector => {
   let recent: Array<readonly [number, number, number]> = []
   let watching = 0
   let away = 0
+  /**
+   * What a page does that the page cannot see (v0.8.3): a share sheet, a print, a download. A tap
+   * that did one is not dead: Keawloon's "Save receipt" tapped in Safari shares the file, and was
+   * marked dead for it.
+   */
+  let elsewhere = 0
+  /**
+   * A burst of taps on one spot, and whether the page changed in it (v0.8.3): a stepper's "+"
+   * tapped four times, each time the count went up, is quick tapping, not rage.
+   */
+  let burst: MutationObserver | null = null
+  let burst_reacted = false
+  const burst_end = () => {
+    burst?.disconnect()
+    burst = null
+  }
+  const burst_start = () => {
+    burst_end()
+    burst_reacted = false
+    const observer = new MutationObserver(() => {
+      burst_reacted = true
+    })
+    observer.observe(doc.documentElement, { subtree: true, childList: true, attributes: true, characterData: true })
+    burst = observer
+    win.setTimeout(() => {
+      if (burst === observer) burst_end()
+    }, RAGE_MS * RAGE_TAPS)
+  }
+  /** Did the page change since the burst began? What is changed but not yet told counts too. */
+  const burst_changed = () => burst_reacted || (burst !== null && burst.takeRecords().length > 0)
   const tapped_words = (target: Element, control: Element): string =>
     target.closest(unnamed) !== null ? '' : words_kept(control.getAttribute('aria-label') || spaced_text(control), 40)
   const looks_tappable = (target: Element): Element | null =>
@@ -196,7 +250,7 @@ export const collect_story = (options: TStoryCollect): TStoryCollector => {
       reacted = true
     })
     observer.observe(doc.documentElement, { subtree: true, childList: true, attributes: true, characterData: true })
-    const before = { href: win.location.href, focus: doc.activeElement, x: win.scrollX, y: win.scrollY, requests, away }
+    const before = { href: win.location.href, focus: doc.activeElement, x: win.scrollX, y: win.scrollY, requests, away, elsewhere }
     win.setTimeout(() => {
       watching -= 1
       observer.disconnect()
@@ -206,7 +260,8 @@ export const collect_story = (options: TStoryCollect): TStoryCollector => {
         win.scrollX === before.x &&
         win.scrollY === before.y &&
         requests === before.requests &&
-        away === before.away
+        away === before.away &&
+        elsewhere === before.elsewhere
       if (!reacted && same)
         add({ k: 'dead', at, x, y, tag: control.tagName.toLowerCase().slice(0, 20), text: tapped_words(target, control) })
     }, DEAD_MS)
@@ -214,13 +269,16 @@ export const collect_story = (options: TStoryCollect): TStoryCollector => {
 
   const on_click = (event: MouseEvent) => {
     const target = event.target
+    // A download a script starts clicks a link it made: not a person's tap, but the page doing something.
+    if (target instanceof Element && target.closest(SAVES) !== null) elsewhere += 1
     if (!trusted(event) || !(target instanceof Element)) return
     const at = now()
     const x = Math.round(event.clientX)
     const y = Math.round(event.clientY)
     recent = recent.filter(([when, rx, ry]) => at - when < RAGE_MS && Math.hypot(rx - x, ry - y) < RAGE_PX)
+    if (recent.length === 0) burst_start()
     recent.push([at, x, y])
-    if (counts_rage && recent.length === RAGE_TAPS) add({ k: 'rage', at, x, y })
+    if (counts_rage && recent.length === RAGE_TAPS && !burst_changed()) add({ k: 'rage', at, x, y })
     // One watch for a burst on one spot: its first tap's.
     if (recent.length === 1) watch_dead(at, x, y, target)
   }
@@ -228,16 +286,65 @@ export const collect_story = (options: TStoryCollect): TStoryCollector => {
     away += 1
   }
 
-  /* The page's load. */
+  /* A share sheet, a print: what the page did that it cannot see. */
+  const nav = win.navigator as Navigator & { share?: (data?: ShareData) => Promise<void> }
+  const share = typeof nav.share === 'function' ? nav.share : undefined
+  const shared =
+    share === undefined
+      ? undefined
+      : (data?: ShareData) => {
+          elsewhere += 1
+          return share.call(nav, data)
+        }
+  if (shared !== undefined) nav.share = shared
+  // oxlint-disable-next-line typescript/unbound-method -- the page's own, called as `print.call(win)` and put back as it was
+  const print = win.print
+  const printed = () => {
+    elsewhere += 1
+    print.call(win)
+  }
+  win.print = printed
+
+  /*
+   * The page's load: how long until it showed (v0.8.3), its first words or picture on the screen
+   * (`first-contentful-paint`), where a browser tells it; its load event's end where not. The load
+   * event waits on every frame a page adds before it: Keawloon's pay page was read and tapped at
+   * five seconds, and its card form's frames held the load event to sixteen. Not when the page was
+   * hidden before it showed: a tab opened behind another paints when it is looked at.
+   */
+  const hidden_first = doc.visibilityState === 'hidden'
+  const load_mark = (ms: number) => add({ k: 'load', at: now(), path: cut(options.path()), ms: Math.round(ms) })
   const load_said = (): boolean => {
     const entry = win.performance.getEntriesByType?.('navigation')[0]
     const end = entry === undefined ? 0 : Reflect.get(entry, 'loadEventEnd')
     if (typeof end !== 'number' || end <= 0) return false
-    add({ k: 'load', at: now(), path: cut(options.path()), ms: Math.round(end) })
+    load_mark(end)
     return true
   }
   const on_load = () => win.setTimeout(load_said, 0)
-  const loaded = load_said()
+  // The tab's own: a test's window brings its own, a Worker's types know no `Window` of it.
+  const Observer = Reflect.get(win, 'PerformanceObserver') as typeof PerformanceObserver | undefined
+  const paints = Observer?.supportedEntryTypes?.includes('paint') === true
+  let painted: PerformanceObserver | null = null
+  let loaded = true
+  if (paints && Observer !== undefined) {
+    const first = (entries: ReadonlyArray<PerformanceEntry>): boolean => {
+      const entry = entries.find((one) => one.name === 'first-contentful-paint')
+      if (entry === undefined) return false
+      if (!hidden_first && away === 0) load_mark(entry.startTime)
+      return true
+    }
+    if (!first(win.performance.getEntriesByType('paint'))) {
+      const observer = new Observer((list: PerformanceObserverEntryList) => {
+        if (first(list.getEntries())) {
+          observer.disconnect()
+          painted = null
+        }
+      })
+      observer.observe({ type: 'paint', buffered: true })
+      painted = observer
+    }
+  } else loaded = load_said()
 
   const passive = { capture: true, passive: true } as const
   win.addEventListener('error', on_error)
@@ -253,6 +360,10 @@ export const collect_story = (options: TStoryCollect): TStoryCollector => {
       stopped = true
       unheard()
       if (win.fetch === wrapped) win.fetch = original
+      if (share !== undefined && nav.share === shared) nav.share = share
+      if (win.print === printed) win.print = print
+      painted?.disconnect()
+      burst_end()
       win.removeEventListener('error', on_error)
       win.removeEventListener('unhandledrejection', on_error)
       win.removeEventListener('click', on_click, passive)

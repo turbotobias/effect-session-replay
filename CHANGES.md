@@ -3,6 +3,35 @@
 Every change to the core gets a line here (DESIGN.md, "Rules for anyone changing the core"). The log only grows: a console on a newer
 core reads a visit an older one recorded. `adopt.mjs` prints what lies between a product's pin and the new one.
 
+## v0.8.3 — 2026-12-09 · Problems that were problems, said whole, and a phone's visit in a phone
+
+Keawloon's owner, 2026-12-09, watching a guest's visit: "GET /api/pay/:key got no answer … what did happen? Did it
+retry or is there any real bug from this?"; "Page showed in thirteen seconds. I'm not sure what that means"; "please
+investigate all errors from all session replays"; and "include the shell of an iPhone … in the core, of course". Every
+mark of Keawloon's 91 visits with marks (5–8 December) was read: most were the recorder's own false alarms.
+
+- **A request cut off as its page is left or reloaded is no mark.** One that got no answer is marked only if the page
+  is still there a second later and was not left meanwhile (`NO_ANSWER_WAIT_MS`); a `keepalive` request, sent to
+  outlive its page, never. (Keawloon's pay page reloaded on "paid" with one more ask out: "got no answer", though
+  the server had answered.)
+- **Errors an app's own browser makes are not the page's.** Instagram's and LINE's browsers inject scripts, and
+  WebKit names the page itself as where they failed (`_AutofillCallbackHandler`, 5 visits): an error at the page's
+  own address is not ours (`error_said`'s new `page`). Nor `ResizeObserver loop …`, the browser on its layout.
+- **Quick taps that change the page are not rage**: a stepper's "+" tapped four times, the count going up each time.
+- **A tap that shares, prints or saves is not dead**: `navigator.share`, `print()` and a download link count as the
+  page doing something.
+- **A page's load is when it showed**: its first contentful paint, where the browser says it (the load event's end
+  where not), and not when it was hidden first. The load event waits on every frame a page adds: Keawloon's pay page
+  was read at five seconds and "loaded" at sixteen. The core's English: "Took {s} to show the page".
+- **`story_told(mark, words)`**: what a problem means, said whole, for a player to show under a problem picked;
+  `TStoryWords.told` gives a product's own, the core's English (`STORY_TOLD_EN`) where it gives none.
+- **A visit on a phone is drawn in a phone** (`player-dom`, `./shell.ts`): an iPhone's sides and buttons beside the
+  page, in the width a player leaves either side of a tall page; above and below it runs on past the page and is cut
+  by the player's own box, so it takes no height. `dom_player(…, { shell: false })` draws none. `player.fit(box)`
+  sets the page as large as fits, its phone's sides beside it; `player.size()` is the visitor's window.
+
+A product must: nothing. It may give `told` in its words, and fit its player with `player.fit`.
+
 ## v0.8.2 — 2026-12-07 · tsrs, and the README's code laid out
 
 The owner, 2026-12-07: the cost lines read clunky; better code formatting and design; the imports as Effect would

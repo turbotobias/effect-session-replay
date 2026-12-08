@@ -45,6 +45,7 @@ import { story_moments, type TStoryMoment } from '../story/model'
 
 export * from '../domain/dom'
 export * from './play'
+export { fitted, is_phone, shell_side } from './shell'
 
 /** A chunk that does not read: not gzip, nor JSON, nor rrweb's events. A `Data` error: a console's player carries no Schema. */
 export class ErrorReplayChunk extends Data.TaggedError('ErrorReplayChunk')<{

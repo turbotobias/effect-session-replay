@@ -64,6 +64,34 @@ export type TStoryWords = {
   readonly all_visits: string
   /** A count of problems on a visit's row: `{n}`. */
   readonly problems: string
+  /**
+   * What each problem means, said whole where a player shows one picked (v0.8.3; owner, Keawloon,
+   * 2026-12-09: "what did happen?"): the core's English where a product gives none.
+   */
+  readonly told?: Partial<TStoryTold>
+}
+
+/** What a problem means, by its kind: `{…}` as in its short words, and `{where}` an error's file. */
+export type TStoryTold = {
+  readonly error: string
+  readonly failed: string
+  readonly no_answer: string
+  readonly slow: string
+  readonly rage: string
+  readonly dead: string
+  readonly load: string
+}
+
+/** The core's English for {@link TStoryTold}. */
+export const STORY_TOLD_EN: TStoryTold = {
+  error: 'A script of the page stopped with this error ({where}). What it was doing then may not have happened.',
+  failed: 'The page asked the server for {method} {path}, and the server answered {status} after {s}: it did not get what it asked for.',
+  no_answer:
+    'The page asked the server for {method} {path}, and no answer came back ({s}). The connection dropped, or the page was being left or reloaded. What comes next shows whether it mattered.',
+  slow: 'The page asked the server for {method} {path}, and waited {s} for the answer.',
+  rage: 'Three taps or more on one spot within a second, and the page did not change: they expected something to happen.',
+  dead: 'They tapped what looks tappable, and for a second nothing changed: no new page, nothing on it, nothing sent.',
+  load: 'From opening the page to its first words or picture on the screen took {s}.',
 }
 
 /** The core's English. */
@@ -75,7 +103,7 @@ export const STORY_WORDS_EN: TStoryWords = {
   rage: 'Tapped one spot over and over',
   dead: 'Tapped a {tag}, nothing happened',
   dead_named: 'Tapped “{text}”, nothing happened',
-  load: 'Page loaded in {s}',
+  load: 'Took {s} to show the page',
   step: '{step}',
   first_problem: 'Skip to the first problem',
   next_problem: 'Next problem',
@@ -126,6 +154,31 @@ export const story_said = (
       return fill(words.load, { s: seconds_said(mark.ms) })
     case 'step':
       return fill(words.step, { step: step_said(mark.name, steps) })
+  }
+}
+
+/** What a mark means, said whole (v0.8.3): a player shows it under a problem picked. A step says nothing more. */
+export const story_told = (mark: TStoryMark, words: TStoryWords = STORY_WORDS_EN): string => {
+  const told = { ...STORY_TOLD_EN, ...words.told }
+  switch (mark.k) {
+    case 'error':
+      return fill(told.error, { what: mark.what, where: mark.where === '' ? '?' : mark.where })
+    case 'request': {
+      const values = { method: mark.method, path: mark.path, status: String(mark.status), s: seconds_said(mark.ms) }
+      return mark.status === NO_ANSWER
+        ? fill(told.no_answer, values)
+        : request_failed(mark)
+          ? fill(told.failed, values)
+          : fill(told.slow, values)
+    }
+    case 'rage':
+      return told.rage
+    case 'dead':
+      return told.dead
+    case 'load':
+      return fill(told.load, { s: seconds_said(mark.ms) })
+    case 'step':
+      return ''
   }
 }
 
