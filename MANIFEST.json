@@ -1,5 +1,5 @@
 {
-  "version": "0.8.3",
+  "version": "0.8.4",
   "files": {
     "src/api/index.ts": "433fd0ad14123baf41b103bfad8b4c3847de7aeb1ab96482c99e7e33bca75fef",
     "src/browser/index.ts": "0ecb33b6d8f141fe46323696640787550de8726ed78b9affcdb9d40b6840aaa0",
@@ -30,7 +30,7 @@
     "src/player-marks/index.ts": "6d2261fb9b920ed949ab093bab73176e7ce44c3f653bb2dd3aee0cbf1432b410",
     "src/record/index.ts": "e41584f731521b8a322f71325f824953014568e176ceea69a1266939985f802a",
     "src/record-dom/capture.ts": "a95f9c88a1222620379fa201c258a1a31b64b4d2a8e16730d6a3bbde912f6261",
-    "src/record-dom/index.ts": "bd0323d32974de917d64516c6dc6a687321d6ae68fdc11b46c99c047eb8ad1b5",
+    "src/record-dom/index.ts": "95c2d180028afb1923c5797777946977a62a51dc3f506df2c3dd561aa1113cfe",
     "src/record-marks/index.ts": "b6c84b415819d2982406d07b5c47e894422bffff5cca6f838c5fc94b4c96667c",
     "src/say/index.ts": "dd4b4e1c7070fcc21cefa5986f0662cb7f97fd3cb6cf7ba6f1c714cfb1eeeed5",
     "src/seams/index.ts": "761c604d356af1c0d31647423de7cbe84e4cd18369d70f0c11ff5d6abccdb029",
