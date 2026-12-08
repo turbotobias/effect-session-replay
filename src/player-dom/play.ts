@@ -37,7 +37,7 @@ import {
   type TDomEvent,
   type TDomNode,
 } from '../domain/dom'
-import { fitted, shell_draw, shell_of } from './shell'
+import { NO_SHELL, fitted, shell_draw, shell_of } from './shell'
 
 /** The pointer's trail: its colour, its width in px, how long a point of it stays (ms). */
 export type TPlayerTail = { readonly color: string; readonly width: number; readonly duration: number }
@@ -208,7 +208,9 @@ export const dom_player = (events: ReadonlyArray<TDomEvent>, options: TPlayerOpt
   iframe.setAttribute('tabindex', '-1')
   // Placed, so the phone drawn behind it (positioned too, and before it) stays behind.
   Object.assign(iframe.style, { border: '0', display: 'block', pointerEvents: 'none', background: '#fff', position: 'relative' })
-  const shell = options.shell === false ? null : shell_of(host)
+  // Built either way, and drawn only for a phone's window when it is asked for.
+  const shelled = options.shell !== false
+  const shell = shell_of(host)
   const mouse = host.createElement('div')
   mouse.className = 'replayer-mouse'
   Object.assign(mouse.style, {
@@ -232,7 +234,7 @@ export const dom_player = (events: ReadonlyArray<TDomEvent>, options: TPlayerOpt
     Object.assign(trail.style, { position: 'absolute', left: '0', top: '0', pointerEvents: 'none', zIndex: '1' })
   }
   // appendChild, not append: a product built with Workers' types sees HTMLRewriter's Element.append.
-  if (shell !== null) wrapper.appendChild(shell)
+  wrapper.appendChild(shell.root)
   wrapper.appendChild(iframe)
   if (trail !== null) wrapper.appendChild(trail)
   wrapper.appendChild(mouse)
@@ -527,7 +529,7 @@ export const dom_player = (events: ReadonlyArray<TDomEvent>, options: TPlayerOpt
     iframe.setAttribute('height', String(height))
     wrapper.style.width = `${width}px`
     wrapper.style.height = `${height}px`
-    if (shell !== null) shell_draw(shell, size)
+    shell_draw(shell, shelled ? size : NO_SHELL)
     if (trail !== null) {
       trail.width = width
       trail.height = height
@@ -987,7 +989,7 @@ export const dom_player = (events: ReadonlyArray<TDomEvent>, options: TPlayerOpt
     },
     size: () => size,
     fit: (box) => {
-      const { scale, left, top } = fitted(size, box, shell !== null)
+      const { scale, left, top } = fitted(size, box, shelled)
       wrapper.style.transformOrigin = 'top left'
       wrapper.style.transform = `translate(${left}px, ${top}px) scale(${scale})`
     },

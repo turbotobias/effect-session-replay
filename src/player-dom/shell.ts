@@ -29,6 +29,17 @@ const BUTTONS: ReadonlyArray<{ readonly side: 'left' | 'right'; readonly top: nu
   { side: 'right', top: 580, long: 56 }, // Camera Control
 ]
 
+/** A window drawn without a phone: no phone's. */
+export const NO_SHELL: TPlayerSize = { width: 0, height: 0 }
+
+/** The phone's parts, as built: drawn again at every size. */
+// effect-allow(prefer-schema): the elements a player built, never data to decode
+export type TShell = {
+  readonly root: HTMLElement
+  readonly screen: HTMLElement
+  readonly buttons: ReadonlyArray<{ readonly knob: HTMLElement; readonly side: 'left' | 'right'; readonly top: number; readonly long: number }>
+}
+
 /** A visitor's window a phone shows: narrow, and taller than it is wide. */
 export const is_phone = (size: TPlayerSize): boolean => size.width > 0 && size.width <= 500 && size.height >= size.width
 
@@ -36,28 +47,27 @@ export const is_phone = (size: TPlayerSize): boolean => size.width > 0 && size.w
 export const shell_side = (size: TPlayerSize): number => (is_phone(size) ? ((EDGE + BAND) * size.width) / SCREEN.width : 0)
 
 /** The phone, built once; drawn to a window's size by {@link shell_draw}. */
-export const shell_of = (host: Document): HTMLElement => {
-  const shell = host.createElement('div')
-  shell.className = 'replayer-shell'
-  shell.setAttribute('aria-hidden', 'true')
-  Object.assign(shell.style, { position: 'absolute', pointerEvents: 'none', display: 'none', boxSizing: 'border-box' })
+export const shell_of = (host: Document): TShell => {
+  const root = host.createElement('div')
+  root.className = 'replayer-shell'
+  root.setAttribute('aria-hidden', 'true')
+  Object.assign(root.style, { position: 'absolute', pointerEvents: 'none', display: 'none', boxSizing: 'border-box' })
   const screen = host.createElement('div')
   screen.className = 'replayer-shell-screen'
   Object.assign(screen.style, { position: 'absolute', background: '#050505' })
-  shell.appendChild(screen)
-  for (const button of BUTTONS) {
+  root.appendChild(screen)
+  const buttons = BUTTONS.map((button) => {
     const knob = host.createElement('div')
     knob.className = `replayer-shell-button replayer-shell-${button.side}`
-    knob.dataset['top'] = String(button.top)
-    knob.dataset['long'] = String(button.long)
     Object.assign(knob.style, { position: 'absolute', background: 'linear-gradient(90deg, #9a958d, #cfcac2)' })
-    shell.appendChild(knob)
-  }
-  return shell
+    root.appendChild(knob)
+    return { ...button, knob }
+  })
+  return { root, screen, buttons }
 }
 
 /** The phone round a window of this size, or none where the window is not a phone's. */
-export const shell_draw = (shell: HTMLElement, size: TPlayerSize): void => {
+export const shell_draw = ({ root: shell, screen, buttons }: TShell, size: TPlayerSize): void => {
   if (!is_phone(size)) {
     shell.style.display = 'none'
     return
@@ -80,25 +90,22 @@ export const shell_draw = (shell: HTMLElement, size: TPlayerSize): void => {
     background: 'linear-gradient(90deg, #8f8a83 0%, #d8d4cd 2.5%, #b4afa7 6%, #c9c4bc 50%, #b4afa7 94%, #d8d4cd 97.5%, #8f8a83 100%)',
     boxShadow: `0 ${4 * unit}px ${24 * unit}px rgba(0,0,0,.18)`,
   })
-  const screen = shell.firstElementChild as HTMLElement | null
-  if (screen !== null)
-    Object.assign(screen.style, {
-      left: `${band}px`,
-      top: `${band}px`,
-      right: `${band}px`,
-      bottom: `${band}px`,
-      borderRadius: `${corner + edge}px`,
-    })
-  for (const knob of Array.from(shell.querySelectorAll<HTMLElement>('.replayer-shell-button'))) {
-    const left = knob.classList.contains('replayer-shell-left')
+  Object.assign(screen.style, {
+    left: `${band}px`,
+    top: `${band}px`,
+    right: `${band}px`,
+    bottom: `${band}px`,
+    borderRadius: `${corner + edge}px`,
+  })
+  buttons.forEach(({ knob, side: on, top: from, long }) =>
     Object.assign(knob.style, {
-      top: `${Number(knob.dataset['top']) * unit}px`,
-      height: `${Number(knob.dataset['long']) * unit}px`,
+      top: `${from * unit}px`,
+      height: `${long * unit}px`,
       width: `${2.5 * unit}px`,
       borderRadius: `${1.5 * unit}px`,
-      ...(left ? { left: `${-2 * unit}px`, right: '' } : { right: `${-2 * unit}px`, left: '' }),
-    })
-  }
+      ...(on === 'left' ? { left: `${-2 * unit}px`, right: '' } : { right: `${-2 * unit}px`, left: '' }),
+    }),
+  )
 }
 
 /**

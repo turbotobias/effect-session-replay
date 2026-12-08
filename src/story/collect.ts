@@ -210,31 +210,40 @@ export const collect_story = (options: TStoryCollect): TStoryCollector => {
    * that did one is not dead: Keawloon's "Save receipt" tapped in Safari shares the file, and was
    * marked dead for it.
    */
-  let elsewhere = 0
-  /**
-   * A burst of taps on one spot, and whether the page changed in it (v0.8.3): a stepper's "+"
-   * tapped four times, each time the count went up, is quick tapping, not rage.
-   */
-  let burst: MutationObserver | null = null
-  let burst_reacted = false
+  const lately = {
+    elsewhere: 0,
+    /**
+     * A burst of taps on one spot, and whether the page changed in it (v0.8.3): a stepper's "+"
+     * tapped four times, each time the count went up, is quick tapping, not rage.
+     */
+    burst: Option.none<MutationObserver>(),
+    reacted: false,
+    /** Watching for the page's first paint, until it comes. */
+    painted: Option.none<PerformanceObserver>(),
+  }
   const burst_end = () => {
-    burst?.disconnect()
-    burst = null
+    if (Option.isSome(lately.burst)) lately.burst.value.disconnect()
+    lately.burst = Option.none()
   }
   const burst_start = () => {
     burst_end()
-    burst_reacted = false
+    lately.reacted = false
     const observer = new MutationObserver(() => {
-      burst_reacted = true
+      lately.reacted = true
     })
     observer.observe(doc.documentElement, { subtree: true, childList: true, attributes: true, characterData: true })
-    burst = observer
+    lately.burst = Option.some(observer)
     win.setTimeout(() => {
-      if (burst === observer) burst_end()
+      if (Option.exists(lately.burst, (one) => one === observer)) burst_end()
     }, RAGE_MS * RAGE_TAPS)
   }
+  /** No more watching for the first paint. */
+  const paint_unwatch = () => {
+    if (Option.isSome(lately.painted)) lately.painted.value.disconnect()
+    lately.painted = Option.none()
+  }
   /** Did the page change since the burst began? What is changed but not yet told counts too. */
-  const burst_changed = () => burst_reacted || (burst !== null && burst.takeRecords().length > 0)
+  const burst_changed = () => lately.reacted || Option.exists(lately.burst, (one) => one.takeRecords().length > 0)
   const tapped_words = (target: Element, control: Element): string =>
     target.closest(unnamed) !== null ? '' : words_kept(control.getAttribute('aria-label') || spaced_text(control), 40)
   const looks_tappable = (target: Element): Element | null =>
@@ -250,7 +259,7 @@ export const collect_story = (options: TStoryCollect): TStoryCollector => {
       reacted = true
     })
     observer.observe(doc.documentElement, { subtree: true, childList: true, attributes: true, characterData: true })
-    const before = { href: win.location.href, focus: doc.activeElement, x: win.scrollX, y: win.scrollY, requests, away, elsewhere }
+    const before = { href: win.location.href, focus: doc.activeElement, x: win.scrollX, y: win.scrollY, requests, away, elsewhere: lately.elsewhere }
     win.setTimeout(() => {
       watching -= 1
       observer.disconnect()
@@ -261,7 +270,7 @@ export const collect_story = (options: TStoryCollect): TStoryCollector => {
         win.scrollY === before.y &&
         requests === before.requests &&
         away === before.away &&
-        elsewhere === before.elsewhere
+        lately.elsewhere === before.elsewhere
       if (!reacted && same)
         add({ k: 'dead', at, x, y, tag: control.tagName.toLowerCase().slice(0, 20), text: tapped_words(target, control) })
     }, DEAD_MS)
@@ -270,7 +279,7 @@ export const collect_story = (options: TStoryCollect): TStoryCollector => {
   const on_click = (event: MouseEvent) => {
     const target = event.target
     // A download a script starts clicks a link it made: not a person's tap, but the page doing something.
-    if (target instanceof Element && target.closest(SAVES) !== null) elsewhere += 1
+    if (target instanceof Element && Option.isSome(Option.fromNullishOr(target.closest(SAVES)))) lately.elsewhere += 1
     if (!trusted(event) || !(target instanceof Element)) return
     const at = now()
     const x = Math.round(event.clientX)
@@ -287,20 +296,19 @@ export const collect_story = (options: TStoryCollect): TStoryCollector => {
   }
 
   /* A share sheet, a print: what the page did that it cannot see. */
-  const nav = win.navigator as Navigator & { share?: (data?: ShareData) => Promise<void> }
-  const share = typeof nav.share === 'function' ? nav.share : undefined
-  const shared =
-    share === undefined
-      ? undefined
-      : (data?: ShareData) => {
-          elsewhere += 1
-          return share.call(nav, data)
-        }
-  if (shared !== undefined) nav.share = shared
+  const nav = win.navigator
+  // A browser without a share sheet has none: `fromNullishOr` reads it so.
+  // oxlint-disable-next-line typescript/unbound-method -- the page's own, called as `own.call(nav, …)` and put back as it was
+  const share = Option.fromNullishOr(nav.share)
+  const shared = Option.map(share, (own) => (data?: ShareData) => {
+    lately.elsewhere += 1
+    return own.call(nav, data)
+  })
+  if (Option.isSome(shared)) nav.share = shared.value
   // oxlint-disable-next-line typescript/unbound-method -- the page's own, called as `print.call(win)` and put back as it was
   const print = win.print
   const printed = () => {
-    elsewhere += 1
+    lately.elsewhere += 1
     print.call(win)
   }
   win.print = printed
@@ -322,29 +330,25 @@ export const collect_story = (options: TStoryCollect): TStoryCollector => {
     return true
   }
   const on_load = () => win.setTimeout(load_said, 0)
-  // The tab's own: a test's window brings its own, a Worker's types know no `Window` of it.
-  const Observer = Reflect.get(win, 'PerformanceObserver') as typeof PerformanceObserver | undefined
-  const paints = Observer?.supportedEntryTypes?.includes('paint') === true
-  let painted: PerformanceObserver | null = null
-  let loaded = true
-  if (paints && Observer !== undefined) {
-    const first = (entries: ReadonlyArray<PerformanceEntry>): boolean => {
-      const entry = entries.find((one) => one.name === 'first-contentful-paint')
-      if (entry === undefined) return false
-      if (!hidden_first && away === 0) load_mark(entry.startTime)
-      return true
-    }
-    if (!first(win.performance.getEntriesByType('paint'))) {
-      const observer = new Observer((list: PerformanceObserverEntryList) => {
-        if (first(list.getEntries())) {
-          observer.disconnect()
-          painted = null
-        }
-      })
-      observer.observe({ type: 'paint', buffered: true })
-      painted = observer
-    }
-  } else loaded = load_said()
+  // The tab's own: a test's window brings its own, and a browser too old has none.
+  const observer_type: typeof PerformanceObserver | undefined = Reflect.get(win, 'PerformanceObserver')
+  const paints = Option.filter(Option.fromNullishOr(observer_type), (type) => type.supportedEntryTypes?.includes('paint') === true)
+  const first_paint = (entries: ReadonlyArray<PerformanceEntry>): boolean =>
+    Option.match(Option.fromNullishOr(entries.find((one) => one.name === 'first-contentful-paint')), {
+      onNone: () => false,
+      onSome: (entry) => {
+        if (!hidden_first && away === 0) load_mark(entry.startTime)
+        return true
+      },
+    })
+  if (Option.isSome(paints) && !first_paint(win.performance.getEntriesByType('paint'))) {
+    const observer = new paints.value((list: PerformanceObserverEntryList) => {
+      if (first_paint(list.getEntries())) paint_unwatch()
+    })
+    observer.observe({ type: 'paint', buffered: true })
+    lately.painted = Option.some(observer)
+  }
+  const loaded = Option.isSome(paints) || load_said()
 
   const passive = { capture: true, passive: true } as const
   win.addEventListener('error', on_error)
@@ -360,9 +364,9 @@ export const collect_story = (options: TStoryCollect): TStoryCollector => {
       stopped = true
       unheard()
       if (win.fetch === wrapped) win.fetch = original
-      if (share !== undefined && nav.share === shared) nav.share = share
+      if (Option.isSome(share) && Option.isSome(shared) && nav.share === shared.value) nav.share = share.value
       if (win.print === printed) win.print = print
-      painted?.disconnect()
+      paint_unwatch()
       burst_end()
       win.removeEventListener('error', on_error)
       win.removeEventListener('unhandledrejection', on_error)

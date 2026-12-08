@@ -72,6 +72,7 @@ export type TStoryWords = {
 }
 
 /** What a problem means, by its kind: `{…}` as in its short words, and `{where}` an error's file. */
+// effect-allow(prefer-schema): words a console's player loads, which carries no Schema (this file's header)
 export type TStoryTold = {
   readonly error: string
   readonly failed: string

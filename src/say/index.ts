@@ -110,16 +110,17 @@ export const error_said = (
   event: TErrorEvent | TRejection,
   origin: string,
   at: number,
-  page?: string,
+  page = '',
 ): TSaid | null => {
-  const own = page === undefined ? null : ours(bare(page), origin)
+  // The page's own path on `origin`, or "" where it is not given: never a script's file.
+  const own = ours(bare(page), origin) ?? ''
   if ('reason' in event) {
     const reason = event.reason
     if (!(reason instanceof Error) || typeof reason.stack !== 'string') return null
     if (reason.name === 'AbortError') return null
     if (BROWSER_SAYS.test(reason.message)) return null
     const where = stack_where(reason.stack, origin)
-    if (where === null || (own !== null && where.startsWith(`${own}:`))) return null
+    if (where === null || (own !== '' && where.startsWith(`${own}:`))) return null
     return { k: 'error', at, what: `${reason.name}: ${reason.message}`.slice(0, 300), where }
   }
   if (BROWSER_SAYS.test(text_of(event.message))) return null
