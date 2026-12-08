@@ -425,11 +425,16 @@ export const start_dom_recording = /* @__PURE__ */ Effect.fn('replay.dom.start')
     Effect.catch((error) => Effect.logWarning('replay: a chunk was not sent', error)),
   )
 
-  /** Send what is gathered: a closing page's small last chunk at once, as it is; the rest gzipped. */
+  /**
+   * Send what is gathered: a closing page's small last chunk at once, as it is; the rest gzipped.
+   * Small in bytes, as the browser counts a page going away's sends (2026-12-09, from Keawloon's
+   * replays): a Thai letter is three, so 60,000 of them were 180 KB, refused, and the visit's end lost.
+   */
   const flush = (leaving: boolean): void => {
     const out = take()
     if (out === null) return
-    if (leaving && out.body.length <= BEACON_CHARS) run(heard_back(out, run_now(beacon(out))))
+    const small = out.body.length <= BEACON_CHARS && new TextEncoder().encode(out.body).byteLength <= KEEPALIVE_BYTES
+    if (leaving && small) run(heard_back(out, run_now(beacon(out))))
     else run(send(out, leaving))
   }
 

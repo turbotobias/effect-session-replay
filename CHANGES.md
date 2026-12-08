@@ -3,6 +3,13 @@
 Every change to the core gets a line here (DESIGN.md, "Rules for anyone changing the core"). The log only grows: a console on a newer
 core reads a visit an older one recorded. `adopt.mjs` prints what lies between a product's pin and the new one.
 
+## v0.8.4 — 2026-12-09 · A page in Thai keeps the end of its visit
+
+From the same reading of Keawloon's visits: a page going away sends its last chunk as it is when it is small, and
+small was counted in letters. A Thai letter is three bytes, so a last chunk of 60,000 letters was 180 KB, past the
+64 KB a page going away may send; the browser refused it and the visit's last moments were lost. It is now small in
+bytes too (record-dom `flush`); a larger one is gzipped and sent the usual way. Nothing else changes.
+
 ## v0.8.3 — 2026-12-09 · Problems that were problems, said whole, and a phone's visit in a phone
 
 Keawloon's owner, 2026-12-09, watching a guest's visit: "GET /api/pay/:key got no answer … what did happen? Did it

@@ -157,6 +157,26 @@ describe('the DOM recorder', () => {
     }).pipe(Effect.scoped),
   )
 
+  it.live('sends a closing page’s last chunk gzipped when it is small in letters but not in bytes', () =>
+    Effect.gen(function* () {
+      sessionStorage.clear()
+      page('<p>One</p>')
+      const { start, sent } = recorded({ share: () => ({ _tag: 'Shared', id: ID, started: Date.now() }), answer: () => 204 })
+      const recording = yield* start
+      touch()
+      yield* wait()
+      // Thai, three bytes a letter: under the letters' limit, over what a page going away may send.
+      page(`<p>${'ก'.repeat(30_000)}</p>`)
+      yield* wait()
+      recording.flush(true)
+      yield* wait()
+      const last = sent.at(-1)
+      assert.strictEqual(new Headers(last?.init.headers).get('content-type'), 'application/octet-stream')
+      const text = yield* gunzip(last?.init.body)
+      assert.include(text, 'กกกก')
+    }).pipe(Effect.scoped),
+  )
+
   it.live('drops what it holds when the product unshares, and begins again when it shares', () =>
     Effect.gen(function* () {
       sessionStorage.clear()
