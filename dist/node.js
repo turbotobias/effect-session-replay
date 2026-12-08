@@ -3,7 +3,7 @@ import {
   handler,
   memory_bucket,
   routes
-} from "./chunk-3WIDNSVQ.js";
+} from "./chunk-M5OE24OS.js";
 
 // src/node/index.ts
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
