@@ -127,7 +127,7 @@ const run = (command, cwd) => {
 const conformance_file = () => {
   const tests = join(dirname(manifest), 'test')
   if (!existsSync(tests)) return undefined
-  const file = readdirSync(tests).find((name) => /\.test\.ts$/.test(name) && readFileSync(join(tests, name), 'utf8').includes('effect-session-replay/conformance'))
+  const file = readdirSync(tests).find((name) => name.endsWith('.test.ts') && readFileSync(join(tests, name), 'utf8').includes('effect-session-replay/conformance'))
   return file === undefined ? undefined : join('test', file)
 }
 /** Where the package's install runs: the nearest folder up from it, within the product, with a lockfile. */

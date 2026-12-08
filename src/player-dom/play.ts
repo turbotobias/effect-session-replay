@@ -164,6 +164,9 @@ const list = (value: unknown, key: string): ReadonlyArray<Record<string, unknown
   const said = field(value, key)
   return Array.isArray(said) ? said.filter((one): one is Record<string, unknown> => typeof one === 'object' && one !== null) : []
 }
+/** A recorded string, or empty: what the recorder said as text (record-dom/capture.ts) is a string or nothing. */
+// effect-allow(no-unknown): a recorded field, read as `number` reads one; this file carries no Schema (its header)
+const text_of = (value: unknown): string => (typeof value === 'string' ? value : '')
 const number = (value: unknown): number | undefined => (typeof value === 'number' && Number.isFinite(value) ? value : undefined)
 const is_node = (value: unknown): value is TDomNode =>
   typeof number(field(value, 'type')) === 'number' && typeof number(field(value, 'id')) === 'number'
@@ -830,9 +833,9 @@ export const dom_player = (events: ReadonlyArray<TDomEvent>, options: TPlayerOpt
           const style = field(rule, 'style') as CSSStyleDeclaration | undefined
           const set = field(data, 'set')
           const removed = field(data, 'remove')
-          if (style !== undefined && typeof field(set, 'property') === 'string')
-            style.setProperty(String(field(set, 'property')), String(field(set, 'value') ?? ''), String(field(set, 'priority') ?? ''))
-          if (style !== undefined && typeof field(removed, 'property') === 'string') style.removeProperty(String(field(removed, 'property')))
+          if (style !== undefined && text_of(field(set, 'property')) !== '')
+            style.setProperty(text_of(field(set, 'property')), text_of(field(set, 'value')), text_of(field(set, 'priority')))
+          if (style !== undefined && text_of(field(removed, 'property')) !== '') style.removeProperty(text_of(field(removed, 'property')))
         }
       }
     } catch {

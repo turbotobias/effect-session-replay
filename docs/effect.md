@@ -158,7 +158,8 @@ one owns.
 
 ```bash
 pnpm install
-pnpm check                      # tsc over src, tests, examples and scripts, then the Worker's view
+pnpm check                      # tsrs over src, tests, examples and scripts, then the Worker's view; oxlint; effect-lint
+pnpm lint                       # oxlint alone, its type-aware rules on tsrs (`tsrs --lint`)
 pnpm test                       # vitest, Chromium for the players
 node scripts/film.mjs           # the films above: the core's own recorder and player, filmed with scrawl
 node scripts/release.mjs 0.5.2  # tags only if every product in products.json stays green on it

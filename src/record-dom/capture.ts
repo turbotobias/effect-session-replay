@@ -514,6 +514,7 @@ export const capture_dom = (options: TCaptureOptions): TCapture => {
   const hooked: Array<() => void> = []
   const hook = (proto: object, name: string) => {
     const own = Object.getOwnPropertyDescriptor(proto, name)
+    // oxlint-disable-next-line typescript/unbound-method -- the page's own setter: called as `setter.call(this, …)`, and put back as it was
     const setter = own?.set
     if (own === undefined || setter === undefined) return
     Object.defineProperty(proto, name, {
@@ -601,6 +602,7 @@ export const capture_dom = (options: TCaptureOptions): TCapture => {
       if (rule !== null && path !== null) sheet_changed(rule.parentStyleSheet, DOM_SOURCE.StyleDeclaration, { index: path, ...data })
     }
     hook_method(CSSStyleDeclaration.prototype, 'setProperty', (self, args) =>
+      // oxlint-disable-next-line typescript/no-base-to-string -- setProperty's own conversion (WebIDL ToString): said as the browser read it
       declared(self, { set: { property: String(args[0]), value: args[1] === null ? null : String(args[1] ?? ''), priority: String(args[2] ?? '') } }),
     )
     hook_method(CSSStyleDeclaration.prototype, 'removeProperty', (self, args) => declared(self, { remove: { property: String(args[0]) } }))

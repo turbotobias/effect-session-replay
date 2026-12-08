@@ -23,8 +23,9 @@ else {
   void viewer($('#replay'), { endpoint: `${base}/api`, list: false, link: false }).follow()
 }
 
-$('#again').addEventListener('click', async () => {
+const again = async () => {
   await caches.delete(CACHE)
   for (const key of Object.keys(sessionStorage)) sessionStorage.removeItem(key)
   location.reload()
-})
+}
+$('#again').addEventListener('click', () => void again())

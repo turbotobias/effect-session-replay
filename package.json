@@ -56,7 +56,8 @@
     "./health": "./src/health/index.ts"
   },
   "scripts": {
-    "check": "tsrs --noEmit -p tsconfig.json && tsrs --noEmit -p tsconfig.worker.json && node scripts/effect-lint.mjs",
+    "check": "tsrs --noEmit -p tsconfig.json && tsrs --noEmit -p tsconfig.worker.json && pnpm lint && node scripts/effect-lint.mjs",
+    "lint": "OXLINT_TSGOLINT_PATH=node_modules/.bin/tsrs-lint TSRS_FAST=1 oxlint",
     "test": "vitest run",
     "build": "node scripts/build.mjs"
   },
@@ -81,6 +82,7 @@
     "@types/node": "26.6.5",
     "effect": "4.1.5",
     "esbuild": "0.28.2",
+    "oxlint": "1.93.0",
     "playwright-core": "1.63.0",
     "tsrs": "7.1.0-beta.tsrs5",
     "typescript": "7.0.2",

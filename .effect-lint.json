@@ -48,7 +48,7 @@
     "src/node/index.ts": 1,
     "src/player/index.ts": 3,
     "src/player-dom/index.ts": 14,
-    "src/player-dom/play.ts": 28,
+    "src/player-dom/play.ts": 27,
     "src/record/index.ts": 4,
     "src/record-dom/capture.ts": 7,
     "src/record-dom/index.ts": 10,

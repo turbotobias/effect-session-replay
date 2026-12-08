@@ -50,8 +50,9 @@ describe('handler', () => {
     assert.strictEqual((await replay(chunk('/api', Date.now() - 60_000)))?.status, 204)
     assert.strictEqual((await replay(new Request('http://app.test/api/admin/replays')))?.status, 403)
     const listed = await replay(new Request('http://app.test/api/admin/replays', { headers: { 'x-key': 'k' } }))
-    assert.strictEqual(listed?.status, 200)
-    const { replays } = (await listed?.json()) as { replays: ReadonlyArray<{ name: string }> }
+    assert.isDefined(listed)
+    assert.strictEqual(listed.status, 200)
+    const { replays } = (await listed.json()) as { replays: ReadonlyArray<{ name: string }> }
     assert.lengthOf(replays, 1)
     assert.isTrue(replays[0]?.name.endsWith(ID))
   })

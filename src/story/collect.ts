@@ -149,6 +149,7 @@ export const collect_story = (options: TStoryCollect): TStoryCollector => {
 
   /* Requests to our own site: failed, or slow. */
   let requests = 0
+  // oxlint-disable-next-line typescript/unbound-method -- the page's own fetch: called as `original.call(win, …)`, and put back as it was
   const original = win.fetch
   const wrapped = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const started = now()

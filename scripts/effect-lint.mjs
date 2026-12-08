@@ -148,10 +148,10 @@ export const scan = async (source, lang = 'ts') => {
     found.push({ rule, line, allowed: allowed(rule, line) })
   }
 
-  const visit = (node, parent) => {
+  const visit = (node) => {
     if (node === null || typeof node !== 'object') return
     if (Array.isArray(node)) {
-      for (const child of node) visit(child, parent)
+      for (const child of node) visit(child)
       return
     }
     if (typeof node.type !== 'string') return
@@ -258,10 +258,10 @@ export const scan = async (source, lang = 'ts') => {
     for (const key of Object.keys(node)) {
       if (key === 'type' || key === 'start' || key === 'end' || key === 'range' || key === 'loc') continue
       const child = node[key]
-      if (child !== null && typeof child === 'object') visit(child, node)
+      if (child !== null && typeof child === 'object') visit(child)
     }
   }
-  visit(ast, undefined)
+  visit(ast)
 
   for (const [index, text] of lines.entries()) if (/@ts-(ignore|expect-error|nocheck)/.test(text)) found.push({ rule: 'no-ts-comment', line: index + 1, allowed: allowed('no-ts-comment', index + 1) })
   return found
