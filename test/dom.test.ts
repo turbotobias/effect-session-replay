@@ -137,8 +137,9 @@ describe('the DOM recorder', () => {
       assert.strictEqual(sent.length, before + 1)
       assert.strictEqual(new Headers(last?.init.headers).get('content-type'), 'application/json')
       assert.strictEqual(last?.init.keepalive, true)
-      assert.isString(last?.init.body)
-      assert.include(String(last?.init.body), 'Two')
+      const body = last?.init.body
+      if (typeof body !== 'string') assert.fail('the chunk goes as text')
+      assert.include(body, 'Two')
       assert.strictEqual(last?.url, `/api/replay/${ID}/${before}`)
 
       status = 410

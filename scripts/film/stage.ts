@@ -126,7 +126,7 @@ visit.addEventListener('load', () => {
   })
   win.addEventListener('mousedown', () => {
     pointer.classList.remove('active')
-    void pointer.offsetWidth
+    pointer.getBoundingClientRect() // reads layout, so the class's animation starts again
     pointer.classList.add('active')
   })
 })

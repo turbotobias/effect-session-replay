@@ -96,7 +96,7 @@ const asked = (options: TViewerOptions) => {
   const headers = { ...options.headers }
   const answer = (path: string, init: RequestInit = {}) =>
     Effect.tryPromise({
-      try: () => send(`${base}${path}`, { ...init, headers: { ...headers, ...init.headers } }),
+      try: () => send(`${base}${path}`, { ...init, headers: { ...headers, ...Object.fromEntries(new Headers(init.headers)) } }),
       catch: () => new ErrorReplayViewer({ status: 0 }),
     }).pipe(
       Effect.filterOrFail(
@@ -464,7 +464,7 @@ export const viewer = (root: HTMLElement, options: TViewerOptions = {}): TViewer
   problems_only.addEventListener('change', () => void refresh())
   again.addEventListener('click', () => void refresh())
   find.addEventListener('input', found)
-  forget.addEventListener('click', async () => {
+  const forget_opened = async () => {
     const name = opened
     if (name === undefined || !window.confirm('Delete this visit for good?')) return
     forget.textContent = 'Forgetting…'
@@ -472,13 +472,17 @@ export const viewer = (root: HTMLElement, options: TViewerOptions = {}): TViewer
     const exit = await Effect.runPromiseExit(ask.forget(name))
     forget.textContent = 'Forget'
     forget.setAttribute('aria-busy', 'false')
-    if (Exit.isFailure(exit)) return void window.alert('This visit could not be forgotten.')
+    if (Exit.isFailure(exit)) {
+      window.alert('This visit could not be forgotten.')
+      return
+    }
     stop_player()
     opened = undefined
     screen.replaceChildren(el('div', { class: 'empty' }, 'Forgotten.'))
     story.replaceChildren()
     await refresh()
-  })
+  }
+  forget.addEventListener('click', () => void forget_opened())
   const resized = new ResizeObserver(() => {
     const box = screen.querySelector<HTMLElement>('.fit')
     const frame = box?.querySelector('iframe')

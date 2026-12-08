@@ -1,0 +1,20 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  // `pnpm lint`: oxlint, its type-aware rules on tsrs-lint (`tsrs --lint`, the tsrs `pnpm check` uses), not tsgolint,
+  // which is not installed. The script names the backend (OXLINT_TSGOLINT_PATH), so nothing installed later can take
+  // its place. Effect's own rules are scripts/effect-lint.mjs, with their ratchet.
+  "ignorePatterns": [
+    // The built handlers (scripts/build.mjs), committed for `node` to import: esbuild's output, not source.
+    "dist/**"
+  ],
+  "options": {
+    "typeAware": true,
+    "denyWarnings": true,
+    "reportUnusedDisableDirectives": "error"
+  },
+  "rules": {
+    // A dropped promise fails silently: the door's writes, the store's.
+    "typescript/no-floating-promises": "error",
+    "typescript/no-misused-promises": "error"
+  }
+}

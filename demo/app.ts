@@ -69,7 +69,7 @@ for (const time of document.querySelectorAll<HTMLButtonElement>('.time'))
     for (const other of document.querySelectorAll('.time')) other.removeAttribute('aria-pressed')
     time.setAttribute('aria-pressed', 'true')
   })
-$('#book').addEventListener('click', async () => {
+const book = async () => {
   const button = $<HTMLButtonElement>('#book')
   button.disabled = true
   button.textContent = 'Booking…'
@@ -77,7 +77,8 @@ $('#book').addEventListener('click', async () => {
   button.disabled = false
   button.textContent = 'Book'
   status.textContent = answer?.ok ? 'Booked.' : 'The booking failed (on purpose: the replay’s story shows it).'
-})
+}
+$('#book').addEventListener('click', () => void book())
 $('#broken').addEventListener('click', () => {
   status.textContent = 'Nothing happened (a script error, on purpose).'
   throw new Error('The broken button, on purpose')
