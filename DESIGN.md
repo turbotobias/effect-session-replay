@@ -208,10 +208,13 @@ every product the same way, and no change made for one product can break another
 
   Two sessions changing the core at once cannot both release blind: a release is made level with `origin/main`, so
   the second rebases onto the first and its release checks every product again, with both changes in it.
-- **Every product moves, by its own routine.** The release's maker opens one pull request in each product: the
-  same `adopt.mjs <x.y.z>` the release's check ran there, with what `CHANGES.md` asks of that product. Each is merged
-  and deployed by that product's own rules (its gate, its deploy, its other sessions' order). A product whose pull
-  request cannot merge says why in it, and stays on its tag until it can: it is never left on something untested.
+- **Every product moves, by `pins`** (`~/.local/bin/pins`, the owner's Mac; owner, 2026-12-08: "move everything to
+  the newest version all the time when it comes to internal dependencies"; until then each product moved by hand, and
+  all four sat on v0.8.0 with v0.8.2 out). `release.mjs` ends with `pins check`, and launchd runs it every 30 minutes:
+  each product that lags is moved in a worktree of its own by the same `adopt.mjs <x.y.z>` the release's check ran
+  there, its lockfile must hold only that, its own checks run, and the move lands on its main by its own way (a push,
+  or a pull request merged: Pace's `./pace merge`). Deploys stay the product's own. A product whose move fails lands
+  nothing and stays on its tag: red in `heavy reds` for the next session there, the attempt on `pins/<target>`.
 - **A product changes the core only through seams.** Its rules, words, storage and events are Layers in its own
   files. Its own test runs `untouched` (`effect-session-replay/untouched`), which fails when:
   - the pin is not a release's tag (a branch, a commit, a fork or a folder);

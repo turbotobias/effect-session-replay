@@ -21,9 +21,9 @@
  * `--only` checks one product and makes no tag (a look before a release); `--keep` leaves the
  * scratch worktrees under `.release/` to read. `--branch` checks a product on another of its
  * branches than products.json's: a product that joins with this release, on the branch that moves
- * it onto the core, since its main has no core to move yet (Keawloon, v0.2.0). Then the release's maker opens one pull request in
- * each product, the same `adopt.mjs` run, merged by that product's own routine; its own test keeps
- * it honest after. Exit 0 released, 1 not.
+ * it onto the core, since its main has no core to move yet (Keawloon, v0.2.0). Then `pins check`
+ * (~/.local/bin/pins) moves every product onto the tag with the same `adopt.mjs` run, and lands
+ * each move once that product's own checks pass; its own test keeps it honest after. Exit 0 released, 1 not.
  */
 import { execSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -157,5 +157,10 @@ if (only !== undefined) {
 sh('git push -q origin HEAD:main')
 sh(`git tag -a v${version} -m "effect-session-replay v${version}: every product green on it (${results.map((r) => r.name).join(', ')})"`)
 sh(`git push -q origin v${version}`)
-say(`\nReleased v${version} (${commit.slice(0, 7)}). Now one pull request in each product, by its own routine:`)
-for (const product of products) say(`  ${product.name}: node ../effect-session-replay/scripts/adopt.mjs ${version} . --test "${product.test}"`)
+say(`\nReleased v${version} (${commit.slice(0, 7)}). Every product onto it, by pins:`)
+try {
+  loud('pins check')
+} catch {
+  say('pins did not queue them all (not on this machine, or a product unread): move those by hand:')
+  for (const product of products) say(`  ${product.name}: node ../effect-session-replay/scripts/adopt.mjs ${version} . --test "${product.test}"`)
+}
