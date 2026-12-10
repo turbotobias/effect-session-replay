@@ -22,9 +22,23 @@
  * (`setConfig`), `on('resize' | 'cast' | 'finish' | 'drawn')` (rrweb's
  * `event-cast` and `fullsnapshot-rebuilded`), `iframe`, `wrapper`, `destroy`.
  *
- * Plain functions over the DOM, no Effect and no Schema: a console that only
- * draws carries none.
+ * Built in an Effect (`start_dom_player`, or `dom_player` from a console's own
+ * code): its time is the `Clock`'s, and a playing player waits each frame on
+ * `DomPlayerFrame`, so a test plays a visit on the `TestClock`. It never
+ * reaches `effect/Schema` (`test/browser.test.ts`: a console's page would load
+ * it, 13.8 kB more for the viewer, `scripts/cost.mjs --payload`), so the wire
+ * is read by Predicate guards, where it is drawn, and its shapes are types.
  */
+// effect-allow-file(no-loop, no-let, no-nullish-compare): the player's work per node it draws, per rule of a sheet and per frame (docs/effect-rules.md, "Hot paths"): plain loops, inside the Effect that builds it
+import * as Arr from 'effect/Array'
+import * as Clock from 'effect/Clock'
+import * as Context from 'effect/Context'
+import * as Effect from 'effect/Effect'
+import type * as Fiber from 'effect/Fiber'
+import { constVoid } from 'effect/Function'
+import * as Option from 'effect/Option'
+import * as Predicate from 'effect/Predicate'
+
 import {
   DOM_EVENT,
   DOM_INTERACTION,
@@ -40,9 +54,11 @@ import {
 import { NO_SHELL, fitted, shell_draw, shell_of } from './shell'
 
 /** The pointer's trail: its colour, its width in px, how long a point of it stays (ms). */
+// effect-allow(prefer-schema): the player never reaches effect/Schema at run time (test/browser.test.ts: 42 KB to every visitor); a type alone
 export type TPlayerTail = { readonly color: string; readonly width: number; readonly duration: number }
 
 /** What a player is built with. */
+// effect-allow(prefer-schema): as TPlayerTail; and where it draws is an element, never data to decode
 export type TPlayerOptions = {
   /** Where it draws: the wrapper (the frame, the pointer) is put in it. */
   readonly root: HTMLElement
@@ -59,6 +75,7 @@ export type TPlayerOptions = {
 }
 
 /** The visitor's window, as the frame is drawn at. */
+// effect-allow(prefer-schema): as TPlayerTail
 export type TPlayerSize = { readonly width: number; readonly height: number }
 
 /** What a player tells: the window's size, each event as it is drawn, the end, a picture drawn. */
@@ -151,8 +168,58 @@ const SVG_TAGS: Readonly<Record<string, string>> = Object.fromEntries(
   ].map((tag) => [tag.toLowerCase(), tag]),
 )
 
+/* ── Frames ──────────────────────────────────────────────────────────────── */
+
+/** The browser's next frame: what a playing player waits for before it draws again. */
+const next_frame: Effect.Effect<void> = Effect.callback<void>((resume) => {
+  const frame = requestAnimationFrame(() => resume(Effect.void))
+  return Effect.sync(() => cancelAnimationFrame(frame))
+})
+
+/**
+ * How a playing player waits for its next frame: the browser's (`requestAnimationFrame`) unless
+ * an Effect provides another, as a test does on the `TestClock`.
+ */
+export const DomPlayerFrame = /* @__PURE__ */ Context.Reference<Effect.Effect<void>>('effect-session-replay/DomPlayerFrame', {
+  defaultValue: () => next_frame,
+})
+
+/* ── The wire, read ──────────────────────────────────────────────────────── */
+
+/** A value of the wire before it is read: rrweb's events say nothing of their data's shape. */
+// effect-allow(no-unknown): the input every reader below decodes, by Predicate guards: the player never reaches effect/Schema (test/browser.test.ts; 13.8 kB to the viewer)
+type TWire = unknown
+/** An object of the wire (an array is one too), its fields not yet read. */
+type TFields = { readonly [key: string]: TWire }
+
+/** Is this an object of the wire, whose fields can be read? */
+const is_fields = (value: TWire): value is TFields => Predicate.isObjectOrArray(value)
+/** A field of an object, whatever it is. */
+const field = (value: TWire, key: string): TWire => (is_fields(value) ? value[key] : undefined)
+/** The objects in a list field, or none. */
+const list = (value: TWire, key: string): ReadonlyArray<TFields> => {
+  const said = field(value, key)
+  return Arr.isArray(said) ? said.filter(is_fields) : []
+}
+/** A recorded string, or empty: what the recorder said as text (record-dom/capture.ts) is a string or nothing. */
+const text_of = (value: TWire): string => (Predicate.isString(value) ? value : '')
+/** A recorded number, never `NaN` nor an infinity, or nothing. */
+const number = (value: TWire): number | undefined => (Predicate.isNumber(value) && Number.isFinite(value) ? value : undefined)
+/** A node of the wire: its kind and its id are numbers, as every serialised node's are (`TDomNode`). */
+const is_node = (value: TWire): value is TDomNode =>
+  number(field(value, 'type')) !== undefined && number(field(value, 'id')) !== undefined
+/**
+ * An attribute's value as a node carries it: anything else the wire holds, as the DOM would write
+ * it (`String`), which is what an attribute set to it says.
+ */
+const attribute_of = (value: TWire): TDomAttribute =>
+  value === null || Predicate.isString(value) || Predicate.isNumber(value) || Predicate.isBoolean(value)
+    ? value
+    : // oxlint-disable-next-line typescript/no-base-to-string -- the DOM's own writing of anything else, as `setAttribute` does
+      String(value)
+
 /** Is this event what a person did (a pointer, a key, a scroll), or a page drawn? What `skip` keeps. */
-const ACTIVE = new Set<unknown>([
+const ACTIVE: ReadonlySet<TWire> = new Set([
   DOM_SOURCE.MouseMove,
   DOM_SOURCE.MouseInteraction,
   DOM_SOURCE.Scroll,
@@ -167,38 +234,75 @@ const active = (event: TDomEvent): boolean =>
   event.type === DOM_EVENT.FullSnapshot ||
   (event.type === DOM_EVENT.IncrementalSnapshot && ACTIVE.has(data_field(event, 'source')))
 
-/** A field of an object, whatever it is. */
-const field = (value: unknown, key: string): unknown =>
-  typeof value === 'object' && value !== null ? Reflect.get(value, key) : undefined
-const list = (value: unknown, key: string): ReadonlyArray<Record<string, unknown>> => {
-  const said = field(value, key)
-  return Array.isArray(said) ? said.filter((one): one is Record<string, unknown> => typeof one === 'object' && one !== null) : []
-}
-/** A recorded string, or empty: what the recorder said as text (record-dom/capture.ts) is a string or nothing. */
-// effect-allow(no-unknown): a recorded field, read as `number` reads one; this file carries no Schema (its header)
-const text_of = (value: unknown): string => (typeof value === 'string' ? value : '')
-const number = (value: unknown): number | undefined => (typeof value === 'number' && Number.isFinite(value) ? value : undefined)
-const is_node = (value: unknown): value is TDomNode =>
-  typeof number(field(value, 'type')) === 'number' && typeof number(field(value, 'id')) === 'number'
+/** Does this event move a pointer, one position at a time? */
+const moving = (event: TDomEvent, source: TWire): boolean =>
+  event.type === DOM_EVENT.IncrementalSnapshot &&
+  (source === DOM_SOURCE.MouseMove || source === DOM_SOURCE.TouchMove || source === DOM_SOURCE.Drag)
 
-/** One thing to draw at one moment: an event, or one of a pointer's positions. */
-type TAction = { readonly at: number; readonly event: TDomEvent; readonly position: number }
-
-const actions_of = (event: TDomEvent): ReadonlyArray<TAction> => {
-  const source = data_field(event, 'source')
-  const moving =
-    event.type === DOM_EVENT.IncrementalSnapshot &&
-    (source === DOM_SOURCE.MouseMove || source === DOM_SOURCE.TouchMove || source === DOM_SOURCE.Drag)
-  if (!moving) return [{ at: event.timestamp, event, position: -1 }]
+/**
+ * The things to draw of one event, each at its moment: the event, or each of a pointer's
+ * positions (`position` its place in the event's, `x` and `y` read once, here).
+ */
+const actions_of = (event: TDomEvent) => {
+  if (!moving(event, data_field(event, 'source')))
+    return [{ at: event.timestamp, event, position: -1, x: undefined, y: undefined }]
   return list(event.data, 'positions').map((position, at) => ({
     at: event.timestamp + (number(position['timeOffset']) ?? 0),
     event,
     position: at,
+    x: number(position['x']),
+    y: number(position['y']),
   }))
 }
+/** One thing to draw at one moment. */
+type TAction = ReturnType<typeof actions_of>[number]
 
-/** Build a player on these events, drawing into `options.root`. */
-export const dom_player = (events: ReadonlyArray<TDomEvent>, options: TPlayerOptions): TDomPlayer => {
+/* ── The drawn page, across frames ───────────────────────────────────────── */
+
+// The frame is a realm of its own: `instanceof` this window's classes never holds for its nodes,
+// so a node is told by what it is and what it has, as the DOM says it.
+
+/** A sheet, or a rule that holds rules (`@media`): where a rule is put. */
+type TRuleHost = Pick<CSSStyleSheet, 'cssRules' | 'insertRule' | 'deleteRule'>
+
+const is_element = (node: Node): node is Element => node.nodeType === Node.ELEMENT_NODE
+/** A node with a stylesheet of its own: a `<style>`, a `<link>`. */
+const has_sheet = (node: Node): node is Node & LinkStyle => Predicate.hasProperty(node, 'sheet')
+/** An element with a style of its own: an HTML or SVG element. */
+const has_style = (element: Element): element is Element & ElementCSSInlineStyle =>
+  Predicate.hasProperty(element, 'style') && Predicate.isObject(element.style)
+const is_dialog = (element: Element): element is HTMLDialogElement =>
+  element.localName === 'dialog' && Predicate.hasProperty(element, 'showModal') && Predicate.isFunction(element.showModal)
+const can_close = (element: Element): element is HTMLDialogElement =>
+  Predicate.hasProperty(element, 'close') && Predicate.isFunction(element.close)
+const has_popover = (element: Element): element is HTMLElement =>
+  Predicate.hasProperty(element, 'showPopover') && Predicate.isFunction(element.showPopover)
+/** A rule with a selector: a style rule. */
+const is_style_rule = (rule: CSSRule): rule is CSSStyleRule =>
+  Predicate.hasProperty(rule, 'selectorText') && Predicate.isString(rule.selectorText)
+/** A rule with rules in it (`@media`, `@supports`, `@keyframes`). */
+const has_rules = (rule: CSSRule): rule is CSSRule & Pick<CSSGroupingRule, 'cssRules'> =>
+  Predicate.hasProperty(rule, 'cssRules') && rule.cssRules !== undefined
+/** A rule a rule can be put in, as in a sheet. */
+const is_rule_host = (rule: CSSRule): rule is CSSRule & TRuleHost =>
+  Predicate.hasProperty(rule, 'insertRule') && Predicate.isFunction(rule.insertRule)
+/** A rule with a declaration of its own (`style`). */
+const has_declaration = (rule: CSSRule): rule is CSSRule & Pick<CSSStyleRule, 'style'> =>
+  Predicate.hasProperty(rule, 'style') && rule.style !== undefined
+
+/** One piece of drawing, which a browser may refuse: refused, the page draws without it. */
+const attempt = Option.liftThrowable((then: () => void): void => then())
+
+/* ── The player ──────────────────────────────────────────────────────────── */
+
+/** Build a player on these events, drawing into `options.root`, on this clock and these frames. */
+const player_of = (
+  events: ReadonlyArray<TDomEvent>,
+  options: TPlayerOptions,
+  clock: Clock.Clock,
+  frame: Effect.Effect<void>,
+  fork: (effect: Effect.Effect<void>) => Fiber.Fiber<void>,
+): TDomPlayer => {
   const host = options.root.ownerDocument
   const wrapper = host.createElement('div')
   wrapper.className = 'replayer-wrapper'
@@ -227,45 +331,56 @@ export const dom_player = (events: ReadonlyArray<TDomEvent>, options: TPlayerOpt
     zIndex: '2',
     display: 'none',
   })
-  const tail = options.tail === undefined || options.tail === false ? null : options.tail
-  const trail = tail === null ? null : host.createElement('canvas')
-  if (trail !== null) {
-    trail.className = 'replayer-mouse-tail'
-    Object.assign(trail.style, { position: 'absolute', left: '0', top: '0', pointerEvents: 'none', zIndex: '1' })
+  /** The pointer's trail, when it is asked for: its look, and the canvas it is drawn on. */
+  const trail = Option.map(
+    options.tail === undefined || options.tail === false ? Option.none<TPlayerTail>() : Option.some(options.tail),
+    (look) => ({ look, canvas: host.createElement('canvas') }),
+  )
+  if (Option.isSome(trail)) {
+    trail.value.canvas.className = 'replayer-mouse-tail'
+    Object.assign(trail.value.canvas.style, { position: 'absolute', left: '0', top: '0', pointerEvents: 'none', zIndex: '1' })
   }
   // appendChild, not append: a product built with Workers' types sees HTMLRewriter's Element.append.
   wrapper.appendChild(shell.root)
   wrapper.appendChild(iframe)
-  if (trail !== null) wrapper.appendChild(trail)
+  if (Option.isSome(trail)) wrapper.appendChild(trail.value.canvas)
   wrapper.appendChild(mouse)
   options.root.appendChild(wrapper)
   // The pointer is placed in the wrapper: positioned, unless the product's own styles place it already.
   if (host.defaultView?.getComputedStyle(wrapper).position === 'static') wrapper.style.position = 'relative'
 
-  const heard: { [K in keyof TPlayerHeard]: Set<TPlayerHeard[K]> } = {
+  const heard: { readonly [K in keyof TPlayerHeard]: Set<TPlayerHeard[K]> } = {
     resize: new Set(),
     cast: new Set(),
     finish: new Set(),
     drawn: new Set(),
   }
 
+  /** Now, in ms, on the clock the player was built on: only ever subtracted from another now. */
+  const now = (): number => Number(clock.monotonicTimeNanosUnsafe()) / 1_000_000
+
   /* ── The line ──────────────────────────────────────────────────────────── */
 
-  let actions: Array<TAction> = []
-  let first = Number.POSITIVE_INFINITY
-  let last = Number.NEGATIVE_INFINITY
-  /** The next action not yet drawn. */
-  let applied = 0
-  /** A whole picture is drawn. */
-  let pictured = false
-  let base = 0
-  let origin = 0
-  let is_playing = false
-  let is_live = false
-  let rate = options.speed ?? 1
-  let skipping = options.skip ?? false
-  let frame = 0
-  let size: TPlayerSize = { width: 0, height: 0 }
+  const actions = new Array<TAction>()
+  /** Where the player is on the line, and how it moves along it. */
+  const line = {
+    first: Number.POSITIVE_INFINITY,
+    last: Number.NEGATIVE_INFINITY,
+    /** The next action not yet drawn. */
+    applied: 0,
+    /** A whole picture is drawn. */
+    pictured: false,
+    base: 0,
+    origin: 0,
+    playing: false,
+    live: false,
+    rate: options.speed ?? 1,
+    skipping: options.skip ?? false,
+    size: NO_SHELL,
+    /** The frames being played, and which run of them is the one that counts. */
+    loop: Option.none<Fiber.Fiber<void>>(),
+    run: 0,
+  }
 
   const insert = (action: TAction): number => {
     let low = 0
@@ -279,98 +394,92 @@ export const dom_player = (events: ReadonlyArray<TDomEvent>, options: TPlayerOpt
     return low
   }
   const take = (event: TDomEvent) => {
-    first = Math.min(first, event.timestamp)
-    last = Math.max(last, event.timestamp)
+    line.first = Math.min(line.first, event.timestamp)
+    line.last = Math.max(line.last, event.timestamp)
     for (const action of actions_of(event)) {
       const at = insert(action)
       // Older than what is drawn: drawn now, in its place.
-      if (at < applied) {
+      if (at < line.applied) {
         apply(action, true)
-        applied += 1
+        line.applied += 1
       }
     }
   }
 
-  const clock = (): number => (is_playing ? base + (performance.now() - origin) * (is_live ? 1 : rate) : base)
+  const playhead = (): number => (line.playing ? line.base + (now() - line.origin) * (line.live ? 1 : line.rate) : line.base)
 
   /* ── The page ──────────────────────────────────────────────────────────── */
 
-  let nodes = new Map<number, Node>()
-  let ids = new WeakMap<Node, number>()
-  /** What can be done only once a built node is in the page: a scroll, a dialog shown. */
-  let unsettled: Array<() => void> = []
-  /** Sheets whose `:hover` rules are copied for the hover class. */
-  let hover_done = new WeakSet<object>()
-  /** The hover copies themselves: no rule of the page's, so a recorded index passes them by. */
-  let copies = new WeakSet<CSSRule>()
-  let hovered: Array<Element> = []
-  /** Constructed sheets an rrweb recording adopted, by its ids. */
-  let sheets = new Map<number, CSSStyleSheet>()
+  /** What is drawn of the page now: drawn again from each picture. */
+  const fresh = () => ({
+    nodes: new Map<number, Node>(),
+    ids: new WeakMap<Node, number>(),
+    /** What can be done only once a built node is in the page: a scroll, a dialog shown. */
+    unsettled: new Array<() => void>(),
+    /** Sheets whose `:hover` rules are copied for the hover class. */
+    hover_done: new WeakSet<CSSStyleSheet>(),
+    /** The hover copies themselves: no rule of the page's, so a recorded index passes them by. */
+    copies: new WeakSet<CSSRule>(),
+    hovered: new Array<Element>(),
+    /** Constructed sheets an rrweb recording adopted, by its ids. */
+    sheets: new Map<number, CSSStyleSheet>(),
+  })
+  let drawn = fresh()
 
-  const doc = (): Document | null => iframe.contentDocument
+  const doc = (): Option.Option<Document> => Option.fromNullishOr(iframe.contentDocument)
   const remember = (id: number, node: Node) => {
-    nodes.set(id, node)
-    ids.set(node, id)
+    drawn.nodes.set(id, node)
+    drawn.ids.set(node, id)
+  }
+  const remembered = <N extends Node>(id: number, node: N): N => {
+    remember(id, node)
+    return node
   }
   const forget = (node: Node) => {
-    const id = ids.get(node)
-    if (id !== undefined && nodes.get(id) === node) nodes.delete(id)
+    const id = drawn.ids.get(node)
+    if (id !== undefined && drawn.nodes.get(id) === node) drawn.nodes.delete(id)
     for (const child of node.childNodes) forget(child)
   }
   const settle = () => {
-    const now = unsettled
-    unsettled = []
-    for (const then of now) {
-      try {
-        then()
-      } catch {
-        // A scroll, a dialog or a rule this browser refuses: the page draws without it.
-      }
-    }
+    const now = drawn.unsettled
+    drawn.unsettled = []
+    // A scroll, a dialog or a rule this browser refuses: the page draws without it.
+    for (const then of now) attempt(then)
   }
 
-  /** A sheet, or a rule that holds rules (`@media`): where a rule is put. */
-  type TRuleHost = { readonly cssRules: CSSRuleList; insertRule(rule: string, at: number): number; deleteRule(at: number): void }
   /** The rule at `at` copied for the hover class right after it, when it is a `:hover` rule. */
   const copy_hover = (host: TRuleHost, at: number) => {
     const rule = host.cssRules[at]
-    const selector = field(rule, 'selectorText')
-    if (typeof selector !== 'string' || !selector.includes(':hover')) return
-    const style = field(rule, 'style')
-    const text = typeof field(style, 'cssText') === 'string' ? String(field(style, 'cssText')) : ''
-    try {
-      const made = host.insertRule(`${selector.replaceAll(':hover', `.${HOVER_CLASS}`)}{${text}}`, at + 1)
-      const copy = host.cssRules[made]
-      if (copy !== undefined) copies.add(copy)
-    } catch {
-      // A selector this browser cannot write back: no hover for it.
+    if (rule === undefined || !is_style_rule(rule) || !rule.selectorText.includes(':hover')) return
+    const selector = rule.selectorText.replaceAll(':hover', `.${HOVER_CLASS}`)
+    // A selector this browser cannot write back: no hover for it.
+    attempt(() => {
+      const copy = host.cssRules[host.insertRule(`${selector}{${rule.style.cssText}}`, at + 1)]
+      if (copy !== undefined) drawn.copies.add(copy)
+    })
+  }
+  const walk = (host: TRuleHost): void => {
+    for (let at = host.cssRules.length - 1; at >= 0; at -= 1) {
+      const rule = host.cssRules[at]
+      if (rule === undefined || drawn.copies.has(rule)) continue
+      if (is_style_rule(rule)) copy_hover(host, at)
+      else if (has_rules(rule) && is_rule_host(rule)) walk(rule)
     }
   }
   /** `:hover` rules copied for the hover class, so the pointer can put a page in that state. */
-  const hoverize = (sheet: CSSStyleSheet | null | undefined) => {
-    if (sheet === null || sheet === undefined || hover_done.has(sheet)) return
-    hover_done.add(sheet)
-    const walk = (host: TRuleHost) => {
-      for (let at = host.cssRules.length - 1; at >= 0; at -= 1) {
-        const rule = host.cssRules[at]
-        if (rule === undefined || copies.has(rule)) continue
-        if (typeof field(rule, 'selectorText') === 'string') copy_hover(host, at)
-        else if (field(rule, 'cssRules') !== undefined && typeof field(rule, 'insertRule') === 'function')
-          walk(rule as unknown as TRuleHost)
-      }
-    }
-    try {
-      walk(sheet)
-    } catch {
-      // A sheet that cannot be read: no hover for it.
-    }
+  const hoverize = (sheet: CSSStyleSheet | null) => {
+    if (sheet === null || drawn.hover_done.has(sheet)) return
+    drawn.hover_done.add(sheet)
+    // A sheet that cannot be read: no hover for it.
+    attempt(() => walk(sheet))
   }
+  const sheet_of = (node: Node): CSSStyleSheet | null => (has_sheet(node) ? node.sheet : null)
   /** Where the page's rule at `recorded` is here, past the hover copies the player put in. */
   const here = (rules: CSSRuleList, recorded: number): number => {
     let seen = 0
     for (let at = 0; at < rules.length; at += 1) {
       const rule = rules[at]
-      if (rule !== undefined && copies.has(rule)) continue
+      if (rule !== undefined && drawn.copies.has(rule)) continue
       if (seen === recorded) return at
       seen += 1
     }
@@ -386,40 +495,38 @@ export const dom_player = (events: ReadonlyArray<TDomEvent>, options: TPlayerOpt
       texts.forEach((text, at) => {
         text.textContent = at === texts.length - 1 ? parts.slice(at).join('') : (parts[at] ?? '')
       })
-    unsettled.push(() => hoverize((element as HTMLStyleElement).sheet))
+    drawn.unsettled.push(() => hoverize(sheet_of(element)))
   }
 
   const dialog = (element: Element, mode: TDomAttribute) => {
-    const shown = element as HTMLDialogElement
-    if (element.localName !== 'dialog' || typeof shown.showModal !== 'function') return
+    if (!is_dialog(element)) return
     if (mode === 'modal') {
-      if (shown.open && element.matches(':modal')) return
-      if (shown.open) element.removeAttribute('open')
-      shown.showModal()
+      if (element.open && element.matches(':modal')) return
+      if (element.open) element.removeAttribute('open')
+      element.showModal()
     } else if (mode === 'non-modal') {
-      if (!shown.open) element.setAttribute('open', '')
-    } else if (shown.open) shown.close()
+      if (!element.open) element.setAttribute('open', '')
+    } else if (element.open) element.close()
   }
   const popover = (element: Element, open: boolean) => {
-    const shown = element as HTMLElement & { showPopover?: () => void; hidePopover?: () => void }
-    if (typeof shown.showPopover !== 'function') return
+    if (!has_popover(element)) return
     const is_open = element.matches(':popover-open')
-    if (open && !is_open) shown.showPopover()
-    else if (!open && is_open) shown.hidePopover?.()
+    if (open && !is_open) element.showPopover()
+    else if (!open && is_open) element.hidePopover()
   }
 
   /** Put one attribute on a built element, as the page had it; the wire's own (`rr_…`) by what each says. */
   const set_attribute = (element: Element, name: string, value: TDomAttribute) => {
     const tag = element.localName
     if (name === '_cssText') {
-      if (typeof value !== 'string') return
+      if (!Predicate.isString(value)) return
       // A `<link>` whose rules came after it loaded: drawn from them, as a `<style>` in its place.
       if (tag === 'link' && element.parentNode !== null) {
         const style = element.ownerDocument.createElement('style')
         const media = element.getAttribute('media')
         if (media !== null) style.setAttribute('media', media)
         element.parentNode.replaceChild(style, element)
-        const id = ids.get(element)
+        const id = drawn.ids.get(element)
         forget(element)
         if (id !== undefined) remember(id, style)
         style_text(style, value)
@@ -429,69 +536,61 @@ export const dom_player = (events: ReadonlyArray<TDomEvent>, options: TPlayerOpt
       return
     }
     if (name === 'rr_width' || name === 'rr_height') {
-      if (typeof value === 'string') (element as HTMLElement).style?.setProperty(name.slice(3), value)
+      if (Predicate.isString(value) && has_style(element)) element.style.setProperty(name.slice(3), value)
       return
     }
     if (name === 'rr_scrollLeft' || name === 'rr_scrollTop') {
       const to = number(value)
       if (to !== undefined)
-        unsettled.push(() => {
+        drawn.unsettled.push(() => {
           if (name === 'rr_scrollLeft') element.scrollLeft = to
           else element.scrollTop = to
         })
       return
     }
     if (name === 'rr_open_mode') {
-      unsettled.push(() => dialog(element, value))
+      drawn.unsettled.push(() => dialog(element, value))
       return
     }
     if (name === 'rr_popover_open') {
-      unsettled.push(() => popover(element, value !== null && value !== false))
+      drawn.unsettled.push(() => popover(element, value !== null && value !== false))
       return
     }
     if (name.startsWith('rr_') || name.startsWith('on') || name === 'autofocus' || name === 'srcdoc') return
     // A modal dialog leaves the top layer only by `close()`: its attribute gone, it would stay modal.
     if (tag === 'dialog' && name === 'open' && (value === null || value === false)) {
-      const shown = element as HTMLDialogElement
-      if (shown.open && typeof shown.close === 'function') shown.close()
+      if (can_close(element) && element.open) element.close()
       else element.removeAttribute('open')
       return
     }
     if ((tag === 'iframe' || tag === 'frame' || tag === 'object' || tag === 'embed') && (name === 'src' || name === 'data')) return
     if (tag === 'meta' && name === 'content' && String(element.getAttribute('http-equiv')).toLowerCase() === 'content-security-policy')
       return
-    try {
+    // A name the DOM refuses (`@click`): left off.
+    attempt(() => {
       if (value === null || value === false) element.removeAttribute(name)
       else if (name === 'xlink:href') element.setAttributeNS(XLINK, name, value === true ? '' : String(value))
       else element.setAttribute(name, value === true ? '' : String(value))
       // Hovered still: a class the page set must not take the pointer's away.
-      if (name === 'class' && hovered.includes(element)) element.classList.add(HOVER_CLASS)
-    } catch {
-      // A name the DOM refuses (`@click`): left off.
-    }
+      if (name === 'class' && drawn.hovered.includes(element)) element.classList.add(HOVER_CLASS)
+    })
   }
 
   /** A node of the wire, built in the drawn page; nothing for one that is never drawn. */
   const build = (node: TDomNode, page: Document): Node | null => {
-    let built: Node | null = null
     switch (node.type) {
       case DOM_NODE.DocumentType:
-        built = page.implementation.createDocumentType(node.name || 'html', node.publicId, node.systemId)
-        break
+        return remembered(node.id, page.implementation.createDocumentType(node.name || 'html', node.publicId, node.systemId))
       case DOM_NODE.Text:
-        built = page.createTextNode(node.textContent)
-        break
+        return remembered(node.id, page.createTextNode(node.textContent))
       case DOM_NODE.CDATA:
-        built = page.createTextNode('')
-        break
+        return remembered(node.id, page.createTextNode(''))
       case DOM_NODE.Comment:
-        built = page.createComment(node.textContent)
-        break
+        return remembered(node.id, page.createComment(node.textContent))
       case DOM_NODE.Element: {
         const attributes = node.attributes
-        let tag = node.tagName
-        if (tag === 'link' && typeof attributes['_cssText'] === 'string') tag = 'style'
-        if (tag === 'script') tag = 'noscript'
+        const css = attributes['_cssText']
+        const tag = node.tagName === 'script' ? 'noscript' : node.tagName === 'link' && Predicate.isString(css) ? 'style' : node.tagName
         const element =
           node.isSVG === true ? page.createElementNS(SVG, SVG_TAGS[tag] ?? tag) : page.createElement(tag)
         remember(node.id, element)
@@ -505,50 +604,43 @@ export const dom_player = (events: ReadonlyArray<TDomEvent>, options: TPlayerOpt
           const made = build(child, page)
           if (made !== null) element.appendChild(made)
         }
-        const css = attributes['_cssText']
-        if (typeof css === 'string') style_text(element, css)
-        else if (tag === 'style') unsettled.push(() => hoverize((element as HTMLStyleElement).sheet))
+        if (Predicate.isString(css)) style_text(element, css)
+        else if (tag === 'style') drawn.unsettled.push(() => hoverize(sheet_of(element)))
         const value = attributes['value']
-        if (typeof value === 'string' && (tag === 'input' || tag === 'textarea' || tag === 'select'))
-          (element as HTMLInputElement).value = value
-        if (tag === 'input' && attributes['checked'] !== undefined && attributes['checked'] !== false && attributes['checked'] !== null)
-          (element as HTMLInputElement).checked = true
+        if (Predicate.isString(value) && (tag === 'input' || tag === 'textarea' || tag === 'select') && Predicate.hasProperty(element, 'value'))
+          element.value = value
+        const checked = attributes['checked']
+        if (tag === 'input' && checked !== undefined && checked !== false && checked !== null && Predicate.hasProperty(element, 'checked'))
+          element.checked = true
         return element
       }
       default:
         return null
     }
-    remember(node.id, built)
-    return built
   }
 
   const resize = (width: number, height: number) => {
     if (width <= 0 || height <= 0) return
-    size = { width, height }
+    line.size = { width, height }
     iframe.setAttribute('width', String(width))
     iframe.setAttribute('height', String(height))
     wrapper.style.width = `${width}px`
     wrapper.style.height = `${height}px`
-    shell_draw(shell, shelled ? size : NO_SHELL)
-    if (trail !== null) {
-      trail.width = width
-      trail.height = height
+    shell_draw(shell, shelled ? line.size : NO_SHELL)
+    if (Option.isSome(trail)) {
+      trail.value.canvas.width = width
+      trail.value.canvas.height = height
     }
-    for (const then of heard.resize) then(size)
+    for (const then of heard.resize) then(line.size)
   }
 
   /** The whole page again, from a picture. */
-  const picture = (root: TDomNode, offset: unknown) => {
-    const page = doc()
-    if (page === null || root.type !== DOM_NODE.Document) return
-    nodes = new Map()
-    ids = new WeakMap()
-    unsettled = []
-    hover_done = new WeakSet()
-    copies = new WeakSet()
-    hovered = []
-    hover_stale = mouse_at !== null
-    sheets = new Map()
+  const picture = (root: TDomNode, offset: TWire) => {
+    const found = doc()
+    if (Option.isNone(found) || root.type !== DOM_NODE.Document) return
+    const page = found.value
+    drawn = fresh()
+    pointer.stale = Option.isSome(pointer.at)
     page.open()
     page.write(root.compatMode === 'BackCompat' ? '<html></html>' : '<!DOCTYPE html><html></html>')
     page.close()
@@ -556,12 +648,8 @@ export const dom_player = (events: ReadonlyArray<TDomEvent>, options: TPlayerOpt
     remember(root.id, page)
     for (const child of root.childNodes) {
       const made = build(child, page)
-      if (made === null) continue
-      try {
-        page.appendChild(made)
-      } catch {
-        // A second root element in a picture: the first is the page.
-      }
+      // A second root element in a picture: the first is the page.
+      if (made !== null) attempt(() => page.appendChild(made))
     }
     // A frame runs no script, so a `<noscript>` (kept by recordings before v0.6.0) would draw: hidden, as the page hid it.
     const rules = ['noscript{display:none!important}', ...(options.rules ?? [])]
@@ -575,50 +663,49 @@ export const dom_player = (events: ReadonlyArray<TDomEvent>, options: TPlayerOpt
     const left = number(field(offset, 'left')) ?? 0
     const top = number(field(offset, 'top')) ?? 0
     if (left !== 0 || top !== 0) iframe.contentWindow?.scrollTo(left, top)
-    pictured = true
+    line.pictured = true
     for (const then of heard.drawn) then()
   }
 
   /* ── One change ────────────────────────────────────────────────────────── */
 
-  const mutate = (data: unknown) => {
-    const page = doc()
-    if (page === null) return
+  const mutate = (data: TWire) => {
+    const found = doc()
+    if (Option.isNone(found)) return
+    const page = found.value
     for (const remove of list(data, 'removes')) {
-      const node = nodes.get(number(remove['id']) ?? -1)
+      const node = drawn.nodes.get(number(remove['id']) ?? -1)
       if (node === undefined) continue
       node.parentNode?.removeChild(node)
       forget(node)
     }
     let waiting = list(data, 'adds')
     let moved = true
-    const put = (add: Record<string, unknown>, anywhere: boolean): boolean => {
-      const parent = nodes.get(number(add['parentId']) ?? -1)
+    const put = (add: TFields, anywhere: boolean): boolean => {
+      const parent = drawn.nodes.get(number(add['parentId']) ?? -1)
       const node = add['node']
       if (parent === undefined || !is_node(node)) return anywhere
       let next: Node | null = null
       const next_id = number(add['nextId'])
       const previous_id = number(add['previousId'])
       if (next_id !== undefined) {
-        next = nodes.get(next_id) ?? null
+        next = drawn.nodes.get(next_id) ?? null
         if (next === null && !anywhere) return false
       } else if (previous_id !== undefined) {
-        const previous = nodes.get(previous_id)
+        const previous = drawn.nodes.get(previous_id)
         if (previous === undefined && !anywhere) return false
         next = previous?.nextSibling ?? null
       }
-      const had = nodes.get(node.id)
+      const had = drawn.nodes.get(node.id)
       if (had !== undefined) {
         had.parentNode?.removeChild(had)
         forget(had)
       }
       const made = build(node, page)
       if (made === null) return true
-      try {
-        parent.insertBefore(made, next !== null && next.parentNode === parent ? next : null)
-      } catch {
-        forget(made)
-      }
+      const before = next !== null && next.parentNode === parent ? next : null
+      // A node the page refuses where it goes: forgotten.
+      if (Option.isNone(attempt(() => parent.insertBefore(made, before)))) forget(made)
       return true
     }
     // Each one once its parent and its neighbour are drawn; what never finds them, at its parent's end.
@@ -629,120 +716,121 @@ export const dom_player = (events: ReadonlyArray<TDomEvent>, options: TPlayerOpt
     }
     for (const add of waiting) put(add, true)
     for (const change of list(data, 'texts')) {
-      const node = nodes.get(number(change['id']) ?? -1)
+      const node = drawn.nodes.get(number(change['id']) ?? -1)
       if (node === undefined) continue
-      node.textContent = typeof change['value'] === 'string' ? change['value'] : ''
+      node.textContent = text_of(change['value'])
       const parent = node.parentNode
-      if (parent !== null && (parent as Element).localName === 'style')
-        unsettled.push(() => hoverize((parent as HTMLStyleElement).sheet))
+      if (parent !== null && is_element(parent) && parent.localName === 'style') drawn.unsettled.push(() => hoverize(sheet_of(parent)))
     }
     for (const change of list(data, 'attributes')) {
-      const element = nodes.get(number(change['id']) ?? -1)
+      const element = drawn.nodes.get(number(change['id']) ?? -1)
       const attributes = change['attributes']
-      if (element?.nodeType !== Node.ELEMENT_NODE || typeof attributes !== 'object' || attributes === null) continue
-      for (const [name, value] of Object.entries(attributes as Record<string, TDomAttribute>))
-        set_attribute(element as Element, name, value)
+      if (element === undefined || !is_element(element) || !is_fields(attributes)) continue
+      for (const [name, value] of Object.entries(attributes)) set_attribute(element, name, attribute_of(value))
     }
     settle()
   }
 
   /** A stylesheet's rules changed by script, as rrweb recorded it: a `<style>`'s, or a sheet it adopted. */
-  const sheet_of = (data: unknown): CSSStyleSheet | null => {
+  const sheet_from = (data: TWire): CSSStyleSheet | null => {
     const style_id = number(field(data, 'styleId'))
-    if (style_id !== undefined) return sheets.get(style_id) ?? null
-    const node = nodes.get(number(field(data, 'id')) ?? -1)
-    return (node as HTMLStyleElement | undefined)?.sheet ?? null
+    if (style_id !== undefined) return drawn.sheets.get(style_id) ?? null
+    const node = drawn.nodes.get(number(field(data, 'id')) ?? -1)
+    return node === undefined ? null : sheet_of(node)
   }
-  const rule_at = (sheet: CSSStyleSheet, index: unknown): CSSRule | null => {
-    const path = Array.isArray(index) ? index : [index]
+  const rule_at = (sheet: CSSStyleSheet, index: TWire): CSSRule | null => {
     let rules: CSSRuleList | undefined = sheet.cssRules
     let rule: CSSRule | null = null
-    for (const at of path) {
-      rule = typeof at === 'number' && rules !== undefined ? (rules[here(rules, at)] ?? null) : null
-      rules = field(rule, 'cssRules') as CSSRuleList | undefined
+    for (const at of Arr.isArray(index) ? index : [index]) {
+      rule = Predicate.isNumber(at) && rules !== undefined ? (rules[here(rules, at)] ?? null) : null
+      rules = rule !== null && has_rules(rule) ? rule.cssRules : undefined
     }
     return rule
   }
   /** Where an index puts a rule: the sheet, or the rule that holds it (`[2, 0]`: the first rule in the third). */
-  const host_at = (sheet: CSSStyleSheet, index: unknown): { readonly host: TRuleHost; readonly at: number | undefined } | null => {
-    if (!Array.isArray(index)) return { host: sheet, at: number(index) }
+  const host_at = (sheet: CSSStyleSheet, index: TWire): Option.Option<{ readonly host: TRuleHost; readonly at: number | undefined }> => {
+    if (!Arr.isArray(index)) return Option.some({ host: sheet, at: number(index) })
     const at = number(index.at(-1))
-    const host = index.length <= 1 ? sheet : rule_at(sheet, index.slice(0, -1))
-    return host !== null && typeof field(host, 'insertRule') === 'function' ? { host: host as unknown as TRuleHost, at } : null
+    if (index.length <= 1) return Option.some({ host: sheet, at })
+    const rule = rule_at(sheet, index.slice(0, -1))
+    return rule !== null && is_rule_host(rule) ? Option.some({ host: rule, at }) : Option.none()
   }
-  const sheet_rules = (sheet: CSSStyleSheet, data: unknown) => {
+  const sheet_rules = (sheet: CSSStyleSheet, data: TWire) => {
     for (const add of list(data, 'adds')) {
       const place = host_at(sheet, add['index'])
-      if (place === null) continue
-      try {
-        const rules = place.host.cssRules
-        const at = place.host.insertRule(String(add['rule']), place.at === undefined ? rules.length : here(rules, place.at))
-        if (hover_done.has(sheet)) copy_hover(place.host, at)
-      } catch {
-        // A rule this browser cannot read: the page draws without it.
-      }
+      if (Option.isNone(place)) continue
+      const { host, at } = place.value
+      // A rule this browser cannot read: the page draws without it.
+      attempt(() => {
+        const rules = host.cssRules
+        const made = host.insertRule(String(add['rule']), at === undefined ? rules.length : here(rules, at))
+        if (drawn.hover_done.has(sheet)) copy_hover(host, made)
+      })
     }
     for (const remove of list(data, 'removes')) {
       const place = host_at(sheet, remove['index'])
-      if (place === null || place.at === undefined) continue
-      const rules = place.host.cssRules
-      const at = here(rules, place.at)
+      if (Option.isNone(place) || place.value.at === undefined) continue
+      const { host } = place.value
+      const rules = host.cssRules
+      const at = here(rules, place.value.at)
       if (at >= rules.length) continue
-      place.host.deleteRule(at)
+      host.deleteRule(at)
       // Its hover copy, right after it, goes with it.
       const after = rules[at]
-      if (after !== undefined && copies.has(after)) place.host.deleteRule(at)
+      if (after !== undefined && drawn.copies.has(after)) host.deleteRule(at)
     }
     const replaced = field(data, 'replaceSync') ?? field(data, 'replace')
-    if (typeof replaced === 'string') sheet.replaceSync(replaced)
+    if (Predicate.isString(replaced)) sheet.replaceSync(replaced)
   }
-  const adopt = (data: unknown) => {
-    const page = doc()
-    const made = iframe.contentWindow as (Window & { CSSStyleSheet?: typeof CSSStyleSheet }) | null
-    if (page === null || made?.CSSStyleSheet === undefined) return
+  const adopt = (data: TWire) => {
+    const found = doc()
+    // The frame's own constructor: a sheet is adopted only by the document it was made for.
+    const made = Option.flatMap(found, (page) => Option.fromNullishOr(page.defaultView?.CSSStyleSheet))
+    if (Option.isNone(found) || Option.isNone(made)) return
+    const page = found.value
     for (const style of list(data, 'styles')) {
       const id = number(style['styleId'])
       if (id === undefined) continue
-      const sheet = new made.CSSStyleSheet()
-      for (const rule of list(style, 'rules')) {
-        try {
-          sheet.insertRule(String(rule['rule']), number(rule['index']) ?? sheet.cssRules.length)
-        } catch {
-          // As above.
-        }
-      }
-      sheets.set(id, sheet)
+      const sheet = new made.value()
+      // As above.
+      for (const rule of list(style, 'rules'))
+        attempt(() => void sheet.insertRule(String(rule['rule']), number(rule['index']) ?? sheet.cssRules.length))
+      drawn.sheets.set(id, sheet)
     }
-    const target = nodes.get(number(field(data, 'id')) ?? -1)
+    const target = drawn.nodes.get(number(field(data, 'id')) ?? -1)
     const wanted = field(data, 'styleIds')
-    if (target === page && Array.isArray(wanted))
+    if (target === page && Arr.isArray(wanted))
       page.adoptedStyleSheets = wanted.flatMap((id) => {
-        const sheet = typeof id === 'number' ? sheets.get(id) : undefined
+        const sheet = Predicate.isNumber(id) ? drawn.sheets.get(id) : undefined
         return sheet === undefined ? [] : [sheet]
       })
   }
 
   /* ── The pointer ───────────────────────────────────────────────────────── */
 
-  let points: Array<{ x: number; y: number; at: number }> = []
-  /** Where a mouse is, so what it is over is found as the browser finds it: under it, after a move, a scroll or a change. */
-  let mouse_at: { x: number; y: number } | null = null
-  let hover_stale = false
+  const pointer = {
+    /** Where the trail's points were, and when. */
+    points: new Array<{ readonly x: number; readonly y: number; readonly at: number }>(),
+    /** Where a mouse is, so what it is over is found as the browser finds it: under it, after a move, a scroll or a change. */
+    at: Option.none<{ readonly x: number; readonly y: number }>(),
+    /** What it is over may have changed since it was found. */
+    stale: false,
+  }
   const hover = (target: Node | null) => {
-    const chain: Array<Element> = []
-    for (let at: Node | null = target; at !== null; at = at.parentNode) if (at.nodeType === Node.ELEMENT_NODE) chain.push(at as Element)
-    if (chain.length === hovered.length && chain.every((element, at) => hovered[at] === element)) return
-    for (const element of hovered) element.classList.remove(HOVER_CLASS)
+    const chain = new Array<Element>()
+    for (let at: Node | null = target; at !== null; at = at.parentNode) if (is_element(at)) chain.push(at)
+    if (chain.length === drawn.hovered.length && chain.every((element, at) => drawn.hovered[at] === element)) return
+    for (const element of drawn.hovered) element.classList.remove(HOVER_CLASS)
     for (const element of chain) element.classList.add(HOVER_CLASS)
-    hovered = chain
+    drawn.hovered = chain
   }
   /** What the mouse is over now, found once what is drawn has settled. */
   const rehover = () => {
-    if (!hover_stale) return
-    hover_stale = false
+    if (!pointer.stale) return
+    pointer.stale = false
     const page = doc()
-    if (page === null || mouse_at === null) return
-    hover(page.elementFromPoint(mouse_at.x, mouse_at.y))
+    if (Option.isNone(page) || Option.isNone(pointer.at)) return
+    hover(page.value.elementFromPoint(pointer.at.value.x, pointer.at.value.y))
   }
   const point = (x: number, y: number, touch: boolean, sync: boolean) => {
     mouse.style.display = 'block'
@@ -750,23 +838,24 @@ export const dom_player = (events: ReadonlyArray<TDomEvent>, options: TPlayerOpt
     mouse.style.width = mouse.style.height = touch ? '28px' : '16px'
     mouse.style.margin = touch ? '-14px 0 0 -14px' : '-8px 0 0 -8px'
     mouse.style.background = touch ? 'rgba(49,49,49,.35)' : 'rgba(49,49,49,.85)'
-    if (!sync && trail !== null) points.push({ x, y, at: performance.now() })
+    if (!sync && Option.isSome(trail)) pointer.points.push({ x, y, at: now() })
   }
   const draw_trail = () => {
-    if (trail === null || tail === null) return
-    const now = performance.now()
-    points = points.filter((one) => now - one.at < tail.duration)
-    const pen = trail.getContext('2d')
+    if (Option.isNone(trail)) return
+    const { look, canvas } = trail.value
+    const at_now = now()
+    pointer.points = pointer.points.filter((one) => at_now - one.at < look.duration)
+    const pen = canvas.getContext('2d')
     if (pen === null) return
-    pen.clearRect(0, 0, trail.width, trail.height)
+    pen.clearRect(0, 0, canvas.width, canvas.height)
     pen.lineCap = 'round'
-    pen.lineWidth = tail.width
-    pen.strokeStyle = tail.color
-    for (let at = 1; at < points.length; at += 1) {
-      const from = points[at - 1]
-      const to = points[at]
+    pen.lineWidth = look.width
+    pen.strokeStyle = look.color
+    for (let at = 1; at < pointer.points.length; at += 1) {
+      const from = pointer.points[at - 1]
+      const to = pointer.points[at]
       if (from === undefined || to === undefined) continue
-      pen.globalAlpha = Math.max(0, 1 - (now - to.at) / tail.duration)
+      pen.globalAlpha = Math.max(0, 1 - (at_now - to.at) / look.duration)
       pen.beginPath()
       pen.moveTo(from.x, from.y)
       pen.lineTo(to.x, to.y)
@@ -777,95 +866,118 @@ export const dom_player = (events: ReadonlyArray<TDomEvent>, options: TPlayerOpt
 
   /* ── One action ────────────────────────────────────────────────────────── */
 
-  function apply(action: TAction, sync: boolean): void {
-    const { event, position } = action
-    try {
-      if (event.type === DOM_EVENT.Meta) resize(number(data_field(event, 'width')) ?? 0, number(data_field(event, 'height')) ?? 0)
-      else if (event.type === DOM_EVENT.FullSnapshot) {
-        const root = data_field(event, 'node')
-        if (is_node(root)) picture(root, data_field(event, 'initialOffset'))
-      } else if (event.type === DOM_EVENT.IncrementalSnapshot && pictured) {
-        const data = event.data
-        const source = field(data, 'source')
-        if (source === DOM_SOURCE.Mutation) {
-          mutate(data)
-          hover_stale = mouse_at !== null
+  /** An incremental change, by what it is of. */
+  const change = (action: TAction, data: TWire, sync: boolean) => {
+    const source = field(data, 'source')
+    switch (source) {
+      case DOM_SOURCE.Mutation:
+        mutate(data)
+        pointer.stale = Option.isSome(pointer.at)
+        return
+      case DOM_SOURCE.MouseMove:
+      case DOM_SOURCE.TouchMove:
+      case DOM_SOURCE.Drag: {
+        const { x, y } = action
+        if (x === undefined || y === undefined) return
+        point(x, y, source === DOM_SOURCE.TouchMove, sync)
+        if (source !== DOM_SOURCE.TouchMove) {
+          pointer.at = Option.some({ x, y })
+          pointer.stale = true
         }
-        else if (source === DOM_SOURCE.MouseMove || source === DOM_SOURCE.TouchMove || source === DOM_SOURCE.Drag) {
-          const at = list(data, 'positions')[position]
-          const x = number(at?.['x'])
-          const y = number(at?.['y'])
-          if (x !== undefined && y !== undefined) {
-            point(x, y, source === DOM_SOURCE.TouchMove, sync)
-            if (source !== DOM_SOURCE.TouchMove) {
-              mouse_at = { x, y }
-              hover_stale = true
-            }
-          }
-        } else if (source === DOM_SOURCE.MouseInteraction) {
-          const x = number(field(data, 'x'))
-          const y = number(field(data, 'y'))
-          const kind = field(data, 'type')
-          const touch = field(data, 'pointerType') === DOM_POINTER.Touch || kind === DOM_INTERACTION.TouchStart || kind === DOM_INTERACTION.TouchEnd
-          if (x !== undefined && y !== undefined) {
-            point(x, y, touch, sync)
-            // A phone keeps what was tapped hovered until the next tap; a mouse's follows it.
-            if (touch && kind === DOM_INTERACTION.TouchStart) {
-              mouse_at = null
-              hover(doc()?.elementFromPoint(x, y) ?? null)
-            } else if (!touch) {
-              mouse_at = { x, y }
-              hover_stale = true
-            }
-          }
-          if (!sync && kind === DOM_INTERACTION.Click && typeof mouse.animate === 'function')
-            mouse.animate([{ scale: '1' }, { scale: '0.6' }, { scale: '1' }], { duration: 300 })
-        } else if (source === DOM_SOURCE.Scroll) {
-          const node = nodes.get(number(field(data, 'id')) ?? -1)
-          const x = number(field(data, 'x')) ?? 0
-          const y = number(field(data, 'y')) ?? 0
-          if (node !== undefined && node === doc()) iframe.contentWindow?.scrollTo(x, y)
-          else if (node !== undefined && node.nodeType === Node.ELEMENT_NODE) {
-            ;(node as Element).scrollLeft = x
-            ;(node as Element).scrollTop = y
-          }
-          hover_stale = mouse_at !== null
-        } else if (source === DOM_SOURCE.ViewportResize)
-          resize(number(field(data, 'width')) ?? 0, number(field(data, 'height')) ?? 0)
-        else if (source === DOM_SOURCE.Input) {
-          const node = nodes.get(number(field(data, 'id')) ?? -1) as HTMLInputElement | undefined
-          if (node !== undefined && 'value' in node) {
-            const ticked = field(data, 'isChecked')
-            if ((node.type === 'checkbox' || node.type === 'radio') && typeof ticked === 'boolean') node.checked = ticked
-            else if (typeof field(data, 'text') === 'string') node.value = String(field(data, 'text'))
-          }
-        } else if (source === DOM_SOURCE.StyleSheetRule) {
-          const sheet = sheet_of(data)
-          if (sheet !== null) sheet_rules(sheet, data)
-        } else if (source === DOM_SOURCE.AdoptedStyleSheet) adopt(data)
-        else if (source === DOM_SOURCE.StyleDeclaration) {
-          const sheet = sheet_of(data)
-          const rule = sheet === null ? null : rule_at(sheet, field(data, 'index'))
-          const style = field(rule, 'style') as CSSStyleDeclaration | undefined
-          const set = field(data, 'set')
-          const removed = field(data, 'remove')
-          if (style !== undefined && text_of(field(set, 'property')) !== '')
-            style.setProperty(text_of(field(set, 'property')), text_of(field(set, 'value')), text_of(field(set, 'priority')))
-          if (style !== undefined && text_of(field(removed, 'property')) !== '') style.removeProperty(text_of(field(removed, 'property')))
-        }
+        return
       }
-    } catch {
-      // One change that cannot be drawn never stops the rest: the drawn check says if the page went white.
+      case DOM_SOURCE.MouseInteraction: {
+        const x = number(field(data, 'x'))
+        const y = number(field(data, 'y'))
+        const kind = field(data, 'type')
+        const touch =
+          field(data, 'pointerType') === DOM_POINTER.Touch || kind === DOM_INTERACTION.TouchStart || kind === DOM_INTERACTION.TouchEnd
+        if (x !== undefined && y !== undefined) {
+          point(x, y, touch, sync)
+          // A phone keeps what was tapped hovered until the next tap; a mouse's follows it.
+          if (touch && kind === DOM_INTERACTION.TouchStart) {
+            pointer.at = Option.none()
+            hover(iframe.contentDocument?.elementFromPoint(x, y) ?? null)
+          } else if (!touch) {
+            pointer.at = Option.some({ x, y })
+            pointer.stale = true
+          }
+        }
+        if (!sync && kind === DOM_INTERACTION.Click && Predicate.hasProperty(mouse, 'animate'))
+          mouse.animate([{ scale: '1' }, { scale: '0.6' }, { scale: '1' }], { duration: 300 })
+        return
+      }
+      case DOM_SOURCE.Scroll: {
+        const node = drawn.nodes.get(number(field(data, 'id')) ?? -1)
+        const x = number(field(data, 'x')) ?? 0
+        const y = number(field(data, 'y')) ?? 0
+        if (node !== undefined && node === iframe.contentDocument) iframe.contentWindow?.scrollTo(x, y)
+        else if (node !== undefined && is_element(node)) {
+          node.scrollLeft = x
+          node.scrollTop = y
+        }
+        pointer.stale = Option.isSome(pointer.at)
+        return
+      }
+      case DOM_SOURCE.ViewportResize:
+        resize(number(field(data, 'width')) ?? 0, number(field(data, 'height')) ?? 0)
+        return
+      case DOM_SOURCE.Input: {
+        const node = drawn.nodes.get(number(field(data, 'id')) ?? -1)
+        if (node === undefined || !Predicate.hasProperty(node, 'value')) return
+        const ticked = field(data, 'isChecked')
+        const text = field(data, 'text')
+        const tickable = Predicate.hasProperty(node, 'type') && (node.type === 'checkbox' || node.type === 'radio')
+        if (tickable && Predicate.isBoolean(ticked)) {
+          if (Predicate.hasProperty(node, 'checked')) node.checked = ticked
+        } else if (Predicate.isString(text)) node.value = text
+        return
+      }
+      case DOM_SOURCE.StyleSheetRule: {
+        const sheet = sheet_from(data)
+        if (sheet !== null) sheet_rules(sheet, data)
+        return
+      }
+      case DOM_SOURCE.AdoptedStyleSheet:
+        adopt(data)
+        return
+      case DOM_SOURCE.StyleDeclaration: {
+        const sheet = sheet_from(data)
+        const rule = sheet === null ? null : rule_at(sheet, field(data, 'index'))
+        if (rule === null || !has_declaration(rule)) return
+        const set = field(data, 'set')
+        const removed = field(data, 'remove')
+        if (text_of(field(set, 'property')) !== '')
+          rule.style.setProperty(text_of(field(set, 'property')), text_of(field(set, 'value')), text_of(field(set, 'priority')))
+        if (text_of(field(removed, 'property')) !== '') rule.style.removeProperty(text_of(field(removed, 'property')))
+        return
+      }
     }
-    if (position <= 0) for (const then of heard.cast) then(event)
+  }
+
+  /** One action drawn: a window's size, a whole picture, or a change once a picture is drawn. */
+  const draw = (action: TAction, sync: boolean) => {
+    const { event } = action
+    if (event.type === DOM_EVENT.Meta) resize(number(data_field(event, 'width')) ?? 0, number(data_field(event, 'height')) ?? 0)
+    else if (event.type === DOM_EVENT.FullSnapshot) {
+      const root = data_field(event, 'node')
+      if (is_node(root)) picture(root, data_field(event, 'initialOffset'))
+    } else if (event.type === DOM_EVENT.IncrementalSnapshot && line.pictured) change(action, event.data, sync)
+  }
+
+  function apply(action: TAction, sync: boolean): void {
+    // One change that cannot be drawn never stops the rest: the drawn check says if the page went white.
+    attempt(() => draw(action, sync))
+    if (action.position <= 0) for (const then of heard.cast) then(action.event)
   }
 
   /* ── Time ──────────────────────────────────────────────────────────────── */
 
-  /** Drawn as it was at the moment `to`: forward from what is drawn, or again from the picture before it. */
-  const seek = (to: number) => {
-    const drawn_to = applied > 0 ? (actions[applied - 1]?.at ?? Number.NEGATIVE_INFINITY) : Number.NEGATIVE_INFINITY
-    if (!pictured || to < drawn_to) {
+  /** Drawn as it was at the moment `target`: forward from what is drawn, or again from the picture before it. */
+  const seek = (target: number) => {
+    let to = target
+    const drawn_to = line.applied > 0 ? (actions[line.applied - 1]?.at ?? Number.NEGATIVE_INFINITY) : Number.NEGATIVE_INFINITY
+    if (!line.pictured || to < drawn_to) {
       let start = -1
       let earliest = -1
       for (let at = 0; at < actions.length; at += 1) {
@@ -879,60 +991,68 @@ export const dom_player = (events: ReadonlyArray<TDomEvent>, options: TPlayerOpt
       if (start === -1) return
       // From its Meta, which says the window's size.
       const before = actions[start - 1]
-      applied = before !== undefined && before.event.type === DOM_EVENT.Meta ? start - 1 : start
+      line.applied = before !== undefined && before.event.type === DOM_EVENT.Meta ? start - 1 : start
       to = Math.max(to, actions[start]?.at ?? to)
-      points = []
-      mouse_at = null
+      pointer.points = []
+      pointer.at = Option.none()
     }
-    while (applied < actions.length && (actions[applied]?.at ?? Number.POSITIVE_INFINITY) <= to) {
-      const action = actions[applied]
-      applied += 1
+    while (line.applied < actions.length && (actions[line.applied]?.at ?? Number.POSITIVE_INFINITY) <= to) {
+      const action = actions[line.applied]
+      line.applied += 1
       if (action !== undefined) apply(action, true)
     }
     rehover()
   }
 
+  /** One frame: what its moment has come to drawn, and the end told once there is no more. */
   const tick = () => {
-    frame = 0
-    if (!is_playing) return
-    let now = clock()
-    if (skipping && !is_live) {
+    if (!line.playing) return
+    let at = playhead()
+    if (line.skipping && !line.live) {
       let next: TAction | undefined
-      for (let at = applied; at < actions.length; at += 1) {
-        const action = actions[at]
+      for (let index = line.applied; index < actions.length; index += 1) {
+        const action = actions[index]
         if (action !== undefined && active(action.event)) {
           next = action
           break
         }
       }
-      const target = next?.at ?? last
-      if (target - now > QUIET_MS) {
-        base = target - QUIET_LEAD_MS
-        origin = performance.now()
-        now = base
+      const target = next?.at ?? line.last
+      if (target - at > QUIET_MS) {
+        line.base = target - QUIET_LEAD_MS
+        line.origin = now()
+        at = line.base
       }
     }
-    while (applied < actions.length && (actions[applied]?.at ?? Number.POSITIVE_INFINITY) <= now) {
-      const action = actions[applied]
-      applied += 1
+    while (line.applied < actions.length && (actions[line.applied]?.at ?? Number.POSITIVE_INFINITY) <= at) {
+      const action = actions[line.applied]
+      line.applied += 1
       if (action !== undefined) apply(action, false)
     }
     rehover()
     draw_trail()
-    if (!is_live && applied >= actions.length && now >= last) {
-      is_playing = false
-      base = last
+    if (!line.live && line.applied >= actions.length && at >= line.last) {
+      line.playing = false
+      line.base = line.last
       for (const then of heard.finish) then()
-      return
     }
-    frame = requestAnimationFrame(tick)
   }
+  /** Frame after frame while this run is the one playing; a frame that fails ends it, said. */
+  const frames = (run: number): Effect.Effect<void> =>
+    Effect.whileLoop({
+      while: () => line.playing && line.run === run,
+      body: () => Effect.andThen(frame, Effect.sync(tick)),
+      step: constVoid,
+    }).pipe(Effect.catchDefect((defect) => Effect.logError('player-dom: a frame could not be drawn', defect)))
   const run = () => {
-    if (frame === 0) frame = requestAnimationFrame(tick)
+    if (Option.isSome(line.loop) && line.loop.value.pollUnsafe() === undefined) return
+    line.run += 1
+    line.loop = Option.some(fork(frames(line.run)))
   }
   const halt = () => {
-    if (frame !== 0) cancelAnimationFrame(frame)
-    frame = 0
+    line.run += 1
+    if (Option.isSome(line.loop)) line.loop.value.interruptUnsafe()
+    line.loop = Option.none()
   }
 
   for (const event of events) take(event)
@@ -941,64 +1061,91 @@ export const dom_player = (events: ReadonlyArray<TDomEvent>, options: TPlayerOpt
     iframe,
     wrapper,
     on: (name, then) => {
-      const set = heard[name] as Set<typeof then>
+      const set = heard[name]
       set.add(then)
       return () => void set.delete(then)
     },
     play: (at) => {
       halt()
-      is_live = false
-      const to = at === undefined ? (pictured ? clock() : first) : first + at
+      line.live = false
+      const to = at === undefined ? (line.pictured ? playhead() : line.first) : line.first + at
       seek(to)
-      base = Math.max(to, applied > 0 ? (actions[applied - 1]?.at ?? to) : to)
-      origin = performance.now()
-      is_playing = true
+      line.base = Math.max(to, line.applied > 0 ? (actions[line.applied - 1]?.at ?? to) : to)
+      line.origin = now()
+      line.playing = true
       run()
     },
     pause: (at) => {
-      const to = at === undefined ? clock() : first + at
+      const to = at === undefined ? playhead() : line.first + at
       halt()
-      is_playing = false
-      is_live = false
+      line.playing = false
+      line.live = false
       seek(to)
-      base = to
+      line.base = to
       draw_trail()
     },
     add: (event) => {
       take(event)
-      if (is_playing) run()
+      if (line.playing) run()
     },
     live: (from) => {
       halt()
-      is_live = true
-      is_playing = true
-      base = from
-      origin = performance.now()
+      line.live = true
+      line.playing = true
+      line.base = from
+      line.origin = now()
       run()
     },
-    total: () => (Number.isFinite(first) && Number.isFinite(last) ? last - first : 0),
-    time: () => (Number.isFinite(first) ? Math.max(0, Math.min(clock(), last) - first) : 0),
-    playing: () => is_playing,
+    total: () => (Number.isFinite(line.first) && Number.isFinite(line.last) ? line.last - line.first : 0),
+    time: () => (Number.isFinite(line.first) ? Math.max(0, Math.min(playhead(), line.last) - line.first) : 0),
+    playing: () => line.playing,
     speed: (times) => {
-      base = clock()
-      origin = performance.now()
-      rate = times > 0 ? times : 1
+      line.base = playhead()
+      line.origin = now()
+      line.rate = times > 0 ? times : 1
     },
     skip: (on) => {
-      skipping = on
+      line.skipping = on
     },
-    size: () => size,
+    size: () => line.size,
     fit: (box) => {
-      const { scale, left, top } = fitted(size, box, shelled)
+      const { scale, left, top } = fitted(line.size, box, shelled)
       wrapper.style.transformOrigin = 'top left'
       wrapper.style.transform = `translate(${left}px, ${top}px) scale(${scale})`
     },
     destroy: () => {
       halt()
-      is_playing = false
+      line.playing = false
       for (const set of Object.values(heard)) set.clear()
       wrapper.remove()
-      actions = []
+      actions.splice(0)
     },
   }
 }
+
+/** A player built in this Effect: on its `Clock`, waiting on its `DomPlayerFrame`, its frames run in it. */
+const built = Effect.fnUntraced(function* (events: ReadonlyArray<TDomEvent>, options: TPlayerOptions) {
+  const clock = yield* Clock.Clock
+  const frame = yield* DomPlayerFrame
+  const context = yield* Effect.context<never>()
+  // A console's play, from its own code, starts the frames: in the context the player was built in.
+  const fork = Effect.runForkWith(context)
+  return player_of(events, options, clock, frame, (effect) => fork(effect))
+})
+
+/**
+ * A player on these events, drawing into `options.root`, in a scope: destroyed (its wrapper gone,
+ * nothing more drawn) when the scope closes.
+ */
+export const start_dom_player = /* @__PURE__ */ Effect.fn('player-dom.start_dom_player')(function* (
+  events: ReadonlyArray<TDomEvent>,
+  options: TPlayerOptions,
+) {
+  yield* Effect.annotateCurrentSpan({ 'replay.events': events.length })
+  return yield* Effect.acquireRelease(built(events, options), (player) => Effect.sync(player.destroy))
+})
+
+/** Build a player on these events, drawing into `options.root`. Its `destroy` ends it. */
+export const dom_player = (events: ReadonlyArray<TDomEvent>, options: TPlayerOptions): TDomPlayer =>
+  // effect-allow(no-run): the edge — a product's console builds its player from its own code, as `viewer()` does
+  Effect.runSync(built(events, options))
