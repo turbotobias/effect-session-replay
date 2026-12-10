@@ -33,11 +33,12 @@ export const contacts_masked = (text: string): string =>
 
 /**
  * As much of an element as masking asks of it: whether it stands inside one
- * of the product's. Said here, not as the DOM's `HTMLElement`, so a Worker,
- * whose types have no DOM, reads this file too (`tsconfig.worker.json`); a
- * page's element is one.
+ * of the product's — the nearest that matches, or none, as the DOM's
+ * `Element.closest` answers. Said here, not as the DOM's `HTMLElement`, so a
+ * Worker, whose types have no DOM, reads this file too
+ * (`tsconfig.worker.json`); a page's element is one.
  */
-export type TMaskedIn = { readonly closest: (selectors: string) => unknown }
+export type TMaskedIn = { readonly closest: (selectors: string) => object | null }
 
 /**
  * rrweb's `maskTextFn` for the product's `personal` elements: inside one,

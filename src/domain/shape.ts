@@ -28,8 +28,14 @@
  * @see ../server/store.ts — the bucket
  * @see ../record — the tab's half
  */
+import * as Arr from 'effect/Array'
+import * as Option from 'effect/Option'
+import * as Predicate from 'effect/Predicate'
+import * as Record from 'effect/Record'
 import * as Schema from 'effect/Schema'
 
+import type { TDomNode } from './dom'
+import { REPLAY_PROBLEMS } from './drawn'
 import { StorySummary } from './story'
 
 import {
@@ -53,6 +59,10 @@ export * from './plain'
 export const ReplayId = Schema.String.check(Schema.isPattern(REPLAY_ID)).pipe(
   Schema.brand('ReplayId'),
 )
+
+/** A chunk's number in its visit, from 0, as its key says it: branded, so it is never taken for another number. */
+export const ChunkSeq = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)).pipe(Schema.brand('ChunkSeq'))
+export type TChunkSeq = typeof ChunkSeq.Type
 
 /** A replay's name in an address: its head's key after `heads/`. */
 export const REPLAY_NAME = /^(\d{13})-([0-9a-f]{32})$/
@@ -203,14 +213,17 @@ export type TReplayHead = typeof ReplayHead.Type
  */
 export type TVisitor = Pick<TReplayHead, 'language' | 'time_zone' | 'utm' | 'ad' | TDetail>
 
+/** `{ [key]: value }` when there is a value, nothing when there is none: what a head keeps of what was said. */
+const kept = <K extends string, A>(key: K, value: Option.Option<A>): { readonly [P in K]?: A } =>
+  Option.match(value, { onNone: () => ({}), onSome: (one) => Record.singleton(key, one) })
+
 /** The `utm_*` tags of a landing link's query (`?utm_source=x`), trimmed and cut: none, nothing. */
 export const utm_of = (search: string): TUtm | undefined => {
   const query = new URLSearchParams(search)
-  const tags: Partial<Record<(typeof UTM_KEYS)[number], string>> = {}
-  for (const key of UTM_KEYS) {
-    const value = clip((query.get(`utm_${key}`) ?? '').trim(), UTM_KEPT)
-    if (value !== '') tags[key] = value
-  }
+  const tag = (key: (typeof UTM_KEYS)[number]) =>
+    Option.liftPredicate(clip((query.get(`utm_${key}`) ?? '').trim(), UTM_KEPT), (value) => value !== '')
+  const none: TUtm = {}
+  const tags = Arr.reduce(UTM_KEYS, none, (said, key): TUtm => ({ ...said, ...kept(key, tag(key)) }))
   return Object.keys(tags).length === 0 ? undefined : tags
 }
 
@@ -225,47 +238,51 @@ export const ad_of = (search: string): (typeof AD_CLICKS)[number] | undefined =>
 
 /**
  * What the browser says of itself as a visit starts, as it says it. Past the
- * first three (D433) each is `unknown` until `visitor_of` has checked it: a
- * browser's `navigator` is not always what its types say (D440).
+ * first three (D433) each is checked by `visitor_of` before a head keeps it:
+ * a browser's `navigator` is not always what its types say (D440), so each is
+ * decoded, never trusted.
  */
-export type TBrowserSaid = {
+export const BrowserSaid = Schema.Struct({
   /** `navigator.language`. */
-  readonly language: string
+  language: Schema.String,
   /** The time zone `Intl` resolves. */
-  readonly time_zone: string
+  time_zone: Schema.String,
   /** `location.search`: read for its tags and an ad click's name, never kept. */
-  readonly search: string
+  search: Schema.String,
   /** `navigator.languages`. */
-  readonly languages?: unknown
+  languages: Schema.optionalKey(Schema.Unknown),
   /** `{ width: screen.width, height: screen.height }`. */
-  readonly display?: unknown
+  display: Schema.optionalKey(Schema.Unknown),
   /** `devicePixelRatio`. */
-  readonly pixel_ratio?: unknown
+  pixel_ratio: Schema.optionalKey(Schema.Unknown),
   /** `navigator.maxTouchPoints`. */
-  readonly touch_points?: unknown
+  touch_points: Schema.optionalKey(Schema.Unknown),
   /** `(prefers-color-scheme: dark)` matches. */
-  readonly dark?: unknown
+  dark: Schema.optionalKey(Schema.Unknown),
   /** `(prefers-reduced-motion: reduce)` matches. */
-  readonly reduced_motion?: unknown
+  reduced_motion: Schema.optionalKey(Schema.Unknown),
   /** `(display-mode: standalone)` matches, or `navigator.standalone` (iOS). */
-  readonly standalone?: unknown
+  standalone: Schema.optionalKey(Schema.Unknown),
   /** `navigator.hardwareConcurrency`. */
-  readonly cores?: unknown
+  cores: Schema.optionalKey(Schema.Unknown),
   /** `navigator.deviceMemory` (Chromium). */
-  readonly memory?: unknown
+  memory: Schema.optionalKey(Schema.Unknown),
   /** `navigator.connection.effectiveType` (Chromium). */
-  readonly connection?: unknown
+  connection: Schema.optionalKey(Schema.Unknown),
   /** `navigator.connection.saveData` (Chromium). */
-  readonly save_data?: unknown
-}
+  save_data: Schema.optionalKey(Schema.Unknown),
+})
+export type TBrowserSaid = typeof BrowserSaid.Type
 
-const is_language = (value: unknown): value is string => Schema.is(Language)(value)
-const is_display = Schema.is(Display)
-const is_pixel_ratio = Schema.is(PixelRatio)
-const is_touch_points = Schema.is(TouchPoints)
-const is_cores = Schema.is(Cores)
-const is_memory = Schema.is(Memory)
-const is_connection = Schema.is(Connection)
+const is_language = Schema.is(Language)
+const decode_languages = Schema.decodeUnknownOption(Schema.Array(Schema.Unknown))
+const decode_display = Schema.decodeUnknownOption(Display)
+const decode_touch_points = Schema.decodeUnknownOption(TouchPoints)
+const decode_cores = Schema.decodeUnknownOption(Cores)
+const decode_memory = Schema.decodeUnknownOption(Memory)
+const decode_connection = Schema.decodeUnknownOption(Connection)
+/** Only `true` is said: `reduced_motion`, `standalone` and `save_data` are kept only when they are. */
+const decode_true = Schema.decodeUnknownOption(Schema.Literal(true))
 
 /**
  * What the head keeps of the browser as a visit starts, from what it says
@@ -273,34 +290,34 @@ const is_connection = Schema.is(Connection)
  * head the tab makes always decodes at the Worker.
  */
 export const visitor_of = (said: TBrowserSaid): TVisitor => {
-  const utm = utm_of(said.search)
-  const ad = ad_of(said.search)
-  const listed: ReadonlyArray<unknown> = Array.isArray(said.languages) ? said.languages : []
-  const languages = listed.filter(is_language).slice(0, LANGUAGES_KEPT)
-  const display = is_display(said.display)
-    ? { width: said.display.width, height: said.display.height }
-    : undefined
-  // 2.625 stays; a zoomed page's 1.100000023841858 is 1.1.
-  const pixel_ratio =
-    typeof said.pixel_ratio === 'number' ? Math.round(said.pixel_ratio * 100) / 100 : undefined
+  const listed = Option.getOrElse(decode_languages(said.languages), () => [])
+  const languages = Arr.take(Arr.filter(listed, is_language), LANGUAGES_KEPT)
   return {
-    ...(is_language(said.language) ? { language: said.language } : {}),
-    ...(TIME_ZONE.test(said.time_zone) && said.time_zone !== 'Etc/Unknown'
-      ? { time_zone: said.time_zone }
-      : {}),
-    ...(utm === undefined ? {} : { utm }),
-    ...(languages.length === 0 ? {} : { languages }),
-    ...(display === undefined ? {} : { display }),
-    ...(is_pixel_ratio(pixel_ratio) ? { pixel_ratio } : {}),
-    ...(is_touch_points(said.touch_points) ? { touch_points: said.touch_points } : {}),
-    ...(typeof said.dark === 'boolean' ? { dark: said.dark } : {}),
-    ...(said.reduced_motion === true ? { reduced_motion: true } : {}),
-    ...(said.standalone === true ? { standalone: true } : {}),
-    ...(is_cores(said.cores) ? { cores: said.cores } : {}),
-    ...(is_memory(said.memory) ? { memory: said.memory } : {}),
-    ...(is_connection(said.connection) ? { connection: said.connection } : {}),
-    ...(said.save_data === true ? { save_data: true } : {}),
-    ...(ad === undefined ? {} : { ad }),
+    ...kept('language', Option.liftPredicate(said.language, is_language)),
+    ...kept(
+      'time_zone',
+      Option.liftPredicate(said.time_zone, (zone) => TIME_ZONE.test(zone) && zone !== 'Etc/Unknown'),
+    ),
+    ...kept('utm', Option.fromUndefinedOr(utm_of(said.search))),
+    ...kept('languages', Option.liftPredicate(languages, Arr.isReadonlyArrayNonEmpty)),
+    ...kept('display', decode_display(said.display)),
+    // 2.625 stays; a zoomed page's 1.100000023841858 is 1.1.
+    ...kept(
+      'pixel_ratio',
+      Option.liftPredicate(said.pixel_ratio, Predicate.isNumber).pipe(
+        Option.map((ratio) => Math.round(ratio * 100) / 100),
+        Option.filter(Schema.is(PixelRatio)),
+      ),
+    ),
+    ...kept('touch_points', decode_touch_points(said.touch_points)),
+    ...kept('dark', Option.liftPredicate(said.dark, Predicate.isBoolean)),
+    ...kept('reduced_motion', decode_true(said.reduced_motion)),
+    ...kept('standalone', decode_true(said.standalone)),
+    ...kept('cores', decode_cores(said.cores)),
+    ...kept('memory', decode_memory(said.memory)),
+    ...kept('connection', decode_connection(said.connection)),
+    ...kept('save_data', decode_true(said.save_data)),
+    ...kept('ad', Option.fromUndefinedOr(ad_of(said.search))),
   }
 }
 
@@ -311,11 +328,11 @@ export const visitor_of = (said: TBrowserSaid): TVisitor => {
  * `navigator.webdriver` — so its visits are recorded like any reader's, and
  * marked a robot's (`bot`) for the product to tell apart (Pace's D419).
  */
-export const ROBOT_NETWORKS: ReadonlyArray<number> = [15169, 396982, 19527, 36040]
+const ROBOT_ASNS = [15169, 396982, 19527, 36040] as const
+export const ROBOT_NETWORKS: ReadonlyArray<number> = ROBOT_ASNS
 
 /** Whether a request's `cf.asn` is a robot's network. Anything that is not a number is not. */
-export const robot_network = (asn: unknown): boolean =>
-  typeof asn === 'number' && ROBOT_NETWORKS.includes(asn)
+export const robot_network = Schema.is(Schema.Literals(ROBOT_ASNS))
 
 /** What the Worker knows that the tab does not say: where, on what. */
 export const ReplayWhere = Schema.Struct({
@@ -383,8 +400,12 @@ const END = 9_999_999_999_999
 export const replay_name = (started: number, id: string): string =>
   `${String(END - Math.min(Math.max(0, Math.trunc(started)), END)).padStart(13, '0')}-${id}`
 
+const decode_id = Schema.decodeUnknownOption(ReplayId)
+const decode_seq = Schema.decodeUnknownOption(ChunkSeq)
+
 /** The id a name carries, or null for a name that is not one. */
-export const id_of_name = (name: string): string | null => REPLAY_NAME.exec(name)?.[2] ?? null
+export const id_of_name = (name: string): typeof ReplayId.Type | null =>
+  Option.fromNullishOr(REPLAY_NAME.exec(name)?.[2]).pipe(Option.flatMap(decode_id), Option.getOrNull)
 
 /** Where a replay's head is. */
 export const head_key = (name: string): string => `heads/${name}`
@@ -400,49 +421,55 @@ export const chunk_key = (id: string, seq: number): string =>
   `${chunks_prefix(id)}${String(seq).padStart(5, '0')}`
 
 /** A chunk's number from its key, or null for a key that is not a chunk's. */
-export const seq_of_key = (key: string): number | null => {
-  const match = /\/(\d{5})$/.exec(key)
-  return match?.[1] === undefined ? null : Number(match[1])
-}
+export const seq_of_key = (key: string): TChunkSeq | null =>
+  Option.fromNullishOr(/\/(\d{5})$/.exec(key)?.[1]).pipe(Option.map(Number), Option.flatMap(decode_seq), Option.getOrNull)
+
+/** The browsers a console names, by their engine: what `browser_of` says. */
+export const BROWSERS = ['Edge', 'Opera', 'Samsung', 'Firefox', 'Chrome', 'Safari', 'Other'] as const
+export type TBrowser = (typeof BROWSERS)[number]
+
+/** The systems a console names: what `os_of` says. */
+export const SYSTEMS = ['iOS', 'Android', 'ChromeOS', 'macOS', 'Windows', 'Linux', 'Other'] as const
+export type TSystem = (typeof SYSTEMS)[number]
+
+/** The first name whose sign the agent carries, in order, or `Other`. */
+const named = <N extends string>(signs: ReadonlyArray<readonly [RegExp, N]>, agent: string): N | 'Other' =>
+  Arr.findFirst(signs, ([sign]) => sign.test(agent)).pipe(
+    Option.match({ onNone: () => 'Other' as const, onSome: ([, name]) => name }),
+  )
+
+/** Edge and Opera wear Chrome's name too, so they go first. */
+const BROWSER_SIGNS = [
+  [/Edg\//, 'Edge'],
+  [/OPR\//, 'Opera'],
+  [/SamsungBrowser\//, 'Samsung'],
+  [/Firefox\/|FxiOS\//, 'Firefox'],
+  [/Chrome\/|CriOS\//, 'Chrome'],
+  [/Safari\//, 'Safari'],
+] as const satisfies ReadonlyArray<readonly [RegExp, TBrowser]>
+
+/** An iPad that asks for the desktop site says it is a Mac, and is one here. */
+const SYSTEM_SIGNS = [
+  [/iPhone|iPad|iPod/, 'iOS'],
+  [/Android/, 'Android'],
+  [/CrOS/, 'ChromeOS'],
+  [/Mac OS X|Macintosh/, 'macOS'],
+  [/Windows/, 'Windows'],
+  [/Linux/, 'Linux'],
+] as const satisfies ReadonlyArray<readonly [RegExp, TSystem]>
 
 /**
  * What a reader's browser is, as the console says it: the engine underneath,
  * never its version. Edge and Opera wear Chrome's name too, so they go first.
  */
-export const browser_of = (agent: string): string =>
-  /Edg\//.test(agent)
-    ? 'Edge'
-    : /OPR\//.test(agent)
-      ? 'Opera'
-      : /SamsungBrowser\//.test(agent)
-        ? 'Samsung'
-        : /Firefox\/|FxiOS\//.test(agent)
-          ? 'Firefox'
-          : /Chrome\/|CriOS\//.test(agent)
-            ? 'Chrome'
-            : /Safari\//.test(agent)
-              ? 'Safari'
-              : 'Other'
+export const browser_of = (agent: string): TBrowser => named(BROWSER_SIGNS, agent)
 
 /**
  * The system a browser runs on, as a console says it: never its
  * version. An iPad that asks for the desktop site says it is a Mac, and is one
  * here.
  */
-export const os_of = (agent: string): string =>
-  /iPhone|iPad|iPod/.test(agent)
-    ? 'iOS'
-    : /Android/.test(agent)
-      ? 'Android'
-      : /CrOS/.test(agent)
-        ? 'ChromeOS'
-        : /Mac OS X|Macintosh/.test(agent)
-          ? 'macOS'
-          : /Windows/.test(agent)
-            ? 'Windows'
-            : /Linux/.test(agent)
-              ? 'Linux'
-              : 'Other'
+export const os_of = (agent: string): TSystem => named(SYSTEM_SIGNS, agent)
 
 /** A phone, a tablet or the rest, from what the browser says it is. */
 export const device_of = (agent: string): TReplayWhere['device'] =>
@@ -451,3 +478,86 @@ export const device_of = (agent: string): TReplayWhere['device'] =>
     : /Mobi|iPhone|Android/.test(agent)
       ? 'phone'
       : 'desktop'
+
+/* ── The DOM format's shapes ─────────────────────────────────────────────── */
+/*
+ * `./dom.ts` reads them as types alone (`import type`): the DOM recorder and player run in a
+ * guest's tab, which carries no Schema (it would add 15 kB gzipped to `record()`, measured).
+ */
+
+/**
+ * One of rrweb's events, as the core reads it: its kind, its moment, its data (each reader checks
+ * the fields it reads). What `is_dom_event` lets through in a guest's tab, it decodes: a kind that
+ * is a number, a moment that is a finite one.
+ */
+export const DomEvent = Schema.Struct({
+  type: Schema.Number,
+  timestamp: Schema.Finite,
+  data: Schema.optionalKey(Schema.Unknown),
+  /** Set by rrweb's own player as it plays, never recorded. */
+  delay: Schema.optionalKey(Schema.Number),
+})
+
+/** A DOM recording's events, as a chunk's JSON says them. */
+export const DomEventsJson = Schema.fromJsonString(Schema.Array(DomEvent))
+
+/** An attribute's value as a serialised node carries it: rrweb wrote some as numbers or `true`. */
+export const DomAttribute = Schema.Union([Schema.String, Schema.Number, Schema.Boolean, Schema.Null])
+
+/** A serialised node's children: every node it holds, in order. */
+const DomChildren = Schema.Array(Schema.suspend((): Schema.Codec<TDomNode> => DomNode))
+
+/** A serialised node (`TDomNode`, rrweb-snapshot's `serializedNodeWithId`), as a full snapshot or an addition carries it. */
+export const DomNode: Schema.Codec<TDomNode> = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal(0),
+    id: Schema.Number,
+    childNodes: DomChildren,
+    compatMode: Schema.optionalKey(Schema.String),
+  }),
+  Schema.Struct({
+    type: Schema.Literal(1),
+    id: Schema.Number,
+    name: Schema.String,
+    publicId: Schema.String,
+    systemId: Schema.String,
+  }),
+  Schema.Struct({
+    type: Schema.Literal(2),
+    id: Schema.Number,
+    tagName: Schema.String,
+    attributes: Schema.Record(Schema.String, DomAttribute),
+    childNodes: DomChildren,
+    isSVG: Schema.optionalKey(Schema.Literal(true)),
+    needBlock: Schema.optionalKey(Schema.Boolean),
+  }),
+  Schema.Struct({
+    type: Schema.Literal(3),
+    id: Schema.Number,
+    textContent: Schema.String,
+    isStyle: Schema.optionalKey(Schema.Literal(true)),
+  }),
+  Schema.Struct({ type: Schema.Literals([4, 5]), id: Schema.Number, textContent: Schema.String }),
+])
+
+/** Where a still page was scrolled to as its picture was taken. */
+export const DomOffset = Schema.Struct({ left: Schema.Number, top: Schema.Number })
+
+/** What a DOM player draws in words: the panel where a part was left out. */
+export const DomWords = Schema.Struct({ hidden: Schema.String })
+
+/* ── What a player found wrong with what it drew (`./drawn.ts`, Schema-free in a console's page) ── */
+
+/** What a player tells its product: which player, and what it found. Nothing of the visit's own. */
+export const DrawnReport = Schema.Struct({ player: Schema.String, problem: Schema.Literals(REPLAY_PROBLEMS) })
+
+/** As much of a drawn document as the checks read: a browser's `Document`, or a test's. */
+export const DrawnDocument = Schema.Struct({
+  documentElement: Schema.Unknown,
+  body: Schema.NullOr(Schema.Struct({ childElementCount: Schema.Number })),
+})
+
+/* ── What a product's page says of whose visit it is (`./plain.ts`'s `tags_of` checks it) ── */
+
+/** The tags a product's page said, before `tags_of` keeps those a head may carry. */
+export const TagsSaid = Schema.Record(Schema.String, Schema.Unknown)

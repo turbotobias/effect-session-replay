@@ -18,7 +18,9 @@
  *
  * @see ./shape.ts — the head every chunk travels with
  */
+import * as Arr from 'effect/Array'
 import * as Option from 'effect/Option'
+import * as Predicate from 'effect/Predicate'
 import * as Schema from 'effect/Schema'
 
 import { LOG_FORMAT } from './shape'
@@ -82,9 +84,10 @@ export type TLogChunk = typeof LogChunk.Type
 /** A chunk as its bytes say it, unzipped: JSON. */
 export const LogChunkJson = Schema.fromJsonString(LogChunk)
 
-const decode_shell = Schema.decodeUnknownOption(
-  Schema.Struct({ format: Schema.Literal(LOG_FORMAT), wire: Schema.Int, build: Schema.String, frames: Schema.Array(Schema.Unknown), side: Schema.Array(Schema.Unknown) }),
-)
+/** A chunk as a player first reads it: the chunk, its side samples not yet read one by one. */
+const LogChunkShell = Schema.Struct({ ...LogChunk.fields, side: Schema.Array(Schema.Unknown) })
+
+const decode_shell = Schema.decodeUnknownOption(LogChunkShell)
 const decode_side = Schema.decodeUnknownOption(Side)
 
 /**
@@ -92,19 +95,25 @@ const decode_side = Schema.decodeUnknownOption(Side)
  * newer recorder sent that this player does not know is left out, never the chunk. None for what
  * is not a chunk.
  */
+// effect-allow(no-unknown): the input LogChunk decodes, whatever a fetched chunk's JSON held
 export const log_chunk_of = (value: unknown): Option.Option<TLogChunk> =>
   Option.map(decode_shell(value), (shell) => ({
     ...shell,
     side: shell.side.flatMap((item) => Option.toArray(decode_side(item))),
   }))
 
-/** A frame's field, whatever the frame is. */
-const field_of = (frame: unknown, key: string): unknown =>
-  typeof frame === 'object' && frame !== null ? Reflect.get(frame, key) : undefined
+/**
+ * A frame as the log's Schema leaves it, `MessageLog.Wire`'s to read (`LogChunk.frames`), and any
+ * value in one: what the player reads field by field.
+ */
+type TFrame = TLogChunk['frames'][number]
+
+/** A frame's field, whatever the frame is: nothing of what is not an object. */
+const field_of = <A>(frame: A, key: string) => (Predicate.isObject(frame) ? frame[key] : undefined)
 
 /** `{ "~same": true }`: an update's props, sent as the ones its instance already had (`./trim.ts`). */
-const is_same = (value: unknown): boolean => {
-  if (typeof value !== 'object' || value === null) return false
+const is_same = <A>(value: A): boolean => {
+  if (!Predicate.isObject(value)) return false
   const keys = Object.keys(value)
   return keys.length === 1 && keys[0] === '~same'
 }
@@ -115,23 +124,26 @@ const is_same = (value: unknown): boolean => {
  * gave them, so `Story.fromLog` and a player read every frame whole. A
  * `~same` whose instance never said its props stays as it is.
  */
-export const filled = (frames: ReadonlyArray<unknown>): ReadonlyArray<unknown> => {
-  const last: Record<number, unknown> = {}
+export const filled = (frames: TLogChunk['frames']): TLogChunk['frames'] => {
+  /** Each instance's last props, by its number. */
+  const last = new Map<number, TFrame>()
   return frames.map((frame) => {
     const instance = field_of(frame, 'instance')
-    if (typeof instance !== 'number' || typeof frame !== 'object' || frame === null) return frame
-    if (field_of(frame, '_tag') === 'Unmounted') {
-      delete last[instance]
+    if (!Predicate.isNumber(instance) || !Predicate.isObject(frame)) return frame
+    if (frame['_tag'] === 'Unmounted') {
+      last.delete(instance)
       return frame
     }
-    const props = field_of(frame, 'props')
-    if (props === undefined) return frame
+    const props = frame['props']
+    if (Predicate.isUndefined(props)) return frame
     if (!is_same(props)) {
-      last[instance] = props
+      last.set(instance, props)
       return frame
     }
-    const had = last[instance]
-    return had === undefined ? frame : { ...frame, props: had }
+    return Option.match(Option.fromUndefinedOr(last.get(instance)), {
+      onNone: () => frame,
+      onSome: (had) => ({ ...frame, props: had }),
+    })
   })
 }
 
@@ -145,10 +157,10 @@ export const STAND_IN = '•••'
  * filled it. A truncated or unserialisable value stays what it is: nothing
  * reads it, and the player keeps the state it had (`../player`).
  */
-export const stand_ins = (value: unknown): unknown => {
-  if (Array.isArray(value)) return value.map(stand_ins)
-  if (typeof value !== 'object' || value === null) return value
+export const stand_ins = (value: TFrame): TFrame => {
+  if (Arr.isArray(value)) return value.map(stand_ins)
+  if (!Predicate.isObject(value)) return value
   const keys = Object.keys(value)
   if (keys.length === 1 && keys[0] === '~redacted') return STAND_IN
-  return Object.fromEntries(keys.map((key) => [key, stand_ins(Reflect.get(value, key))]))
+  return Object.fromEntries(keys.map((key) => [key, stand_ins(value[key])]))
 }

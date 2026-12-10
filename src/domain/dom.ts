@@ -9,16 +9,19 @@
  * The wire's numbers are rrweb 2's, written out here and fixed: a chunk kept
  * before v0.6.0 is read by them.
  *
- * Total and synchronous, so plain values (R1).
+ * Total and synchronous, so plain values (R1). Its shapes are Schemas (`./shape.ts`: `DomEvent`,
+ * `DomAttribute`, `DomOffset`, `DomWords`), read here as types alone: the recorder and the player
+ * run in a guest's tab, which carries no Schema, so what they read of the wire is checked here by
+ * `Predicate`, field by field.
  */
+import * as Arr from 'effect/Array'
+import * as MutableRef from 'effect/MutableRef'
+import * as Predicate from 'effect/Predicate'
 
-/** One of rrweb's events, as the core reads it: its kind, its moment, its data. */
-export type TDomEvent = {
-  readonly type: number
-  readonly timestamp: number
-  readonly data?: unknown
-  readonly delay?: number
-}
+import type { DomAttribute, DomEvent, DomOffset, DomWords } from './shape'
+
+/** One of rrweb's events, as the core reads it: its kind, its moment, its data (`DomEvent`). */
+export type TDomEvent = typeof DomEvent.Type
 
 /** rrweb's kinds of event (`EventType`). */
 export const DOM_EVENT = {
@@ -77,8 +80,8 @@ export const DOM_NODE = {
   Comment: 5,
 } as const
 
-/** An attribute's value as a serialised node carries it: rrweb wrote some as numbers or `true`. */
-export type TDomAttribute = string | number | boolean | null
+/** An attribute's value as a serialised node carries it: rrweb wrote some as numbers or `true` (`DomAttribute`). */
+export type TDomAttribute = typeof DomAttribute.Type
 
 /**
  * A node as a full snapshot or an addition carries it (rrweb-snapshot's `serializedNodeWithId`).
@@ -107,8 +110,8 @@ export type TDomNode =
   | { readonly type: 3; readonly id: number; readonly textContent: string; readonly isStyle?: true }
   | { readonly type: 4 | 5; readonly id: number; readonly textContent: string }
 
-/** Where a still page was scrolled to as its picture was taken. */
-export type TDomOffset = { readonly left: number; readonly top: number }
+/** Where a still page was scrolled to as its picture was taken (`DomOffset`). */
+export type TDomOffset = typeof DomOffset.Type
 
 /** The one pseudo-class a drawn page cannot have by itself: a rule for `:hover` is copied for this class (v0.6.0). */
 export const HOVER_CLASS = 'rp-hover'
@@ -123,53 +126,65 @@ export const ALIVE_TAG = 'alive'
 export const STORY_TAG = 'story'
 
 /** A field of an event's data, whatever the data is. */
-export const data_field = (event: TDomEvent, key: string): unknown =>
-  typeof event.data === 'object' && event.data !== null ? Reflect.get(event.data, key) : undefined
+export const data_field = (event: TDomEvent, key: string) => field_of(event.data, key)
 
 /** Is this something rrweb's events are made of: an object with a kind and a moment? */
-export const is_dom_event = (value: unknown): value is TDomEvent =>
-  typeof value === 'object' &&
-  value !== null &&
-  typeof Reflect.get(value, 'type') === 'number' &&
-  typeof Reflect.get(value, 'timestamp') === 'number' &&
-  Number.isFinite(Reflect.get(value, 'timestamp'))
+export const is_dom_event = <I>(value: I): value is I & TDomEvent =>
+  Predicate.isObjectOrArray(value) &&
+  Predicate.isNumber(field_of(value, 'type')) &&
+  Predicate.isNumber(field_of(value, 'timestamp')) &&
+  Number.isFinite(field_of(value, 'timestamp'))
 
-/** What a DOM player draws in words: the panel where a part was left out. */
-export type TDomWords = {
-  readonly hidden: string
-}
+/** What a DOM player draws in words: the panel where a part was left out (`DomWords`). */
+export type TDomWords = typeof DomWords.Type
 
 /** The core's English. */
 export const DOM_WORDS_EN: TDomWords = { hidden: 'Hidden for privacy' }
 
 /* ── Inside a left-out part ──────────────────────────────────────────────── */
 
-/** An object's own field, whatever the object is. */
-const field_of = (value: unknown, key: string): unknown =>
-  typeof value === 'object' && value !== null ? Reflect.get(value, key) : undefined
+/**
+ * An object's field, whatever the object is: nothing of what is not one. No field the wire's
+ * readers ask for is an array's, so an array has none. Read by `Predicate.isObject` and an index,
+ * not `Predicate.hasProperty` (`in`, then the read): this runs for every node of every picture,
+ * and one lookup is a fifth faster over a 33k-node page and 40k changes (measured).
+ */
+const field_of = <A>(value: A, key: string) => (Predicate.isObject(value) ? value[key] : undefined)
 
 /** The objects in a list field, or none. */
-const list_of = (value: unknown, key: string): ReadonlyArray<object> => {
+const list_of = <A>(value: A, key: string): ReadonlyArray<object> => {
   const list = field_of(value, key)
-  return Array.isArray(list) ? list.filter((one): one is object => typeof one === 'object' && one !== null) : []
+  return Arr.isArray(list) ? list.filter(Predicate.isObjectOrArray) : []
 }
 
 /** Did the recorder leave this serialised node out (rrweb's `blockSelector`): only its class and its size came. */
-export const is_left_out = (node: unknown): boolean => {
+export const is_left_out = <A>(node: A): boolean => {
   const attributes = field_of(node, 'attributes')
-  return typeof attributes === 'object' && attributes !== null && ('rr_width' in attributes || 'rr_height' in attributes)
+  return (
+    Predicate.isObjectOrArray(attributes) &&
+    (Predicate.hasProperty(attributes, 'rr_width') || Predicate.hasProperty(attributes, 'rr_height'))
+  )
 }
 
 /** What `left_out` knows of a recording so far. */
 export type TLeftOut = {
   /** Is this node a left-out part: drawn as a panel, nothing ever in it. */
-  readonly panel: (id: unknown) => boolean
+  readonly panel: <A>(id: A) => boolean
   /**
    * The event with everything inside a left-out part taken out: the same event when nothing of
    * it was, a copy of it when some was, `undefined` when nothing of it is left.
    */
   readonly kept: <E extends TDomEvent>(event: E) => E | undefined
 }
+
+/** Node ids as keys: a plain object, so neither a `Map` nor Effect's collections reach a guest's page. */
+type TIds = Record<number, true>
+
+/** Is this an id among `ids`. */
+const has = <A>(ids: TIds, id: A): boolean => Predicate.isNumber(id) && Object.hasOwn(ids, id)
+
+/** The kinds of change a move or a selection lists, each aimed at a node: the first an event holds is read. */
+const AIMED = ['positions', 'ranges'] as const
 
 /**
  * What lies inside a left-out part, followed through a recording, so nothing of it is sent or
@@ -185,31 +200,28 @@ export type TLeftOut = {
  * again, as it starts rrweb's own record of the page.
  */
 export const left_out = (): TLeftOut => {
-  /** Ids as keys: a plain object, so neither a `Map` nor Effect's collections reach a guest's page. */
-  let panels: Record<number, true> = {}
-  let inside: Record<number, true> = {}
-  const id_of = (node: unknown): number | undefined => {
-    const id = field_of(node, 'id')
-    return typeof id === 'number' ? id : undefined
-  }
-  const has = (ids: Record<number, true>, id: unknown): boolean => typeof id === 'number' && id in ids
-  const held = (id: unknown): boolean => has(panels, id) || has(inside, id)
+  const panels = MutableRef.make<TIds>({})
+  const inside = MutableRef.make<TIds>({})
+  const held = <A>(id: A): boolean => has(MutableRef.get(panels), id) || has(MutableRef.get(inside), id)
+  const buried = <A>(id: A): boolean => has(MutableRef.get(inside), id)
   /** A node and all it holds, as it came: each left-out part in it, a panel. */
-  const learn = (node: unknown): void => {
-    const id = id_of(node)
-    if (id !== undefined && is_left_out(node)) panels[id] = true
-    for (const child of list_of(node, 'childNodes')) learn(child)
+  const learn = <A>(node: A): void => {
+    const id = field_of(node, 'id')
+    if (Predicate.isNumber(id) && is_left_out(node)) MutableRef.get(panels)[id] = true
+    list_of(node, 'childNodes').forEach(learn)
   }
   /** A node added into a left-out part, and all it holds: never sent, never drawn. */
-  const bury = (node: unknown): void => {
-    const id = id_of(node)
-    if (id !== undefined) inside[id] = true
-    for (const child of list_of(node, 'childNodes')) bury(child)
+  const bury = <A>(node: A): void => {
+    const id = field_of(node, 'id')
+    if (Predicate.isNumber(id)) MutableRef.get(inside)[id] = true
+    list_of(node, 'childNodes').forEach(bury)
   }
+  /** The event's data, to copy with what is left of it (an event whose data is not an object has no list to cut). */
+  const data_of = (event: TDomEvent) => (Predicate.isObject(event.data) ? event.data : {})
   const kept = <E extends TDomEvent>(event: E): E | undefined => {
     if (event.type === DOM_EVENT.FullSnapshot) {
-      panels = {}
-      inside = {}
+      MutableRef.set(panels, {})
+      MutableRef.set(inside, {})
       learn(data_field(event, 'node'))
       return event
     }
@@ -224,29 +236,27 @@ export const left_out = (): TLeftOut => {
         return false
       })
       const removes = list_of(event.data, 'removes').filter(
-        (remove) => !held(field_of(remove, 'parentId')) && !has(inside, field_of(remove, 'id')),
+        (remove) => !held(field_of(remove, 'parentId')) && !buried(field_of(remove, 'id')),
       )
-      const texts = list_of(event.data, 'texts').filter((change) => !has(inside, field_of(change, 'id')))
-      const attributes = list_of(event.data, 'attributes').filter((change) => !has(inside, field_of(change, 'id')))
+      const texts = list_of(event.data, 'texts').filter((change) => !buried(field_of(change, 'id')))
+      const attributes = list_of(event.data, 'attributes').filter((change) => !buried(field_of(change, 'id')))
       const before = ['adds', 'removes', 'texts', 'attributes'].reduce((n, key) => n + list_of(event.data, key).length, 0)
       const after = adds.length + removes.length + texts.length + attributes.length
       if (after === before) return event
       if (after === 0) return undefined
-      return { ...event, data: { ...(typeof event.data === 'object' ? event.data : {}), adds, removes, texts, attributes } }
+      return { ...event, data: { ...data_of(event), adds, removes, texts, attributes } }
     }
     // Any other change aimed at a node inside a left-out part: a scroll, a field, a click, a move.
-    if (has(inside, data_field(event, 'id'))) return undefined
-    for (const key of ['positions', 'ranges']) {
-      const said = data_field(event, key)
-      if (!Array.isArray(said)) continue
-      const left = list_of(event.data, key).filter(
-        (one) => !has(inside, field_of(one, 'id')) && !has(inside, field_of(one, 'start')) && !has(inside, field_of(one, 'end')),
-      )
-      if (left.length === said.length) return event
-      if (left.length === 0) return undefined
-      return { ...event, data: { ...(typeof event.data === 'object' ? event.data : {}), [key]: left } }
-    }
-    return event
+    if (buried(data_field(event, 'id'))) return undefined
+    const key = AIMED.find((one) => Arr.isArray(data_field(event, one)))
+    if (Predicate.isUndefined(key)) return event
+    const said = data_field(event, key)
+    const left = list_of(event.data, key).filter(
+      (one) => !buried(field_of(one, 'id')) && !buried(field_of(one, 'start')) && !buried(field_of(one, 'end')),
+    )
+    if (Arr.isArray(said) && left.length === said.length) return event
+    if (left.length === 0) return undefined
+    return { ...event, data: { ...data_of(event), [key]: left } }
   }
-  return { panel: (id) => has(panels, id), kept }
+  return { panel: (id) => has(MutableRef.get(panels), id), kept }
 }

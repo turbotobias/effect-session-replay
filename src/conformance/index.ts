@@ -8,16 +8,21 @@
  * It sends one invented visit (`CONFORMANCE_ID`), with bytes that are no
  * one's, and forgets it at the end.
  */
+import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import type * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
+import * as Predicate from 'effect/Predicate'
 import * as Result from 'effect/Result'
+import * as Schema from 'effect/Schema'
 import { FetchHttpClient } from 'effect/http'
 import { HttpApiClient } from 'effect/http-api'
 import type { SqlClient, SqlError } from 'effect/sql'
 
 import { replay_api } from '../api'
+import type { TDomEvent } from '../domain/dom'
 import {
+  DomEventsJson,
   HEAD_HEADER,
   MAX_CHUNK_BYTES,
   MAX_SEQ,
@@ -43,11 +48,13 @@ import {
 import { sql_bucket } from '../server/sql'
 import { Replays } from '../server/store'
 
-export interface TCheck {
-  readonly name: string
-  readonly ok: boolean
-  readonly detail?: string
-}
+/** One check of the suite: its name, whether it passed, and what it found when it did not. */
+export const Check = Schema.Struct({
+  name: Schema.String,
+  ok: Schema.Boolean,
+  detail: Schema.optionalKey(Schema.String),
+})
+export type TCheck = typeof Check.Type
 
 /** One door of the product: its Worker over a bucket of the run's, and what it was told. */
 export interface TConformanceDoor {
@@ -119,8 +126,33 @@ const MACHINES = [
   'Mozilla/5.0 (Linux; Android 11; moto g power (2022)) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36',
 ]
 
+/** A word a console says: something, not only spaces. */
+const Word = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ''))
+
+/** Does a product's words say each key the core's English says, each with a word. */
+export const says_every = (english: object) =>
+  Schema.is(Schema.Struct(Object.fromEntries(Object.keys(english).map((key) => [key, Word]))))
+
+/** JSON of what a check found, for its detail. */
+export const found_json = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown))
+
+/** What a probe's visit reads back as (`ProbeTaken`): each chunk's gzipped bytes, from base64. */
+export const ProbeChunks = Schema.fromJsonString(Schema.Struct({ chunks: Schema.Array(Schema.Uint8ArrayFromBase64) }))
+
+/** What the health route answers (`ReplayHealth`): how many visits the players found wanting. */
+export const HealthCount = Schema.fromJsonString(Schema.Struct({ undrawn: Schema.Number }))
+
+/** A response's body, decoded by `schema`: none for a body that is not one. */
+export const body_as = <S extends Schema.Constraint>(schema: S) => {
+  const decode = Schema.decodeUnknownEffect(schema)
+  return Effect.fnUntraced(function* (response: Response) {
+    const text = yield* Effect.promise(() => response.text())
+    return yield* Effect.option(decode(text))
+  })
+}
+
 /** The suite against one product. */
-export const conformance = Effect.fn('Conformance.run')(function* (product: TConformanceProduct) {
+export const conformance = Effect.fn('conformance.run')(function* (product: TConformanceProduct) {
   const checks: Array<TCheck> = []
   const check = (name: string, ok: boolean | string) =>
     void checks.push(ok === true ? { name, ok: true } : { name, ok: false, detail: ok === false ? 'not as expected' : ok })
@@ -130,8 +162,8 @@ export const conformance = Effect.fn('Conformance.run')(function* (product: TCon
   const rules = product.rules
   check(
     'gate: records a reader on each public page',
-    product.public_pages.every((path) => not_recorded({ ...READER, path }, rules) === null) ||
-      `turned away: ${product.public_pages.filter((path) => not_recorded({ ...READER, path }, rules) !== null).join(', ')}`,
+    product.public_pages.every((path) => Predicate.isNull(not_recorded({ ...READER, path }, rules))) ||
+      `turned away: ${product.public_pages.filter((path) => Predicate.isNotNull(not_recorded({ ...READER, path }, rules))).join(', ')}`,
   )
   check(
     'gate: never records a private page',
@@ -147,25 +179,17 @@ export const conformance = Effect.fn('Conformance.run')(function* (product: TCon
   check(
     'gate: never records a browser marked off, and records one marked on',
     not_recorded({ ...READER, cookie: `a=1; ${rules.cookie}=off` }, rules) === 'owner' &&
-      not_recorded({ ...READER, cookie: `${rules.cookie}=on` }, rules) === null,
+      Predicate.isNull(not_recorded({ ...READER, cookie: `${rules.cookie}=on` }, rules)),
   )
 
   /* ── The words ── */
 
-  check(
-    'words: every key, in each language',
-    product.words.length > 0 &&
-      product.words.every((words) =>
-        Object.keys(WORDS_EN).every((key) => {
-          const said: unknown = Reflect.get(words, key)
-          return typeof said === 'string' && said.trim() !== ''
-        }),
-      ),
-  )
+  check('words: every key, in each language', product.words.length > 0 && product.words.every(says_every(WORDS_EN)))
 
   /* ── The door, through the product's Worker ── */
 
-  const started = Date.now()
+  // The wall clock's now, never a test's: the product's Worker judges the visit by its own clock.
+  const started = DateTime.toEpochMillis(yield* Effect.sync(DateTime.nowUnsafe))
   const head: TReplayHead = {
     started,
     last: started + 1_000,
@@ -197,7 +221,7 @@ export const conformance = Effect.fn('Conformance.run')(function* (product: TCon
             [HEAD_HEADER]: init.head ?? head_header(head),
             'content-type': 'application/octet-stream',
             'user-agent': READER.agent,
-            ...(init.cookie === undefined ? {} : { cookie: init.cookie }),
+            ...Option.match(Option.fromUndefinedOr(init.cookie), { onNone: () => ({}), onSome: (cookie) => ({ cookie }) }),
           },
           body: init.body ?? bytes,
         }),
@@ -240,13 +264,16 @@ export const conformance = Effect.fn('Conformance.run')(function* (product: TCon
   check('ingest: a tab forgets its replay whole', forgotten === 204 && (yield* kept(door.bucket)) === 0 || `answered ${forgotten}`)
 
   // What the door turns away, each through a fresh door.
-  const refused = (name: string, expected: number, status: (door: TConformanceDoor) => Effect.Effect<number>) =>
-    Effect.gen(function* () {
-      const fresh = product.door(true)
-      const answered = yield* status(fresh)
-      const left = yield* kept(fresh.bucket)
-      check(name, (answered === expected && left === 0 && fresh.told() === 0) || `answered ${answered}, kept ${left}, told ${fresh.told()}`)
-    })
+  const refused = Effect.fnUntraced(function* (
+    name: string,
+    expected: number,
+    status: (door: TConformanceDoor) => Effect.Effect<number>,
+  ) {
+    const fresh = product.door(true)
+    const answered = yield* status(fresh)
+    const left = yield* kept(fresh.bucket)
+    check(name, (answered === expected && left === 0 && fresh.told() === 0) || `answered ${answered}, kept ${left}, told ${fresh.told()}`)
+  })
   yield* refused('ingest: a browser marked as the owner’s is answered as kept, and nothing is', 204, (door) =>
     send(door, chunk_path(product.base, CONFORMANCE_ID, 0), { cookie: `${rules.cookie}=off` }),
   )
@@ -273,7 +300,7 @@ export const conformance = Effect.fn('Conformance.run')(function* (product: TCon
   const probe_cookie = `${rules.cookie}=probe`
   check(
     'gate: records the nightly probe, a machine, when its browser says probe',
-    not_recorded({ ...READER, agent: MACHINES[1] ?? '', automated: true, cookie: probe_cookie }, rules) === null,
+    Predicate.isNull(not_recorded({ ...READER, agent: MACHINES[1] ?? '', automated: true, cookie: probe_cookie }, rules)),
   )
   const probing = product.door(true)
   const probed = yield* send(probing, chunk_path(product.base, CONFORMANCE_ID, 0), { cookie: probe_cookie })
@@ -293,38 +320,37 @@ export const conformance = Effect.fn('Conformance.run')(function* (product: TCon
       probing.fetch(new Request(`${origin}${probe_path(product.base, CONFORMANCE_ID, started)}`, { method: 'POST' })),
     )
   const taken = yield* take()
-  const taken_body: unknown = taken.status === 200 ? yield* Effect.promise(() => taken.json()) : null
-  const chunks: unknown = typeof taken_body === 'object' && taken_body !== null ? Reflect.get(taken_body, 'chunks') : null
-  const first_taken = Array.isArray(chunks) && typeof chunks[0] === 'string' ? Uint8Array.from(atob(chunks[0]), (c) => c.charCodeAt(0)) : null
+  const taken_chunks = taken.status === 200 ? yield* body_as(ProbeChunks)(taken) : Option.none()
   check(
     'probe: read back once, byte for byte',
-    (taken.status === 200 && Array.isArray(chunks) && chunks.length === 1 && first_taken?.join() === bytes.join()) ||
+    Option.exists(taken_chunks, ({ chunks }) => chunks.length === 1 && chunks[0]?.join() === bytes.join()) ||
       `answered ${taken.status}`,
   )
   const again = yield* take()
   check('probe: then gone, nothing left', (again.status === 404 && (yield* kept(probing.bucket)) === 0) || `answered ${again.status}`)
   const health = yield* Effect.promise(() => probing.fetch(new Request(`${origin}${health_path(product.base)}`)))
-  const counted: unknown = health.status === 200 ? yield* Effect.promise(() => health.json()) : null
+  const counted = health.status === 200 ? yield* body_as(HealthCount)(health) : Option.none()
   check(
     'health: the count of replays the players found wanting answers',
-    (health.status === 200 && typeof counted === 'object' && counted !== null && Reflect.get(counted, 'undrawn') === 0) ||
-      `answered ${health.status}`,
+    Option.exists(counted, ({ undrawn }) => undrawn === 0) || `answered ${health.status}`,
   )
 
   /* ── v0.2.0: the rrweb format, for a product that records its pages ── */
 
   const dom = product.dom
-  if (dom !== undefined) {
+  if (Predicate.isNotUndefined(dom)) {
     const rrweb_head: TReplayHead = {
       ...head,
       format: 'rrweb',
       tags: Object.fromEntries([...dom.secret_tags.map((tag) => [tag, 'k'.repeat(22)] as const), ['conformance', 'yes'] as const]),
     }
-    const events = [{ type: 4, timestamp: started, data: { href: `${origin}/`, width: 390, height: 844 } }]
+    const events: ReadonlyArray<TDomEvent> = [{ type: 4, timestamp: started, data: { href: `${origin}/`, width: 390, height: 844 } }]
+    // Our own events, so their JSON cannot fail.
+    const events_json = yield* Schema.encodeEffect(DomEventsJson)(events).pipe(Effect.orDie)
     const at = product.door(true)
     const zipped = new Uint8Array(
       yield* Effect.promise(() =>
-        new Response(new Blob([JSON.stringify(events)]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer(),
+        new Response(new Blob([events_json]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer(),
       ),
     )
     const first = yield* send(at, chunk_path(product.base, CONFORMANCE_ID, 0), { head: head_header(rrweb_head), body: zipped })
@@ -333,7 +359,7 @@ export const conformance = Effect.fn('Conformance.run')(function* (product: TCon
         new Request(`${origin}${chunk_path(product.base, CONFORMANCE_ID, 1)}`, {
           method: 'POST',
           headers: { [HEAD_HEADER]: head_header(rrweb_head), 'content-type': 'application/json', 'user-agent': READER.agent },
-          body: JSON.stringify(events),
+          body: events_json,
         }),
       ),
     ).pipe(Effect.map((response) => response.status))
@@ -349,23 +375,22 @@ export const conformance = Effect.fn('Conformance.run')(function* (product: TCon
     check('rrweb: a visit in the rrweb format is kept, and listed as one', (first < 300 && row?.format === 'rrweb') || `answered ${first}, listed ${row?.format ?? 'nothing'}`)
     check(
       'rrweb: a tag the product keeps secret is never stored',
-      (row !== undefined && dom.secret_tags.every((tag) => row.tags?.[tag] === undefined)) || `stored: ${JSON.stringify(row?.tags ?? {})}`,
+      (Predicate.isNotUndefined(row) && dom.secret_tags.every((tag) => Predicate.isUndefined(row.tags?.[tag]))) ||
+        `stored: ${found_json(row?.tags ?? {})}`,
     )
     const read_back = Result.isSuccess(stored)
-      ? yield* Effect.result(chunk_events(stored.success.second))
-      : undefined
+      ? Option.some(yield* Effect.result(chunk_events(stored.success.second)))
+      : Option.none()
     check(
       'rrweb: a closing page’s chunk, sent as it was, is kept gzipped and reads back',
       (plain < 300 &&
         Result.isSuccess(stored) &&
         stored.success.second[0] === 0x1f &&
-        read_back !== undefined &&
-        Result.isSuccess(read_back) &&
-        read_back.success.length === 1) ||
+        Option.exists(read_back, (read) => Result.isSuccess(read) && read.success.length === 1)) ||
         `answered ${plain}`,
     )
     const end = at.end
-    if (end === undefined) check('rrweb: a visit the product calls over is answered 410, and nothing more is kept', 'the product’s door cannot end a visit (`end`)')
+    if (Predicate.isUndefined(end)) check('rrweb: a visit the product calls over is answered 410, and nothing more is kept', 'the product’s door cannot end a visit (`end`)')
     else {
       yield* Effect.promise(() => end(CONFORMANCE_ID))
       const before = yield* kept(at.bucket)
@@ -389,19 +414,13 @@ export const conformance = Effect.fn('Conformance.run')(function* (product: TCon
       (dom.cuts.length > 0 && dom.cuts.every((cut) => !dom.mask.cut(cut.text).includes(cut.never))) ||
         `left: ${dom.cuts.filter((cut) => dom.mask.cut(cut.text).includes(cut.never)).map((cut) => cut.never).join(', ')}`,
     )
-    check(
-      'words: the DOM player’s words, in each language',
-      dom.words.length > 0 &&
-        dom.words.every((words) => Object.keys(DOM_WORDS_EN).every((key) => {
-          const said: unknown = Reflect.get(words, key)
-          return typeof said === 'string' && said.trim() !== ''
-        })),
-    )
+    check('words: the DOM player’s words, in each language', dom.words.length > 0 && dom.words.every(says_every(DOM_WORDS_EN)))
   }
 
   /* ── v0.2.0: the store in the product's database ── */
 
-  if (product.sql !== undefined) {
+  const sql = product.sql
+  if (Predicate.isNotUndefined(sql)) {
     const sql_name = replay_name(started, SQL_ID)
     const round = yield* Effect.result(
       Effect.gen(function* () {
@@ -420,7 +439,7 @@ export const conformance = Effect.fn('Conformance.run')(function* (product: TCon
         yield* replays.put({ name: old_name, seq: 0, body: bytes.slice().buffer, head: { ...head, started: 1, last: 1, ...where } })
         const swept = yield* replays.sweep(2)
         return { listed, opened, read, left, swept }
-      }).pipe(Effect.provide(product.sql)),
+      }).pipe(Effect.provide(sql)),
     )
     check(
       'sql: a visit is kept, listed, opened, read back and forgotten in the product’s database',
@@ -429,7 +448,7 @@ export const conformance = Effect.fn('Conformance.run')(function* (product: TCon
         round.success.opened === '0,1' &&
         round.success.read === bytes.join() &&
         round.success.left === 0) ||
-        (Result.isFailure(round) ? `failed: ${String(round.failure)}` : `found ${JSON.stringify(round.success)}`),
+        (Result.isFailure(round) ? `failed: ${String(round.failure)}` : `found ${found_json(round.success)}`),
     )
     check('sql: retention sweeps an old visit from the product’s database', Result.isSuccess(round) && round.success.swept >= 1)
   }

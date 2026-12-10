@@ -11,8 +11,12 @@
  * (`tell_drawn`, `../health`), and the product keeps the report where its
  * nightly probe reads it and alerts a person.
  *
- * Plain and Schema-free: a console's page loads it.
+ * Plain and Schema-free: a console's page loads it. Its shapes are Schemas (`./shape.ts`:
+ * `DrawnReport`, `DrawnDocument`), read here as types alone.
  */
+import * as Predicate from 'effect/Predicate'
+
+import type { DrawnDocument, DrawnReport } from './shape'
 
 /**
  * - `no-picture` — the visit holds nothing to draw: no full snapshot (DOM),
@@ -42,14 +46,11 @@ export type TReplayProblem = (typeof REPLAY_PROBLEMS)[number]
 /** Which of a product's players heard it: lower case, a few words joined by `-` (`web`, `thumb`, `app`, `admin-log`). */
 export const PLAYER_NAME = /^[a-z][a-z0-9-]{0,23}$/
 
-/** What a player tells its product: which player, and what it found. Nothing of the visit's own. */
-export type TDrawnReport = { readonly player: string; readonly problem: TReplayProblem }
+/** What a player tells its product: which player, and what it found. Nothing of the visit's own (`DrawnReport`). */
+export type TDrawnReport = typeof DrawnReport.Type
 
-/** As much of a drawn document as the checks read: a browser's `Document`, or a test's. */
-export type TDrawnDocument = {
-  readonly documentElement: unknown
-  readonly body: { readonly childElementCount: number } | null
-}
+/** As much of a drawn document as the checks read: a browser's `Document`, or a test's (`DrawnDocument`). */
+export type TDrawnDocument = typeof DrawnDocument.Type
 
 /**
  * What is wrong with a page a player drew into, if anything: none there
@@ -62,9 +63,8 @@ export const page_problem = (
   doc: TDrawnDocument | null | undefined,
   status?: number,
 ): 'no-page' | 'blank' | undefined => {
-  if (status !== undefined && status >= 400) return 'no-page'
-  if (doc === null || doc === undefined || doc.documentElement === null || doc.documentElement === undefined)
-    return 'no-page'
-  if (doc.body === null || doc.body.childElementCount === 0) return 'blank'
+  if (Predicate.isNotUndefined(status) && status >= 400) return 'no-page'
+  if (Predicate.isNullish(doc) || Predicate.isNullish(doc.documentElement)) return 'no-page'
+  if (Predicate.isNull(doc.body) || doc.body.childElementCount === 0) return 'blank'
   return undefined
 }

@@ -10,8 +10,10 @@
  * Total and synchronous, so plain functions (R1).
  */
 import * as Option from 'effect/Option'
+import * as Predicate from 'effect/Predicate'
+import * as Record from 'effect/Record'
 
-import type { TReplayHead, TUtm } from './shape'
+import type { Tags, TagsSaid, TReplayHead, TUtm } from './shape'
 
 /** A replay's id: 32 hex digits, made by the tab (a UUID without its dashes). */
 export const REPLAY_ID = /^[0-9a-f]{32}$/
@@ -81,27 +83,24 @@ export const TAG_KEPT = 120
 /** How many tags one head carries. */
 export const TAGS_MOST = 8
 
-/** A visit's tags: the product's words for whose visit it is (`ReplayTags`). */
-export type TReplayTags = Readonly<Record<string, string>>
+/** A visit's tags: the product's words for whose visit it is (`ReplayTags`), as a head carries them (`Tags`). */
+export type TReplayTags = typeof Tags.Type
 
 /**
- * The tags a head may carry, from what a product's page said: names that are
- * names, values cut to {@link TAG_KEPT}, empty ones left out, at most
- * {@link TAGS_MOST}, in the order said. None, nothing — so a head the tab
- * makes always decodes at the Worker.
+ * The tags a head may carry, from what a product's page said (`TagsSaid`):
+ * names that are names, values cut to {@link TAG_KEPT}, empty ones left out,
+ * at most {@link TAGS_MOST}, in the order said. None, nothing — so a head the
+ * tab makes always decodes at the Worker. Checked by hand, as the Worker's
+ * `Tags` checks it: a guest's tab carries no Schema.
  */
-export const tags_of = (said: Readonly<Record<string, unknown>>): TReplayTags | undefined => {
-  const kept: Record<string, string> = {}
-  let count = 0
-  for (const [name, value] of Object.entries(said)) {
-    if (count >= TAGS_MOST) break
-    if (!TAG_NAME.test(name) || typeof value !== 'string') continue
-    const cut = clip(value, TAG_KEPT)
-    if (cut === '') continue
-    kept[name] = cut
-    count += 1
-  }
-  return count === 0 ? undefined : kept
+export const tags_of = (said: typeof TagsSaid.Type): TReplayTags | undefined => {
+  const kept = Object.entries(said)
+    .flatMap(([name, value]) =>
+      TAG_NAME.test(name) && Predicate.isString(value) ? [[name, clip(value, TAG_KEPT)] as const] : [],
+    )
+    .filter(([, cut]) => cut !== '')
+    .slice(0, TAGS_MOST)
+  return kept.length === 0 ? undefined : Object.fromEntries(kept)
 }
 
 /* ── A visit's pages and where it came from ──────────────────────────────── */
@@ -159,16 +158,17 @@ export type TDetail = (typeof DETAILS)[number]
  * then the campaign tags, last first (D433), then the product's own tags,
  * last first. A visit is never refused for what it says of the visitor.
  */
-export const head_header = (head: TReplayHead): string => {
-  let kept = head
-  let text = ascii_json(kept)
-  for (const let_go of LET_GO) {
-    if (text.length <= MAX_HEAD_CHARS) break
-    kept = let_go(kept)
-    text = ascii_json(kept)
-  }
-  return text
-}
+export const head_header = (head: TReplayHead): string =>
+  LET_GO.reduce(
+    (said, let_go) => (said.text.length <= MAX_HEAD_CHARS ? said : said_as(let_go(said.head))),
+    said_as(head),
+  ).text
+
+/** A head and its header's text. */
+const said_as = (head: TReplayHead): { readonly head: TReplayHead; readonly text: string } => ({
+  head,
+  text: ascii_json(head),
+})
 
 /** A head without one of the browser's details. */
 const without = (head: TReplayHead, detail: TDetail): TReplayHead => {
@@ -180,16 +180,20 @@ const without = (head: TReplayHead, detail: TDetail): TReplayHead => {
 /** A head with only the first `keep` campaign tags it had, and none when that is none. */
 const utm_kept = (head: TReplayHead, keep: number): TReplayHead => {
   const { utm, ...bare } = head
-  const kept = utm === undefined ? undefined : utm_with(utm, UTM_KEYS.slice(0, keep))
-  return kept === undefined ? bare : { ...bare, utm: kept }
+  return Option.fromUndefinedOr(utm).pipe(
+    Option.flatMap((had) => Option.fromUndefinedOr(utm_with(had, UTM_KEYS.slice(0, keep)))),
+    Option.match({ onNone: () => bare, onSome: (kept) => ({ ...bare, utm: kept }) }),
+  )
 }
 
 /** A head with only the first `keep` of the product's tags, and none when that is none. */
 const tags_kept = (head: TReplayHead, keep: number): TReplayHead => {
   const { tags, ...bare } = head
-  if (tags === undefined) return bare
-  const kept = Object.fromEntries(Object.entries(tags).slice(0, keep))
-  return Object.keys(kept).length === 0 ? bare : { ...bare, tags: kept }
+  return Option.fromUndefinedOr(tags).pipe(
+    Option.map((had) => Object.entries(had).slice(0, keep)),
+    Option.filter((entries) => entries.length > 0),
+    Option.match({ onNone: () => bare, onSome: (kept) => ({ ...bare, tags: Object.fromEntries(kept) }) }),
+  )
 }
 
 /**
@@ -202,9 +206,13 @@ const LET_GO: ReadonlyArray<(head: TReplayHead) => TReplayHead> = [
   ...Array.from({ length: TAGS_MOST }, (_, at) => (head: TReplayHead) => tags_kept(head, TAGS_MOST - 1 - at)),
 ]
 
-/** JSON with every character past ASCII escaped: what `JSON.parse` reads back as it was. */
+/**
+ * JSON with every character past ASCII escaped: what the Worker's `HeadInHeader` (`Schema.fromJsonString(ReplayHead)`)
+ * reads back as it was. The platform's JSON, not Schema's: this runs in a guest's tab, which carries no Schema.
+ */
 const ascii_json = (value: TReplayHead): string =>
   // Past `~`: JSON has already escaped everything below a space.
+  // effect-allow(no-json): a guest's tab carries no Schema; Schema.fromJsonString would add 15.3 kB gzipped to record()'s 34.8 (measured with esbuild, as scripts/cost.mjs bundles it)
   JSON.stringify(value).replace(
     /[^ -~]/g,
     (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`,
@@ -212,10 +220,14 @@ const ascii_json = (value: TReplayHead): string =>
 
 /** The tags of `utm` named in `keys`: none, nothing. */
 const utm_with = (utm: TUtm, keys: ReadonlyArray<(typeof UTM_KEYS)[number]>): TUtm | undefined => {
-  const kept: Partial<Record<(typeof UTM_KEYS)[number], string>> = {}
-  for (const key of keys) {
-    const value = utm[key]
-    if (value !== undefined) kept[key] = value
-  }
+  const none: TUtm = {}
+  const kept = keys.reduce(
+    (said, key): TUtm =>
+      Option.match(Option.fromUndefinedOr(utm[key]), {
+        onNone: () => said,
+        onSome: (value) => ({ ...said, ...Record.singleton(key, value) }),
+      }),
+    none,
+  )
   return Object.keys(kept).length === 0 ? undefined : kept
 }
