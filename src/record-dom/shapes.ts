@@ -62,6 +62,28 @@ export const DomVisit = Schema.Struct({
   head: ReplayHead,
 })
 
+/** What the tab sends with: the browser's `fetch`, or a test's own. */
+const is_send = <A>(value: A): value is A & ((input: string, init: RequestInit) => Promise<Response>) =>
+  Predicate.isFunction(value)
+/** Is this input a person's own? */
+const is_person = <A>(value: A): value is A & ((event: Event) => boolean) => Predicate.isFunction(value)
+/** A clock: the time now, in milliseconds. */
+const is_clock = <A>(value: A): value is A & (() => number) => Predicate.isFunction(value)
+
+/** What a product says to its DOM recorder beside its seams. */
+export const DomOptions = Schema.Struct({
+  /** The build the page runs, said on the head. */
+  build: Schema.optionalKey(Schema.String),
+  /** Where the tab keeps its visit between pages: `DOM_VISIT_KEY` by default. */
+  visit_key: Schema.optionalKey(Schema.String),
+  /** What the tab sends with: the browser's `fetch`; a test's own. */
+  fetch: Schema.optionalKey(Schema.declare(is_send, { expected: 'a fetch' })),
+  /** Is this input a person's own? The browser's `isTrusted`; a test says so for its own. */
+  person: Schema.optionalKey(Schema.declare(is_person, { expected: 'a test of an event' })),
+  /** The clock: Effect's (`Clock`); a test's own. */
+  now: Schema.optionalKey(Schema.declare(is_clock, { expected: 'a clock' })),
+})
+
 /** One chunk ready to go: where, its head's header, and its events as JSON. */
 export const DomChunk = Schema.Struct({
   url: Schema.String,

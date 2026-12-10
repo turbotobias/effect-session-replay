@@ -10,36 +10,41 @@
  * tells it, inside the event.
  */
 import * as Effect from 'effect/Effect'
+import * as Predicate from 'effect/Predicate'
 import type * as Scope from 'effect/Scope'
 
-/** Hear `type` on `target` while the Scope lives: the window's events, the document's, or any target's. */
+/**
+ * Hear `type` on `target` while the Scope lives — or each of `types`, with the one handler: the
+ * window's events, the document's, or any target's.
+ */
 export function listen<K extends keyof WindowEventMap>(
   target: Window,
-  type: K,
+  type: K | ReadonlyArray<K>,
   heard: (event: WindowEventMap[K]) => void,
   options?: AddEventListenerOptions,
 ): Effect.Effect<void, never, Scope.Scope>
 export function listen<K extends keyof DocumentEventMap>(
   target: Document,
-  type: K,
+  type: K | ReadonlyArray<K>,
   heard: (event: DocumentEventMap[K]) => void,
   options?: AddEventListenerOptions,
 ): Effect.Effect<void, never, Scope.Scope>
 export function listen(
   target: EventTarget,
-  type: string,
+  type: string | ReadonlyArray<string>,
   heard: (event: Event) => void,
   options?: AddEventListenerOptions,
 ): Effect.Effect<void, never, Scope.Scope>
 export function listen(
   target: EventTarget,
-  type: string,
+  type: string | ReadonlyArray<string>,
   heard: (event: Event) => void,
   options?: AddEventListenerOptions,
 ): Effect.Effect<void, never, Scope.Scope> {
+  const types: ReadonlyArray<string> = Predicate.isString(type) ? [type] : type
   return Effect.acquireRelease(
     // effect-allow(no-listener): the package's one listener, added and taken off by acquireRelease in the caller's Scope
-    Effect.sync(() => target.addEventListener(type, heard, options)),
-    () => Effect.sync(() => target.removeEventListener(type, heard, options)),
+    Effect.sync(() => types.forEach((each) => target.addEventListener(each, heard, options))),
+    () => Effect.sync(() => types.forEach((each) => target.removeEventListener(each, heard, options))),
   )
 }

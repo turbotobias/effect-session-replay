@@ -39,9 +39,22 @@
  * starts, so nothing is ever sent unmasked. Not taken: a shadow root's inside
  * (no product draws with one).
  *
- * Plain functions over the browser's DOM, no Effect: the recorder
- * (`./index.ts`) owns its life, and a guest's page pays for every byte.
+ * Entered through one `Effect.fnUntraced` ({@link capture}): what it hears
+ * and waits for — the page's events, the pointer's last place, a scroll at
+ * rest, the window's size, the beats that send the pointer and read the
+ * adopted styles — lives in its Scope, on Effect's clock, and goes as the Scope
+ * closes. The work per node and per change is plain code over the browser's
+ * own DOM: a guest's page pays for every byte, and every millisecond.
  */
+// effect-allow-file(no-loop, no-let, no-nullish-compare): runs once per DOM node in every picture and every mutation; plain loops, counters and null checks over the browser's own nodes, inside one Effect.fnUntraced (docs/effect-rules.md, hot paths)
+import * as Context from 'effect/Context'
+import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
+import * as FiberSet from 'effect/FiberSet'
+import * as Option from 'effect/Option'
+import * as Predicate from 'effect/Predicate'
+import * as Scope from 'effect/Scope'
+
 import {
   DOM_EVENT,
   DOM_INTERACTION,
@@ -53,6 +66,8 @@ import {
   type TDomNode,
 } from '../domain/dom'
 import { masked_text, stars } from '../domain/mask'
+import { listen } from './listen'
+import type { DomAdd, DomCustom, DomIncremental, DomMoves, DomPosition, DomRemove } from './shapes'
 
 /** What a capture is given. */
 export type TCaptureOptions = {
@@ -66,11 +81,22 @@ export type TCaptureOptions = {
   readonly now: () => number
 }
 
+/** What a custom event carries: a mark of the visit's story, or the page alive (`DomCustom`). */
+export type TCustomPayload = (typeof DomCustom.Type)['payload']
+
 /** A capture running: stop it, or add a custom event to it (the story's marks, the page alive). */
 export type TCapture = {
   readonly stop: () => void
-  readonly custom: (tag: string, payload: unknown) => void
+  readonly custom: (tag: string, payload: TCustomPayload) => void
 }
+
+/** Run `then` after `ms` on Effect's clock, in the capture's Scope; what it gives back calls it off. */
+type TLater = (ms: number, then: () => void) => () => void
+
+/** A change after the picture (`DomIncremental`), a pointer's sample, and what sampled it. */
+type TIncremental = typeof DomIncremental.Type
+type TPosition = typeof DomPosition.Type
+type TMoveSource = (typeof DomMoves.Type)['source']
 
 /** How often the pointer is sampled, and its samples sent. */
 const MOVE_SAMPLE_MS = 50
@@ -110,15 +136,14 @@ const PAGE_VALUE = new Set(['button', 'submit', 'reset', 'image'])
 /** Input types whose state is ticked or not. */
 const TICKED = new Set(['checkbox', 'radio'])
 
+/** An address against its base, or nothing when the browser cannot read it as one. */
+const url_whole = Option.liftThrowable((url: string, base: string) => new URL(url, base).href)
+
 /** An address made whole against `base`; one that is not an address of a page is left. */
 const whole = (url: string, base: string): string => {
   const trimmed = url.trim()
   if (trimmed === '' || /^(?:data|blob|javascript|mailto|tel|sms|about):|^#/i.test(trimmed)) return url
-  try {
-    return new URL(trimmed, base).href
-  } catch {
-    return url
-  }
+  return Option.getOrElse(url_whole(trimmed, base), () => url)
 }
 
 /** Every `url(…)` in a stylesheet's text, whole against its own address. */
@@ -139,32 +164,49 @@ const srcset_whole = (srcset: string, base: string): string =>
         })
         .join(', ')
 
-/** A stylesheet's rules as the browser read them, an `@import` in place, or nothing when they cannot be read. */
-export const sheet_text = (sheet: CSSStyleSheet, base: string): string | null => {
-  try {
-    const rules = sheet.cssRules
-    let text = ''
-    for (const rule of rules) {
-      const imported = typeof CSSImportRule !== 'undefined' && rule instanceof CSSImportRule ? rule.styleSheet : null
-      text += imported === null ? rule.cssText : (sheet_text(imported, imported.href ?? base) ?? rule.cssText)
-    }
-    return css_whole(text, sheet.href ?? base)
-  } catch {
-    return null
+/** A stylesheet's rules as the browser read them, an `@import` in place: it throws where it cannot read them. */
+const read_sheet = (sheet: CSSStyleSheet, base: string): string => {
+  const rules = sheet.cssRules
+  const imports = Predicate.hasProperty(globalThis, 'CSSImportRule')
+  let text = ''
+  for (const rule of rules) {
+    const imported = imports && rule instanceof CSSImportRule ? rule.styleSheet : null
+    text +=
+      imported === null
+        ? rule.cssText
+        : Option.getOrElse(sheet_text(imported, imported.href ?? base), () => rule.cssText)
   }
+  return css_whole(text, sheet.href ?? base)
 }
+
+/** A stylesheet's rules as the browser read them, an `@import` in place, or nothing when they cannot be read. */
+export const sheet_text: (sheet: CSSStyleSheet, base: string) => Option.Option<string> =
+  Option.liftThrowable(read_sheet)
 
 /** Does it match a state this browser may not know (`:modal`, `:popover-open`)? Never a product's selector. */
-const matches = (element: Element, selector: string): boolean => {
-  try {
-    return element.matches(selector)
-  } catch {
-    return false
-  }
-}
+const try_matches = Option.liftThrowable((element: Element, selector: string) => element.matches(selector))
+const matches = (element: Element, selector: string): boolean =>
+  Option.getOrElse(try_matches(element, selector), () => false)
 
-/** Start capturing this page: its picture now, its changes until `stop`. */
-export const capture_dom = (options: TCaptureOptions): TCapture => {
+/**
+ * A document, a doctype, by the kind of node the DOM says it is: its `nodeType`, which holds in every
+ * window, where a class (`instanceof Document`) is the class of one window alone.
+ */
+const is_document = (node: Node): node is Document => node.nodeType === Node.DOCUMENT_NODE
+const is_doctype = (node: Node): node is DocumentType => node.nodeType === Node.DOCUMENT_TYPE_NODE
+
+/** What a hook says after the page's own call: a throw in it is the recorder's, and the page's call went through. */
+const quietly = Option.liftThrowable((said: () => void) => said())
+
+/** The page's events a capture hears: a press, a tap, a click. */
+const PRESSING = ['pointerdown', 'pointerup', 'pointercancel', 'click', 'dblclick', 'contextmenu'] as const
+
+/**
+ * The page watched: its picture now, and its changes as the DOM tells them (a
+ * `MutationObserver`, the fields' and stylesheets' own methods) until `stop`;
+ * what its events say, and its beats, for {@link capture} to hear and keep.
+ */
+const watch = (options: TCaptureOptions, later: TLater) => {
   const { emit, now } = options
   const personal = [options.personal, '[contenteditable]:not([contenteditable="false"])'].filter((s) => s !== '').join(', ')
   const blocked = ['iframe', 'frame', 'object', 'embed', options.blocked].filter((s) => s !== '').join(', ')
@@ -198,13 +240,13 @@ export const capture_dom = (options: TCaptureOptions): TCapture => {
   }
   const base = () => document.baseURI
 
-  const incremental = (data: Record<string, unknown>, timestamp = now()) =>
+  const incremental = (data: TIncremental, timestamp = now()) =>
     emit({ type: DOM_EVENT.IncrementalSnapshot, data, timestamp })
 
   /* ── A field's value, as it may be sent ───────────────────────────────── */
 
   type TField = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement
-  const is_field = (node: unknown): node is TField =>
+  const is_field = <A>(node: A): node is A & TField =>
     node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement || node instanceof HTMLSelectElement
   /** Fields that held a reader's value: a type changed to a button later copies it into `value`. */
   const held = new WeakSet<Node>()
@@ -277,17 +319,17 @@ export const capture_dom = (options: TCaptureOptions): TCapture => {
     let styled = false
     if (element instanceof HTMLLinkElement && element.sheet !== null) {
       const css = sheet_text(element.sheet, element.href)
-      if (css !== null) {
+      if (Option.isSome(css)) {
         delete attributes['rel']
         delete attributes['href']
-        attributes['_cssText'] = css
-        link_css.set(element, css)
+        attributes['_cssText'] = css.value
+        link_css.set(element, css.value)
       }
     }
     if (element instanceof HTMLStyleElement && element.sheet !== null && element.childNodes.length <= 1) {
       const css = sheet_text(element.sheet, base())
-      if (css !== null) {
-        attributes['_cssText'] = css
+      if (Option.isSome(css)) {
+        attributes['_cssText'] = css.value
         styled = true
       }
     }
@@ -327,8 +369,8 @@ export const capture_dom = (options: TCaptureOptions): TCapture => {
   /** Any node as the wire carries it, or nothing when it is never sent. */
   function serialize(node: Node): TDomNode | null {
     if (dropped(node)) return null
-    if (node.nodeType === Node.DOCUMENT_NODE) {
-      const doc = node as Document
+    if (is_document(node)) {
+      const doc = node
       const children = [...doc.childNodes].map(serialize).filter((one): one is TDomNode => one !== null)
       return {
         type: DOM_NODE.Document,
@@ -337,8 +379,8 @@ export const capture_dom = (options: TCaptureOptions): TCapture => {
         ...(doc.compatMode === 'CSS1Compat' ? {} : { compatMode: doc.compatMode }),
       }
     }
-    if (node.nodeType === Node.DOCUMENT_TYPE_NODE) {
-      const type = node as DocumentType
+    if (is_doctype(node)) {
+      const type = node
       return { type: DOM_NODE.DocumentType, id: id_for(type), name: type.name, publicId: type.publicId, systemId: type.systemId }
     }
     if (node.nodeType === Node.TEXT_NODE || node.nodeType === Node.CDATA_SECTION_NODE) {
@@ -355,11 +397,12 @@ export const capture_dom = (options: TCaptureOptions): TCapture => {
 
   /** The `<style>` of the wire's own the adopted styles are drawn with, and its text. */
   const adopted = { element: document.createElement('style'), text: document.createTextNode(''), css: '' }
-  const adopted_css = (): string => {
-    const sheets = document.adoptedStyleSheets as ReadonlyArray<CSSStyleSheet> | undefined
-    if (sheets === undefined || sheets.length === 0) return ''
-    return sheets.map((sheet) => sheet_text(sheet, base()) ?? '').join('')
-  }
+  const adopted_css = (): string =>
+    // A browser that cannot adopt styles has none.
+    Option.match(Option.fromNullishOr(document.adoptedStyleSheets), {
+      onNone: () => '',
+      onSome: (sheets) => sheets.map((sheet) => Option.getOrElse(sheet_text(sheet, base()), () => '')).join(''),
+    })
   function adopted_node(): TDomNode {
     adopted.css = adopted_css()
     return {
@@ -400,7 +443,7 @@ export const capture_dom = (options: TCaptureOptions): TCapture => {
 
   const changed = (records: ReadonlyArray<MutationRecord>) => {
     const added = new Set<Node>()
-    const removes: Array<{ readonly parentId: number; readonly id: number }> = []
+    const removes: Array<typeof DomRemove.Type> = []
     const texts = new Set<Node>()
     const set = new Map<Element, Set<string>>()
     for (const record of records) {
@@ -442,7 +485,7 @@ export const capture_dom = (options: TCaptureOptions): TCapture => {
     const tops = [...added]
       .filter((node) => node.isConnected && !in_added(node) && !unsent(node) && node.parentNode !== null)
       .sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? 1 : -1))
-    const adds: Array<{ readonly parentId: number; readonly nextId: number | null; readonly node: TDomNode }> = []
+    const adds: Array<typeof DomAdd.Type> = []
     for (const node of tops) {
       const parent = node.parentNode
       const parent_id = parent === null ? undefined : ids.get(parent)
@@ -493,12 +536,13 @@ export const capture_dom = (options: TCaptureOptions): TCapture => {
     if (holds_value(field)) held.add(field)
     const id = ids.get(field)
     if (id === undefined || unsent(field)) return
-    const ticked = field instanceof HTMLInputElement && TICKED.has(field.type)
-    const text = ticked ? '' : field_value(field)
-    const state = ticked ? String((field as HTMLInputElement).checked) : text
+    // A box ticked or not: whether it is, and nothing else of it.
+    const box = field instanceof HTMLInputElement && TICKED.has(field.type) ? field : null
+    const text = box === null ? field_value(field) : ''
+    const state = box === null ? text : String(box.checked)
     if (last_input.get(field) === state) return
     last_input.set(field, state)
-    incremental({ source: DOM_SOURCE.Input, id, text, isChecked: ticked ? (field as HTMLInputElement).checked : false })
+    incremental({ source: DOM_SOURCE.Input, id, text, isChecked: box === null ? false : box.checked })
     // A radio ticked unticks the rest of its group, which says nothing of it.
     if (field instanceof HTMLInputElement && field.type === 'radio' && field.checked && field.name !== '') {
       const scope = field.form ?? document
@@ -512,14 +556,14 @@ export const capture_dom = (options: TCaptureOptions): TCapture => {
 
   /** The fields' own setters, so a value a script sets is sent as a typed one is. */
   const hooked: Array<() => void> = []
-  const hook = (proto: object, name: string) => {
+  const hook = <T extends TField | HTMLOptionElement, K extends keyof T & string>(proto: T, name: K) => {
     const own = Object.getOwnPropertyDescriptor(proto, name)
     // oxlint-disable-next-line typescript/unbound-method -- the page's own setter: called as `setter.call(this, …)`, and put back as it was
     const setter = own?.set
     if (own === undefined || setter === undefined) return
     Object.defineProperty(proto, name, {
       ...own,
-      set(this: TField | HTMLOptionElement, value: unknown) {
+      set(this: T, value: T[K]) {
         if (is_field(this) && holds_value(this)) held.add(this)
         setter.call(this, value)
         const field = this instanceof HTMLOptionElement ? this.parentElement?.closest('select') : this
@@ -531,31 +575,25 @@ export const capture_dom = (options: TCaptureOptions): TCapture => {
 
   /* ── A stylesheet changed by script, or loaded late ────────────────────── */
 
-  /** A method of the page's own, wrapped to say what it did after it did it. */
-  const hook_method = (proto: object, name: string, after: (self: unknown, args: ReadonlyArray<unknown>, result: unknown) => void) => {
+  /** A method of the page's own, wrapped (`wrapped` is given the page's own to call): put back as it was on stop. */
+  const hook_method = <T extends object, K extends keyof T>(proto: T, name: K, wrapped: (own: T[K]) => T[K]) => {
     const own = Object.getOwnPropertyDescriptor(proto, name)
-    const original: unknown = own?.value
-    if (own === undefined || typeof original !== 'function') return
-    Object.defineProperty(proto, name, {
-      ...own,
-      value(this: unknown, ...args: Array<unknown>) {
-        const result: unknown = original.apply(this, args)
-        try {
-          after(this, args, result)
-        } catch {
-          // Saying it failed: the page's own call went through.
-        }
-        return result
-      },
-    })
+    if (own === undefined || !Predicate.isFunction(own.value)) return
+    Object.defineProperty(proto, name, { ...own, value: wrapped(proto[name]) })
     hooked.push(() => Object.defineProperty(proto, name, own))
   }
   /** A rule's place: its index in its sheet, after the index of each rule that holds it. */
   const rule_path = (rule: CSSRule): Array<number> | null => {
     const path: Array<number> = []
     for (let at: CSSRule | null = rule; at !== null; at = at.parentRule) {
-      const holder = at.parentRule as CSSGroupingRule | null
-      const list = holder === null ? at.parentStyleSheet?.cssRules : holder.cssRules
+      const holder = at.parentRule
+      // A rule that holds rules (`@media`, `@supports`, `@layer`…) lists them; any other holds none.
+      const list =
+        holder === null
+          ? at.parentStyleSheet?.cssRules
+          : Predicate.hasProperty(holder, 'cssRules')
+            ? holder.cssRules
+            : undefined
       const index = list === undefined ? -1 : Array.prototype.indexOf.call(list, at)
       if (index < 0) return null
       path.unshift(index)
@@ -563,57 +601,139 @@ export const capture_dom = (options: TCaptureOptions): TCapture => {
     return path
   }
   /** A sheet's change, said for its `<style>` or `<link>` once what changed before it is said. */
-  const sheet_changed = (sheet: CSSStyleSheet | null | undefined, source: number, data: Record<string, unknown>) => {
+  const sheet_changed = (sheet: CSSStyleSheet | null | undefined, change: (id: number) => TIncremental) => {
     const owner = sheet?.ownerNode
     const id = owner === null || owner === undefined ? undefined : ids.get(owner)
     if (owner === null || owner === undefined || id === undefined || unsent(owner)) return
     changed(observer.takeRecords())
-    incremental({ source, id, ...data })
+    incremental(change(id))
   }
   const rule_text = (sheet: CSSStyleSheet | null, rule: CSSRule | undefined): string | null =>
     rule === undefined ? null : css_whole(rule.cssText, sheet?.href ?? base())
   const hook_sheets = () => {
-    hook_method(CSSStyleSheet.prototype, 'insertRule', (self, _args, at) => {
-      const sheet = self as CSSStyleSheet
-      const rule = rule_text(sheet, typeof at === 'number' ? sheet.cssRules[at] : undefined)
-      if (rule !== null) sheet_changed(sheet, DOM_SOURCE.StyleSheetRule, { adds: [{ rule, index: at }] })
-    })
-    hook_method(CSSStyleSheet.prototype, 'deleteRule', (self, args) => {
-      if (typeof args[0] === 'number') sheet_changed(self as CSSStyleSheet, DOM_SOURCE.StyleSheetRule, { removes: [{ index: args[0] }] })
-    })
-    if (typeof CSSGroupingRule === 'undefined') return
-    hook_method(CSSGroupingRule.prototype, 'insertRule', (self, _args, at) => {
-      const group = self as CSSGroupingRule
-      const path = rule_path(group)
-      const rule = rule_text(group.parentStyleSheet, typeof at === 'number' ? group.cssRules[at] : undefined)
-      if (path !== null && rule !== null)
-        sheet_changed(group.parentStyleSheet, DOM_SOURCE.StyleSheetRule, { adds: [{ rule, index: [...path, at] }] })
-    })
-    hook_method(CSSGroupingRule.prototype, 'deleteRule', (self, args) => {
-      const group = self as CSSGroupingRule
-      const path = rule_path(group)
-      if (path !== null && typeof args[0] === 'number')
-        sheet_changed(group.parentStyleSheet, DOM_SOURCE.StyleSheetRule, { removes: [{ index: [...path, args[0]] }] })
-    })
-    // A rule's own declarations; an element's (`element.style`) are its `style` attribute, said as one.
-    const declared = (self: unknown, data: Record<string, unknown>) => {
-      const rule = (self as CSSStyleDeclaration).parentRule
-      const path = rule === null ? null : rule_path(rule)
-      if (rule !== null && path !== null) sheet_changed(rule.parentStyleSheet, DOM_SOURCE.StyleDeclaration, { index: path, ...data })
-    }
-    hook_method(CSSStyleDeclaration.prototype, 'setProperty', (self, args) =>
-      // oxlint-disable-next-line typescript/no-base-to-string -- setProperty's own conversion (WebIDL ToString): said as the browser read it
-      declared(self, { set: { property: String(args[0]), value: args[1] === null ? null : String(args[1] ?? ''), priority: String(args[2] ?? '') } }),
+    hook_method(
+      CSSStyleSheet.prototype,
+      'insertRule',
+      (insert) =>
+        function (this: CSSStyleSheet, ...args: Parameters<CSSStyleSheet['insertRule']>) {
+          const at = insert.apply(this, args)
+          quietly(() => {
+            const rule = rule_text(this, Predicate.isNumber(at) ? this.cssRules[at] : undefined)
+            if (rule !== null)
+              sheet_changed(this, (id) => ({ source: DOM_SOURCE.StyleSheetRule, id, adds: [{ rule, index: at }] }))
+          })
+          return at
+        },
     )
-    hook_method(CSSStyleDeclaration.prototype, 'removeProperty', (self, args) => declared(self, { remove: { property: String(args[0]) } }))
+    hook_method(
+      CSSStyleSheet.prototype,
+      'deleteRule',
+      (remove) =>
+        function (this: CSSStyleSheet, ...args: Parameters<CSSStyleSheet['deleteRule']>) {
+          const result = remove.apply(this, args)
+          const [index] = args
+          quietly(() => {
+            if (Predicate.isNumber(index))
+              sheet_changed(this, (id) => ({ source: DOM_SOURCE.StyleSheetRule, id, removes: [{ index }] }))
+          })
+          return result
+        },
+    )
+    if (!Predicate.hasProperty(globalThis, 'CSSGroupingRule')) return
+    hook_method(
+      CSSGroupingRule.prototype,
+      'insertRule',
+      (insert) =>
+        function (this: CSSGroupingRule, ...args: Parameters<CSSGroupingRule['insertRule']>) {
+          const at = insert.apply(this, args)
+          quietly(() => {
+            const path = rule_path(this)
+            const rule = rule_text(this.parentStyleSheet, Predicate.isNumber(at) ? this.cssRules[at] : undefined)
+            if (path !== null && rule !== null)
+              sheet_changed(this.parentStyleSheet, (id) => ({
+                source: DOM_SOURCE.StyleSheetRule,
+                id,
+                adds: [{ rule, index: [...path, at] }],
+              }))
+          })
+          return at
+        },
+    )
+    hook_method(
+      CSSGroupingRule.prototype,
+      'deleteRule',
+      (remove) =>
+        function (this: CSSGroupingRule, ...args: Parameters<CSSGroupingRule['deleteRule']>) {
+          const result = remove.apply(this, args)
+          const [index] = args
+          quietly(() => {
+            const path = rule_path(this)
+            if (path !== null && Predicate.isNumber(index))
+              sheet_changed(this.parentStyleSheet, (id) => ({
+                source: DOM_SOURCE.StyleSheetRule,
+                id,
+                removes: [{ index: [...path, index] }],
+              }))
+          })
+          return result
+        },
+    )
+    // A rule's own declarations; an element's (`element.style`) are its `style` attribute, said as one.
+    const declared = (declaration: CSSStyleDeclaration, change: (id: number, index: Array<number>) => TIncremental) => {
+      const rule = declaration.parentRule
+      const path = rule === null ? null : rule_path(rule)
+      if (rule !== null && path !== null) sheet_changed(rule.parentStyleSheet, (id) => change(id, path))
+    }
+    hook_method(
+      CSSStyleDeclaration.prototype,
+      'setProperty',
+      (set) =>
+        function (this: CSSStyleDeclaration, ...args: Parameters<CSSStyleDeclaration['setProperty']>) {
+          const result = set.apply(this, args)
+          const [property, value, priority] = args
+          // As the browser read them (WebIDL's ToString): what a page passes may be anything.
+          quietly(() =>
+            declared(this, (id, index) => ({
+              source: DOM_SOURCE.StyleDeclaration,
+              id,
+              index,
+              set: {
+                property: String(property),
+                value: value === null ? null : String(value ?? ''),
+                priority: String(priority ?? ''),
+              },
+            })),
+          )
+          return result
+        },
+    )
+    hook_method(
+      CSSStyleDeclaration.prototype,
+      'removeProperty',
+      (remove) =>
+        function (this: CSSStyleDeclaration, ...args: Parameters<CSSStyleDeclaration['removeProperty']>) {
+          const result = remove.apply(this, args)
+          const [property] = args
+          quietly(() =>
+            declared(this, (id, index) => ({
+              source: DOM_SOURCE.StyleDeclaration,
+              id,
+              index,
+              remove: { property: String(property) },
+            })),
+          )
+          return result
+        },
+    )
   }
 
   const on_load = (event: Event) => {
     const link = event.target
     if (!(link instanceof HTMLLinkElement) || link.sheet === null || !LINK_KEPT.test(link.rel)) return
     const id = ids.get(link)
-    const css = sheet_text(link.sheet, link.href)
-    if (id === undefined || css === null || link_css.get(link) === css || unsent(link)) return
+    const read = sheet_text(link.sheet, link.href)
+    if (id === undefined || Option.isNone(read) || link_css.get(link) === read.value || unsent(link)) return
+    const css = read.value
     link_css.set(link, css)
     changed(observer.takeRecords())
     incremental({ source: DOM_SOURCE.Mutation, removes: [], adds: [], texts: [], attributes: [{ id, attributes: { _cssText: css } }] })
@@ -621,22 +741,25 @@ export const capture_dom = (options: TCaptureOptions): TCapture => {
 
   /* ── The pointer, a press, a scroll, the window ────────────────────────── */
 
-  type TPosition = { x: number; y: number; id: number; timeOffset: number }
-  let moves: { source: number; positions: Array<TPosition>; at: Array<number> } | null = null
+  let moves: { source: TMoveSource; positions: Array<TPosition>; at: Array<number> } | null = null
   let last_move = Number.NEGATIVE_INFINITY
   /** The latest position within a sample's time: kept when the time is up, so where the pointer came to rest is never lost. */
-  let trailing: { source: number; position: TPosition } | null = null
-  let trailing_timer: ReturnType<typeof setTimeout> | undefined
-  const keep_move = (source: number, position: TPosition, at: number) => {
+  let trailing: { source: TMoveSource; position: TPosition } | null = null
+  /** Calls off the wait for the trailing position: there is one while this is set. */
+  let trailing_wait: (() => void) | undefined
+  const keep_move = (source: TMoveSource, position: TPosition, at: number) => {
     last_move = at
     if (moves !== null && moves.source !== source) send_moves()
     moves ??= { source, positions: [], at: [] }
     moves.positions.push(position)
     moves.at.push(at)
   }
+  const call_off_trailing = () => {
+    trailing_wait?.()
+    trailing_wait = undefined
+  }
   const keep_trailing = () => {
-    clearTimeout(trailing_timer)
-    trailing_timer = undefined
+    call_off_trailing()
     const was = trailing
     trailing = null
     if (was !== null) keep_move(was.source, was.position, now())
@@ -652,18 +775,20 @@ export const capture_dom = (options: TCaptureOptions): TCapture => {
       at,
     )
   }
-  const moved = (source: number, x: number, y: number, target: EventTarget | null) => {
+  const moved = (source: TMoveSource, x: number, y: number, target: EventTarget | null) => {
     const at = now()
     const position = { x, y, id: held_id(target), timeOffset: 0 }
     if (at - last_move >= MOVE_SAMPLE_MS) {
-      clearTimeout(trailing_timer)
-      trailing_timer = undefined
+      call_off_trailing()
       trailing = null
       keep_move(source, position, at)
       return
     }
     trailing = { source, position }
-    trailing_timer ??= setTimeout(keep_trailing, MOVE_SAMPLE_MS - (at - last_move))
+    trailing_wait ??= later(MOVE_SAMPLE_MS - (at - last_move), () => {
+      trailing_wait = undefined
+      keep_trailing()
+    })
   }
   const on_pointer_move = (event: PointerEvent) => {
     if (event.pointerType !== 'touch') moved(DOM_SOURCE.MouseMove, event.clientX, event.clientY, event.target)
@@ -673,7 +798,7 @@ export const capture_dom = (options: TCaptureOptions): TCapture => {
     if (touch !== undefined) moved(DOM_SOURCE.TouchMove, touch.clientX, touch.clientY, event.target)
   }
 
-  const pointer_of = (event: Event): number =>
+  const pointer_of = (event: Event) =>
     event instanceof PointerEvent
       ? event.pointerType === 'touch'
         ? DOM_POINTER.Touch
@@ -710,11 +835,12 @@ export const capture_dom = (options: TCaptureOptions): TCapture => {
     })
   }
 
-  const scrolls = new Map<EventTarget, ReturnType<typeof setTimeout>>()
+  /** Each part waiting to say where it came to rest: what calls the wait off. */
+  const scrolls = new Map<EventTarget, () => void>()
   const scrolled = (target: EventTarget) => {
     scrolls.delete(target)
     const element = target === document ? document.scrollingElement : target instanceof Element ? target : null
-    const id = target === document ? ids.get(document) : ids.get(target as Node)
+    const id = target === document ? ids.get(document) : element === null ? undefined : ids.get(element)
     if (element === null || id === undefined || unsent(element)) return
     incremental({
       source: DOM_SOURCE.Scroll,
@@ -726,13 +852,20 @@ export const capture_dom = (options: TCaptureOptions): TCapture => {
   const on_scroll = (event: Event) => {
     const target = event.target
     if (target === null || scrolls.has(target)) return
-    scrolls.set(target, setTimeout(() => scrolled(target), SCROLL_MS))
+    scrolls.set(
+      target,
+      later(SCROLL_MS, () => scrolled(target)),
+    )
   }
 
-  let resize: ReturnType<typeof setTimeout> | undefined
+  /** Calls off the wait for the window's size: there is one while this is set. */
+  let resize_wait: (() => void) | undefined
   const on_resize = () => {
-    clearTimeout(resize)
-    resize = setTimeout(() => incremental({ source: DOM_SOURCE.ViewportResize, width: innerWidth, height: innerHeight }), RESIZE_MS)
+    resize_wait?.()
+    resize_wait = later(RESIZE_MS, () => {
+      resize_wait = undefined
+      incremental({ source: DOM_SOURCE.ViewportResize, width: innerWidth, height: innerHeight })
+    })
   }
 
   /** A popover shown or hidden: no attribute says so, its `toggle` does. */
@@ -763,22 +896,13 @@ export const capture_dom = (options: TCaptureOptions): TCapture => {
   hook(HTMLSelectElement.prototype, 'selectedIndex')
   hook(HTMLOptionElement.prototype, 'selected')
   hook_sheets()
-  const listen = { capture: true, passive: true } as const
-  const pressing = ['pointerdown', 'pointerup', 'pointercancel', 'click', 'dblclick', 'contextmenu'] as const
-  for (const type of pressing) document.addEventListener(type, pressed as EventListener, listen)
-  document.addEventListener('pointermove', on_pointer_move, listen)
-  document.addEventListener('touchmove', on_touch_move, listen)
-  document.addEventListener('input', on_input, listen)
-  document.addEventListener('change', on_input, listen)
-  document.addEventListener('scroll', on_scroll, listen)
-  document.addEventListener('toggle', on_toggle, listen)
-  document.addEventListener('load', on_load, listen)
-  addEventListener('resize', on_resize, listen)
-  const move_timer = setInterval(send_moves, MOVE_SEND_MS)
-  const adopted_timer = 'adoptedStyleSheets' in document ? setInterval(adopted_changed, ADOPTED_MS) : undefined
   let stopped = false
 
   return {
+    /** What the page's events go to, as {@link capture} hears them. */
+    heard: { pressed, on_pointer_move, on_touch_move, on_input, on_scroll, on_toggle, on_load, on_resize },
+    send_moves,
+    adopted_changed,
     stop: () => {
       if (stopped) return
       stopped = true
@@ -786,24 +910,70 @@ export const capture_dom = (options: TCaptureOptions): TCapture => {
       observer.disconnect()
       send_moves()
       for (const undo of hooked) undo()
-      for (const type of pressing) document.removeEventListener(type, pressed as EventListener, listen)
-      document.removeEventListener('pointermove', on_pointer_move, listen)
-      document.removeEventListener('touchmove', on_touch_move, listen)
-      document.removeEventListener('input', on_input, listen)
-      document.removeEventListener('change', on_input, listen)
-      document.removeEventListener('scroll', on_scroll, listen)
-      document.removeEventListener('toggle', on_toggle, listen)
-      document.removeEventListener('load', on_load, listen)
-      removeEventListener('resize', on_resize, listen)
-      clearInterval(move_timer)
-      clearInterval(adopted_timer)
-      clearTimeout(resize)
-      clearTimeout(trailing_timer)
-      for (const timer of scrolls.values()) clearTimeout(timer)
+      call_off_trailing()
+      resize_wait?.()
+      for (const call_off of scrolls.values()) call_off()
       scrolls.clear()
     },
-    custom: (tag, payload) => {
+    custom: (tag: string, payload: TCustomPayload) => {
       if (!stopped) emit({ type: DOM_EVENT.Custom, data: { tag, payload }, timestamp: now() })
     },
   }
+}
+
+/**
+ * Every `ms` of Effect's clock, the first after `ms`, for as long as the Scope lives: the DOM
+ * recorder's beats. Spaced as `Schedule.spaced` spaces them, without `Schedule`, which would add
+ * 0.8 kB gzipped to what every recorded page loads first (scripts/cost.mjs --payload).
+ */
+export const every = Effect.fnUntraced(function* (ms: number, beat: () => void) {
+  return yield* Effect.sync(beat).pipe(Effect.delay(ms), Effect.forever, Effect.forkScoped)
+})
+
+/**
+ * Capture this page for as long as the Scope lives: its picture now, its
+ * changes after, and its events heard — the pointer, a press, a tap, a field,
+ * a scroll, the window — each listener, wait and beat in the Scope. A selector
+ * the browser cannot read fails it before it takes anything: never a page sent
+ * unmasked.
+ */
+export const capture = Effect.fnUntraced(function* (options: TCaptureOptions) {
+  /** What the page's events wait for — the pointer's last place, a scroll at rest, the window's size — in the Scope. */
+  const run = yield* FiberSet.makeRuntime()
+  const later: TLater = (ms, then) => {
+    const waiting = run(Effect.sync(then).pipe(Effect.delay(ms)))
+    return () => waiting.interruptUnsafe()
+  }
+  const watched = yield* Effect.acquireRelease(
+    Effect.try(() => watch(options, later)),
+    (page) => Effect.sync(page.stop),
+  )
+  const { heard } = watched
+  const at_once = { capture: true, passive: true } as const
+  yield* listen(document, PRESSING, heard.pressed, at_once)
+  yield* listen(document, 'pointermove', heard.on_pointer_move, at_once)
+  yield* listen(document, 'touchmove', heard.on_touch_move, at_once)
+  yield* listen(document, 'input', heard.on_input, at_once)
+  yield* listen(document, 'change', heard.on_input, at_once)
+  yield* listen(document, 'scroll', heard.on_scroll, at_once)
+  yield* listen(document, 'toggle', heard.on_toggle, at_once)
+  yield* listen(document, 'load', heard.on_load, at_once)
+  yield* listen(window, 'resize', heard.on_resize, at_once)
+  // The pointer's samples go each half second; the adopted styles, which a script sets without a mutation, are read.
+  yield* every(MOVE_SEND_MS, watched.send_moves)
+  if (Predicate.hasProperty(document, 'adoptedStyleSheets')) yield* every(ADOPTED_MS, watched.adopted_changed)
+  return { custom: watched.custom }
+})
+
+/**
+ * The capture as a plain call, for what holds no Effect of its own (a test):
+ * on the default clock, in a Scope of its own, which `stop` closes. Throws,
+ * capturing nothing, on a selector the browser cannot read.
+ */
+export const capture_dom = (options: TCaptureOptions): TCapture => {
+  const scope = Scope.makeUnsafe()
+  // effect-allow(no-run): the edge — capture_dom is how code holding no Effect (test/dom.test.ts) starts and stops a capture, its one runner
+  const run = Effect.runSyncWith(Context.empty())
+  const { custom } = run(capture(options).pipe(Scope.provide(scope)))
+  return { stop: () => run(Scope.close(scope, Exit.void)), custom }
 }
