@@ -16,16 +16,20 @@ const served = async () => {
     await new Promise((done) => navigator.serviceWorker.addEventListener('controllerchange', done, { once: true }))
 }
 
+/**
+ * Every load is a visit of its own. The visits stay in this browser's cache between loads, and the
+ * replay follows the newest there: an earlier visit's, if one is kept, instead of the one being made.
+ */
+const fresh = async () => {
+  await caches.delete(CACHE)
+  for (const key of Object.keys(sessionStorage)) sessionStorage.removeItem(key)
+}
+
 if (!('serviceWorker' in navigator)) $('#replay').textContent = 'This browser has no service workers, which stand in for the server here.'
 else {
-  await served()
+  await Promise.all([served(), fresh()])
   $<HTMLIFrameElement>('#app').src = `${base}/app.html`
   void viewer($('#replay'), { endpoint: `${base}/api`, list: false, link: false }).follow()
 }
 
-const again = async () => {
-  await caches.delete(CACHE)
-  for (const key of Object.keys(sessionStorage)) sessionStorage.removeItem(key)
-  location.reload()
-}
-$('#again').addEventListener('click', () => void again())
+$('#again').addEventListener('click', () => location.reload())
