@@ -17,10 +17,12 @@
  * @see ../handler — the server's half
  */
 import * as Effect from 'effect/Effect'
-import * as Fiber from 'effect/Fiber'
 import * as Layer from 'effect/Layer'
+import * as Option from 'effect/Option'
+import * as Predicate from 'effect/Predicate'
 
 import { not_recorded, tab_now } from '../gate'
+import type { RecordOptions } from '../record-dom/shapes'
 import {
   DEFAULT_COOKIE,
   DEFAULT_ENDPOINT,
@@ -37,55 +39,44 @@ export { DEFAULT_COOKIE, DEFAULT_ENDPOINT } from '../seams'
 /** A pattern no path matches: no page is private unless you say so. */
 const NO_PAGE = /(?!)/
 
-/** What `record` can be told; every part has a default. */
-export type TRecordOptions = {
-  /** Where your server mounts the replay routes, on this origin: `/api` by default (`handler`'s `endpoint`). */
-  readonly endpoint?: `/${string}` | ''
-  /** Pages never recorded, by path: `/^\/(account|checkout)/`. None by default. */
-  readonly private?: RegExp
-  /** The opt-out cookie: a browser holding `<cookie>=off` is never recorded. `replay` by default. */
-  readonly cookie?: string
-  /** Elements whose words are masked (a reader's details), as a CSS selector. `[data-replay-mask]` by default. */
-  readonly mask?: string
-  /** Elements left out entirely, sent as their size alone, as a CSS selector. `[data-replay-block]` by default. */
-  readonly block?: string
-  /** The build the page runs, shown on each visit: a version or a commit. */
-  readonly build?: string
-  /**
-   * Whose visit it is, in your words, read as each chunk goes: `{ user: 'u_123', plan: 'pro' }`, or
-   * a function that gives them. At most eight; shown on the visit, and the viewer finds by them.
-   */
-  readonly tags?: Readonly<Record<string, string>> | (() => Readonly<Record<string, string>>)
-}
+/** What `record` can be told; every part has a default (`RecordOptions`, `../record-dom/shapes.ts`). */
+export type TRecordOptions = typeof RecordOptions.Type
 
 /**
  * Record this page for as long as it lives, as an Effect that never fails: a tab the gate turns
  * away is done at once, and fetches nothing. On a server (no `document`) it does nothing.
  */
-export const recording = (options: TRecordOptions = {}): Effect.Effect<void> =>
-  Effect.suspend(() => {
-    if (typeof document === 'undefined') return Effect.void
-    const rules = { cookie: options.cookie ?? DEFAULT_COOKIE, private: options.private ?? NO_PAGE }
-    if (not_recorded(tab_now(), rules) !== null) return Effect.void
-    const seams = Layer.mergeAll(
-      ReplayGate.layer({ cookie: rules.cookie }),
-      ReplayPages.layer({ private: rules.private }),
-      ReplayTransport.layer(options.endpoint ?? DEFAULT_ENDPOINT),
-    )
-    const mask = { ...DOM_MASK, personal: options.mask ?? DOM_MASK.personal, blocked: options.block ?? DOM_MASK.blocked }
-    const tags = options.tags
-    return Effect.promise(() => import('../record-dom')).pipe(
-      Effect.flatMap(({ record_page }) => record_page(options.build === undefined ? {} : { build: options.build })),
-      Effect.provide(seams),
-      Effect.provideService(ReplayMask, mask),
-      Effect.provideService(ReplayTags, { now: typeof tags === 'function' ? tags : () => tags ?? {} }),
-    )
-  })
+export const recording = Effect.fn('replay.browser.recording')(function* (options: TRecordOptions = {}) {
+  // A server's global has no `document`; its types say every global has one.
+  if (Option.isNone(Option.fromNullishOr(globalThis.document))) return
+  const rules = { cookie: options.cookie ?? DEFAULT_COOKIE, private: options.private ?? NO_PAGE }
+  const refused = Option.fromNullishOr(not_recorded(tab_now(), rules))
+  if (Option.isSome(refused)) {
+    yield* Effect.annotateCurrentSpan({ 'replay.not_recorded': refused.value })
+    return
+  }
+  const seams = Layer.mergeAll(
+    ReplayGate.layer({ cookie: rules.cookie }),
+    ReplayPages.layer({ private: rules.private }),
+    ReplayTransport.layer(options.endpoint ?? DEFAULT_ENDPOINT),
+  )
+  const mask = { ...DOM_MASK, personal: options.mask ?? DOM_MASK.personal, blocked: options.block ?? DOM_MASK.blocked }
+  const tags = options.tags
+  // The recorder's own chunk, fetched only now: a tab turned away above never loads it.
+  const { record_page } = yield* Effect.promise(() => import('../record-dom'))
+  const build = Option.match(Option.fromNullishOr(options.build), { onNone: () => ({}), onSome: (named) => ({ build: named }) })
+  return yield* record_page(build).pipe(
+    Effect.provide(seams),
+    Effect.provideService(ReplayMask, mask),
+    Effect.provideService(ReplayTags, { now: Predicate.isFunction(tags) ? tags : () => tags ?? {} }),
+  )
+})
 
 /**
  * Record this page, with no Effect of your own: `record()` and it is done. The answer stops it.
  */
 export const record = (options: TRecordOptions = {}): (() => void) => {
+  // effect-allow(no-run): the edge — record() is how a page without Effect starts the recorder, its one run
   const fiber = Effect.runFork(recording(options))
-  return () => void Effect.runFork(Fiber.interrupt(fiber))
+  return () => fiber.interruptUnsafe()
 }

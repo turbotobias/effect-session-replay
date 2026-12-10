@@ -31,17 +31,27 @@
  * @see ../marks — what it writes
  * @see ../server-marks — where it goes
  */
+import * as Arr from 'effect/Array'
+import * as Clock from 'effect/Clock'
+import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
+import * as FiberSet from 'effect/FiberSet'
 import * as Option from 'effect/Option'
+import * as Predicate from 'effect/Predicate'
+import * as Result from 'effect/Result'
+import * as Schedule from 'effect/Schedule'
 import * as Schema from 'effect/Schema'
+import * as Scope from 'effect/Scope'
 import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http'
 
-import { MARKS_FORMAT, MARKS_MAX_CHUNKS, MAX_RECORDING_MS, type TMarkEvent } from '../marks/format'
-import { MarksTallyState, new_tally, type TMarksTally } from '../marks/tally'
-import { marks_path, type MarksClient } from '../marks/visit'
+import { listen } from '../record-dom/listen'
+import { MARKS_FORMAT, MARKS_MAX_CHUNKS, MAX_RECORDING_MS, MarkEvent, type TMarkEvent } from '../marks/format'
+import { MarksTallyState, new_tally } from '../marks/tally'
+import { MarksClient, MarksSummary, marks_path } from '../marks/visit'
 import { StorySummary } from '../domain/story'
 import { ReplayMarksBlocks, ReplayPages, ReplayMarksTags, ReplayStory, ReplayTransport } from '../seams'
-import { collect_story, spaced_text, type TStoryCollector } from '../story/collect'
+import { collect_story, spaced_text } from '../story/collect'
 import { STORY_NONE, story_counted, type TStoryMark } from '../story/mark'
 
 /** A chunk goes up every 5 seconds, or sooner if it grows. */
@@ -55,6 +65,9 @@ const MOVE_MS = 100
 const SCROLL_MS = 150
 const KEY_MS = 1000
 const RESIZE_MS = 250
+/** How long a page that has loaded waits for the browser's moment to spare, at most; where it cannot say, a short wait. */
+const IDLE_MS = 3000
+const IDLE_FALLBACK_MS = 200
 const UTM = ['source', 'medium', 'campaign', 'term', 'content'] as const
 /** The click ids ad networks add to their links: the name is kept, never the id. */
 const AD_IDS = ['gclid', 'gbraid', 'wbraid', 'fbclid', 'msclkid', 'li_fat_id', 'ttclid', 'twclid', 'rdt_cid', 'yclid']
@@ -83,7 +96,18 @@ export const MarksVisit = Schema.Struct({
 })
 export type TMarksVisit = typeof MarksVisit.Type
 
+/**
+ * What the tab writes, as JSON: the visit, a chunk's events, a chunk's summary (`s`) and what the
+ * device is (`e`). Written as they are, unchecked, as `JSON.stringify` wrote them before: a value
+ * past what a Schema allows is left out by whoever reads it (the next page, the Worker, a player),
+ * never the chunk it came in.
+ */
+const AS_THEY_ARE = { disableChecks: true } as const
 const decode_visit = Schema.decodeUnknownOption(Schema.fromJsonString(MarksVisit))
+const encode_visit = Schema.encodeOption(Schema.fromJsonString(MarksVisit), AS_THEY_ARE)
+const encode_events = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(MarkEvent)), AS_THEY_ARE)
+const encode_summary = Schema.encodeOption(Schema.fromJsonString(MarksSummary), AS_THEY_ARE)
+const encode_client = Schema.encodeOption(Schema.fromJsonString(MarksClient), AS_THEY_ARE)
 
 /** What the recorder needs of the tab: the browser's, or a test's. */
 export type TMarksTab = {
@@ -96,22 +120,34 @@ export type TMarksTab = {
   readonly beacon: (url: string, body: Blob) => boolean
 }
 
-/** The browser's own tab, where the product's pages say it is. */
-export const marks_tab = (here: () => string): TMarksTab => ({
+/** Is this a tab the recorder can read: a window, a document, a clock, where it is, a beacon? */
+const is_marks_tab = <A>(value: A): value is A & TMarksTab =>
+  Predicate.hasProperty(value, 'window') &&
+  Predicate.hasProperty(value, 'document') &&
+  Predicate.hasProperty(value, 'now') &&
+  Predicate.isFunction(value.now) &&
+  Predicate.hasProperty(value, 'path') &&
+  Predicate.isFunction(value.path) &&
+  Predicate.hasProperty(value, 'beacon') &&
+  Predicate.isFunction(value.beacon)
+
+/** The browser's own tab, where the product's pages say it is; its clock is Effect's (`Clock`). */
+export const marks_tab = (here: () => string, clock: Clock.Clock = Clock.Clock.defaultValue()): TMarksTab => ({
   window,
   document,
-  now: () => Date.now(),
+  now: () => clock.currentTimeMillisUnsafe(),
   path: here,
-  beacon: (url, body) => typeof navigator.sendBeacon === 'function' && navigator.sendBeacon(url, body),
+  beacon: (url, body) => Predicate.hasProperty(navigator, 'sendBeacon') && navigator.sendBeacon(url, body),
 })
 
 /** What a product says to the marks recorder beside its seams. */
-export type TMarksOptions = {
+export const MarksOptions = Schema.Struct({
   /** The tab to record: the browser's by default; a test gives its own window. */
-  readonly tab?: TMarksTab
+  tab: Schema.optionalKey(Schema.declare(is_marks_tab, { expected: 'a tab: a window, a document, a clock, a path, a beacon' })),
   /** Where the tab keeps its visit between pages: {@link MARKS_VISIT_KEY} by default. */
-  readonly visit_key?: string
-}
+  visit_key: Schema.optionalKey(Schema.String),
+})
+export type TMarksOptions = typeof MarksOptions.Type
 
 /** A recording, as the page that started it holds it. */
 export type TMarksRecording = {
@@ -139,50 +175,56 @@ const words = (text: string | null | undefined, max: number) =>
 const host_of = Option.liftThrowable((address: string) => new URL(address))
 
 /** A UUID for a new visit: the browser's, or one made of its random numbers where it has none (an address not https). */
-const uuid = (win: Window): string => {
-  if (typeof win.crypto.randomUUID === 'function') return win.crypto.randomUUID()
-  const bytes = win.crypto.getRandomValues(new Uint8Array(16))
-  bytes[6] = ((bytes[6] ?? 0) & 0x0f) | 0x40
-  bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80
-  const hex = [...bytes].map((byte) => byte.toString(16).padStart(2, '0')).join('')
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
-}
+const uuid = (win: Window): string =>
+  // Not there, it throws: the browser keeps `randomUUID` for an address that is https.
+  Option.getOrElse(Option.liftThrowable(() => win.crypto.randomUUID())(), () => {
+    const bytes = win.crypto.getRandomValues(new Uint8Array(16))
+    bytes[6] = ((bytes[6] ?? 0) & 0x0f) | 0x40
+    bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80
+    const hex = [...bytes].map((byte) => byte.toString(16).padStart(2, '0')).join('')
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
+  })
+
+/** Run `then` after `ms`, on Effect's clock, in the recording's Scope: stopping it stops what waits. */
+type TLater = (ms: number, then: () => void) => void
 
 /** A function that runs at most every `ms`, and once more after the last call. */
-const throttle = (now: () => number, ms: number, run: () => void) => {
-  let last = 0
-  let timer: ReturnType<typeof setTimeout> | undefined
+const throttle = (now: () => number, later: TLater, ms: number, run: () => void) => {
+  const at = { last: 0, waiting: false }
+  const go = () => {
+    at.last = now()
+    run()
+  }
   return () => {
-    const wait = last + ms - now()
-    if (wait <= 0) {
-      last = now()
-      run()
-    } else
-      timer ??= setTimeout(() => {
-        timer = undefined
-        last = now()
-        run()
-      }, wait)
+    const wait = at.last + ms - now()
+    if (wait <= 0) return go()
+    if (at.waiting) return
+    at.waiting = true
+    later(wait, () => {
+      at.waiting = false
+      go()
+    })
   }
 }
 
 /** What the device is, and how they came: the first chunk's `e`. */
 export const describe_client = (win: Window, chatted_before: boolean): typeof MarksClient.Encoded => {
-  const nav: unknown = win.navigator
-  const field = (value: unknown, key: string): unknown =>
-    typeof value === 'object' && value !== null ? Reflect.get(value, key) : undefined
-  const connection = field(nav, 'connection')
-  const memory = field(nav, 'deviceMemory')
-  const effective = field(connection, 'effectiveType')
-  const save_data = field(connection, 'saveData')
-  const matches = (query: string) => typeof win.matchMedia === 'function' && win.matchMedia(query).matches
+  const nav = win.navigator
+  const connection = Predicate.hasProperty(nav, 'connection') ? nav.connection : undefined
+  const memory = Predicate.hasProperty(nav, 'deviceMemory') ? nav.deviceMemory : undefined
+  const effective = Predicate.hasProperty(connection, 'effectiveType') ? connection.effectiveType : undefined
+  const save_data = Predicate.hasProperty(connection, 'saveData') ? connection.saveData : undefined
+  const matches = (query: string) => Predicate.hasProperty(win, 'matchMedia') && win.matchMedia(query).matches
   const query = new URLSearchParams(win.location.search)
-  const utm: Record<string, string> = {}
-  for (const key of UTM) {
-    const value = query.get(`utm_${key}`)
-    if (value) utm[key] = value.slice(0, 100)
-  }
-  const ad = AD_IDS.find((id) => query.has(id))
+  const utm = Object.fromEntries(
+    Arr.filterMap(UTM, (key) =>
+      Option.match(Option.filter(Option.fromNullishOr(query.get(`utm_${key}`)), (value) => value !== ''), {
+        onNone: () => Result.failVoid,
+        onSome: (value) => Result.succeed([key, value.slice(0, 100)] as const),
+      }),
+    ),
+  )
+  const ad = Arr.findFirst(AD_IDS, (id) => query.has(id))
   const referrer = win.document.referrer
   return {
     time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -194,13 +236,13 @@ export const describe_client = (win: Window, chatted_before: boolean): typeof Ma
     reduced_motion: matches('(prefers-reduced-motion: reduce)'),
     standalone: matches('(display-mode: standalone)'),
     cores: win.navigator.hardwareConcurrency,
-    ...(typeof memory === 'number' ? { memory } : {}),
-    ...(typeof effective === 'string' && effective !== '' ? { connection: effective } : {}),
-    ...(typeof save_data === 'boolean' ? { save_data } : {}),
+    ...(Predicate.isNumber(memory) ? { memory } : {}),
+    ...(Predicate.isString(effective) && effective !== '' ? { connection: effective } : {}),
+    ...(Predicate.isBoolean(save_data) ? { save_data } : {}),
     landing: win.location.pathname,
     ...(referrer ? { referrer: referrer.slice(0, 300) } : {}),
     ...(Object.keys(utm).length > 0 ? { utm } : {}),
-    ...(ad === undefined ? {} : { ad }),
+    ...Option.match(ad, { onNone: () => ({}), onSome: (id) => ({ ad: id }) }),
     chatted_before,
   }
 }
@@ -211,10 +253,22 @@ const gzip = (text: string) =>
   )
 
 /** One chunk, sent: by beacon as the page goes when it is small, else gzipped. Never a failure: a chunk lost is a gap. */
-const send = Effect.fn('replay.marks.send')(function* (tab: TMarksTab, url: string, json: string, leaving: boolean) {
+const send = Effect.fn('replay.marks.send')(function* (
+  tab: TMarksTab,
+  url: string,
+  events: ReadonlyArray<TMarkEvent>,
+  leaving: boolean,
+) {
+  const json = yield* encode_events(events)
   yield* Effect.annotateCurrentSpan({ 'replay.chars': json.length, 'replay.leaving': leaving })
   // A closing page may not live long enough to compress, so a small last chunk goes as it is.
-  if (leaving && json.length < BEACON_CHARS && tab.beacon(url, new Blob([json], { type: 'application/json' }))) return
+  const beaconed =
+    leaving &&
+    json.length < BEACON_CHARS &&
+    (yield* Effect.try(() => tab.beacon(url, new Blob([json], { type: 'application/json' }))).pipe(
+      Effect.orElseSucceed(() => false),
+    ))
+  if (beaconed) return
   const body = yield* gzip(json)
   const client = yield* HttpClient.HttpClient
   yield* client
@@ -227,65 +281,88 @@ const send = Effect.fn('replay.marks.send')(function* (tab: TMarksTab, url: stri
 /**
  * Start recording this page, as a new visit or the next page of one — now.
  * A product calls {@link record_marks}, which waits for the page's first
- * idle moment; a test calls this with its own tab.
+ * idle moment; a test calls this with its own tab. It records until `stop`,
+ * in a Scope of its own: the page's life, not the caller's.
  */
 export const start_marks = Effect.fn('replay.marks.start')(function* (options: TMarksOptions = {}) {
-  const context = yield* Effect.context<HttpClient.HttpClient>()
-  const run = Effect.runForkWith(context)
   const { base } = yield* ReplayTransport
   const pages = yield* ReplayPages
   const blocks = yield* ReplayMarksBlocks
   const tags = yield* ReplayMarksTags
   const story = yield* ReplayStory
-  const tab = options.tab ?? marks_tab(pages.here)
+  const tab = options.tab ?? marks_tab(pages.here, yield* Clock.Clock)
   const key = options.visit_key ?? MARKS_VISIT_KEY
   const { window: win, document: doc } = tab
-  const storage = Option.getOrUndefined(Option.liftThrowable(() => win.sessionStorage)())
-  if (pages.private.test(tab.path())) return NOT_RECORDING
-
-  const read_visit = (): TMarksVisit | undefined =>
-    storage === undefined
-      ? undefined
-      : Option.getOrUndefined(Option.flatMap(read_storage(storage, key), decode_visit))
-  const write_visit = (value: TMarksVisit) => {
-    // Full, or not allowed: the next page starts a recording of its own.
-    if (storage !== undefined) write_storage(storage, key, JSON.stringify(value))
+  const storage = Option.liftThrowable(() => win.sessionStorage)()
+  if (pages.private.test(tab.path())) {
+    yield* Effect.annotateCurrentSpan({ 'replay.private': true })
+    return NOT_RECORDING
   }
 
-  const kept = read_visit()
-  const fresh = kept !== undefined && tab.now() - kept.at < NEW_VISIT_MS
-  if (fresh && (kept.stopped || tab.now() - kept.startedAt > MAX_RECORDING_MS)) return NOT_RECORDING
+  const read_visit = (): Option.Option<TMarksVisit> =>
+    Option.flatMap(storage, (here) => Option.flatMap(read_storage(here, key), decode_visit))
+  const write_visit = (value: TMarksVisit) =>
+    // Full, or not allowed: the next page starts a recording of its own.
+    Option.map(Option.all([storage, encode_visit(value)]), ([here, json]) => write_storage(here, key, json))
 
-  let visit: TMarksVisit =
-    fresh && kept !== undefined
-      ? kept
-      : {
-          id: uuid(win),
-          seq: 0,
-          startedAt: tab.now(),
-          at: tab.now(),
-          paths: [],
-          tally: new_tally().state(),
-          chattedBefore: tags.wrote(),
-          openedChat: false,
-          wrote: false,
-          stopped: false,
-        }
-  let tally: TMarksTally = new_tally(visit.tally)
-  let paths = [...visit.paths]
-  let events: Array<TMarkEvent> = []
-  let recording = true
-  const now = () => Math.max(0, tab.now() - visit.startedAt)
+  const kept = Option.filter(read_visit(), (visit) => tab.now() - visit.at < NEW_VISIT_MS)
+  if (Option.exists(kept, (visit) => visit.stopped || tab.now() - visit.startedAt > MAX_RECORDING_MS)) {
+    yield* Effect.annotateCurrentSpan({ 'replay.stopped': true })
+    return NOT_RECORDING
+  }
+
+  const begun = Option.getOrElse(
+    kept,
+    (): TMarksVisit => ({
+      id: uuid(win),
+      seq: 0,
+      startedAt: tab.now(),
+      at: tab.now(),
+      paths: [],
+      tally: new_tally().state(),
+      chattedBefore: tags.wrote(),
+      openedChat: false,
+      wrote: false,
+      stopped: false,
+    }),
+  )
+  yield* Effect.annotateCurrentSpan({ 'replay.visit': begun.id, 'replay.seq': begun.seq })
+  /** What changes as the page is used, in one place. */
+  const state = {
+    visit: begun,
+    tally: new_tally(begun.tally),
+    paths: [...begun.paths],
+    events: Arr.empty<TMarkEvent>(),
+    recording: true,
+    pointer: { x: 0, y: 0, touch: false },
+  }
+  const now = () => Math.max(0, tab.now() - state.visit.startedAt)
+
+  /** The recording's own Scope: its listeners, its beat and what waits, until `stop`. */
+  const scope = yield* Scope.make()
+  const in_scope = Scope.provide(scope)
+  /** What the page's events start — a wait, a chunk's send — runs here, in the recording's Scope. */
+  const run_scoped = yield* in_scope(FiberSet.makeRuntime<HttpClient.HttpClient>())
+  const later: TLater = (ms, then) => void run_scoped(Effect.sync(then).pipe(Effect.delay(ms)))
+  /** Told once, by `stop`: the Scope closes, and its listeners, its beat and what waits go with it. */
+  const stopping = yield* Deferred.make<void>()
+  yield* Effect.forkDetach(Deferred.await(stopping).pipe(Effect.andThen(Scope.close(scope, Exit.void))))
 
   const save = () =>
-    write_visit({ ...visit, at: tab.now(), paths, tally: tally.state(), stopped: visit.stopped || !recording })
+    void write_visit({
+      ...state.visit,
+      at: tab.now(),
+      paths: state.paths,
+      tally: state.tally.state(),
+      stopped: state.visit.stopped || !state.recording,
+    })
 
   const push = (event: TMarkEvent) => {
-    if (!recording) return
-    events.push(event)
-    tally.add(event)
+    if (!state.recording) return
+    state.events.push(event)
+    state.tally.add(event)
     if (event.t > MAX_RECORDING_MS) return stop()
-    if (events.length >= FLUSH_EVENTS) flush(false)
+    if (state.events.length >= FLUSH_EVENTS) flush(false)
   }
 
   /** How far down the page the bottom of the window is, in %. */
@@ -304,28 +381,33 @@ export const start_marks = Effect.fn('replay.marks.start')(function* (options: T
   }
 
   const mark_chat = () => {
-    if (visit.openedChat) return
-    visit = { ...visit, openedChat: true }
+    if (state.visit.openedChat) return
+    state.visit = { ...state.visit, openedChat: true }
     push({ k: 'chat', t: now() })
   }
   const check_wrote = () => {
-    if (visit.wrote || visit.chattedBefore || !tags.wrote()) return
-    visit = { ...visit, wrote: true }
+    if (state.visit.wrote || state.visit.chattedBefore || !tags.wrote()) return
+    state.visit = { ...state.visit, wrote: true }
     push({ k: 'wrote', t: now() })
+  }
+  /** Before a chunk goes: how far down they got, and whether they wrote in the chat. */
+  const before_sending = () => {
+    mark_depth()
+    check_wrote()
   }
 
   /** What they did so far, with the story's summary: its rage is the tally's, counted from the clicks. */
   const summary_now = () => {
-    const said = tally.summary()
-    return { ...said, story: { ...(visit.story ?? STORY_NONE), rage: Math.min(100_000, said.rage) } }
+    const said = state.tally.summary()
+    return { ...said, story: { ...(state.visit.story ?? STORY_NONE), rage: Math.min(100_000, said.rage) } }
   }
 
   /** A mark of the visit's story (v0.4.0): counted, and kept as the marks' own kind. */
-  const story_mark = (mark: TStoryMark, kept: boolean) => {
-    if (!recording) return
-    visit = { ...visit, story: story_counted(visit.story ?? STORY_NONE, mark) }
-    if (!kept) return
-    const t = Math.max(0, mark.at - visit.startedAt)
+  const story_mark = (mark: TStoryMark, kept_mark: boolean) => {
+    if (!state.recording) return
+    state.visit = { ...state.visit, story: story_counted(state.visit.story ?? STORY_NONE, mark) }
+    if (!kept_mark) return
+    const t = Math.max(0, mark.at - state.visit.startedAt)
     switch (mark.k) {
       case 'error':
         return push({ k: 'error', t, what: mark.what, where: mark.where })
@@ -343,16 +425,16 @@ export const start_marks = Effect.fn('replay.marks.start')(function* (options: T
   }
 
   const chunk_url = () => {
-    const last = events.at(-1)?.t ?? now()
+    const last = Option.match(Arr.last(state.events), { onNone: now, onSome: (event) => event.t })
     const query = new URLSearchParams({
-      id: visit.id,
-      seq: String(visit.seq),
+      id: state.visit.id,
+      seq: String(state.visit.seq),
       d: String(Math.round(last)),
-      paths: paths.join(','),
-      s: JSON.stringify(summary_now()),
+      paths: state.paths.join(','),
+      ...Option.match(encode_summary(summary_now()), { onNone: () => ({}), onSome: (s) => ({ s }) }),
       f: MARKS_FORMAT,
     })
-    if (visit.seq === 0) {
+    if (state.visit.seq === 0) {
       const language = tags.language()
       if (language) query.set('lang', language)
       if (win.innerWidth && win.innerHeight) {
@@ -362,29 +444,32 @@ export const start_marks = Effect.fn('replay.marks.start')(function* (options: T
       Option.map(host_of(doc.referrer), (referrer) => {
         if (referrer.origin !== win.location.origin) query.set('ref', referrer.hostname)
       })
-      query.set('e', JSON.stringify(describe_client(win, visit.chattedBefore)))
+      Option.map(encode_client(describe_client(win, state.visit.chattedBefore)), (client) => query.set('e', client))
     }
-    visit = { ...visit, seq: visit.seq + 1 }
+    state.visit = { ...state.visit, seq: state.visit.seq + 1 }
     return `${marks_path(base)}?${query}`
   }
 
   const flush = (leaving: boolean) => {
-    if (events.length === 0) return save()
-    if (visit.seq >= MARKS_MAX_CHUNKS) return stop()
+    if (state.events.length === 0) return save()
+    if (state.visit.seq >= MARKS_MAX_CHUNKS) return stop()
     const url = chunk_url()
-    const json = JSON.stringify(events)
-    events = []
+    const events = state.events
+    state.events = []
     save()
-    run(send(tab, url, json, leaving))
+    // Started at once, so a closing page's beacon goes before the page does; on its own, outside the
+    // recording's Scope, so a chunk on its way goes on after `stop`.
+    run_scoped(Effect.forkDetach(send(tab, url, events, leaving), { startImmediately: true }))
   }
 
   /** The page they are on, as it opens or comes back from the back-forward cache. */
   const opened = () => {
     const path = tab.path()
-    if (paths.at(-1) !== path && paths.length < 50) paths.push(path.slice(0, 300))
+    if (state.paths.at(-1) !== path && state.paths.length < 50) state.paths.push(path.slice(0, 300))
     depth.pct = 0
     depth.marked = 0
-    if (visit.seq === 0 && events.length === 0 && tally.duration() === 0) push({ k: 'start', t: 0, format: MARKS_FORMAT })
+    if (state.visit.seq === 0 && state.events.length === 0 && state.tally.duration() === 0)
+      push({ k: 'start', t: 0, format: MARKS_FORMAT })
     push({
       k: 'page',
       t: now(),
@@ -398,26 +483,24 @@ export const start_marks = Effect.fn('replay.marks.start')(function* (options: T
     depth.pct = seen_pct()
   }
 
-  let pointer = { x: 0, y: 0, touch: false }
-  const send_pointer = throttle(tab.now, MOVE_MS, () =>
-    push({ k: pointer.touch ? 'touch' : 'move', t: now(), x: pointer.x, y: pointer.y }),
+  const send_pointer = throttle(tab.now, later, MOVE_MS, () =>
+    push({ k: state.pointer.touch ? 'touch' : 'move', t: now(), x: state.pointer.x, y: state.pointer.y }),
   )
   const on_pointer = (event: PointerEvent) => {
-    pointer = { x: Math.round(event.clientX), y: Math.round(event.clientY), touch: event.pointerType === 'touch' }
+    state.pointer = { x: Math.round(event.clientX), y: Math.round(event.clientY), touch: event.pointerType === 'touch' }
     send_pointer()
   }
-  const on_touch = (event: TouchEvent) => {
-    const touch = event.touches[0]
-    if (touch === undefined) return
-    pointer = { x: Math.round(touch.clientX), y: Math.round(touch.clientY), touch: true }
-    send_pointer()
-  }
-  const on_scroll = throttle(tab.now, SCROLL_MS, () => {
+  const on_touch = (event: TouchEvent) =>
+    Option.map(Option.fromNullishOr(event.touches[0]), (touch) => {
+      state.pointer = { x: Math.round(touch.clientX), y: Math.round(touch.clientY), touch: true }
+      send_pointer()
+    })
+  const on_scroll = throttle(tab.now, later, SCROLL_MS, () => {
     depth.pct = Math.max(depth.pct, seen_pct())
     push({ k: 'scroll', t: now(), x: Math.round(win.scrollX), y: Math.round(win.scrollY) })
   })
-  const on_key = throttle(tab.now, KEY_MS, () => push({ k: 'key', t: now() }))
-  const on_resize = throttle(tab.now, RESIZE_MS, () =>
+  const on_key = throttle(tab.now, later, KEY_MS, () => push({ k: 'key', t: now() }))
+  const on_resize = throttle(tab.now, later, RESIZE_MS, () =>
     push({ k: 'resize', t: now(), w: win.innerWidth, h: win.innerHeight, dh: doc.documentElement.scrollHeight }),
   )
 
@@ -428,19 +511,24 @@ export const start_marks = Effect.fn('replay.marks.start')(function* (options: T
     return words(control.getAttribute('aria-label') || spaced_text(control), 60)
   }
 
+  const chat = Option.fromNullishOr(blocks.chat)
+  /** Is it inside what the selector names? */
+  const inside = (target: Option.Option<Element>, selector: string) =>
+    Option.exists(target, (element) => Predicate.isNotNull(element.closest(selector)))
+
   // The product's chat, whose clicks come from inside its own root; links to other sites.
   const on_click = (event: MouseEvent) => {
-    const target = event.target instanceof Element ? event.target : null
-    if (blocks.chat !== null && target?.closest(blocks.chat.within)) return mark_chat()
+    const target = event.target instanceof Element ? Option.some(event.target) : Option.none<Element>()
+    if (Option.exists(chat, ({ within }) => inside(target, within))) return mark_chat()
     push({
       k: 'click',
       t: now(),
       x: Math.round(event.clientX),
       y: Math.round(event.clientY),
-      tag: (target?.tagName.toLowerCase() ?? '').slice(0, 20),
-      text: target ? clicked_text(target) : '',
+      tag: Option.match(target, { onNone: () => '', onSome: (element) => element.tagName.toLowerCase() }).slice(0, 20),
+      text: Option.match(target, { onNone: () => '', onSome: clicked_text }),
     })
-    const link = target?.closest('a[href]')
+    const link = Option.getOrNull(Option.flatMapNullishOr(target, (element) => element.closest('a[href]')))
     if (!(link instanceof HTMLAnchorElement) || link.origin === win.location.origin) return
     push({
       k: 'link',
@@ -451,127 +539,143 @@ export const start_marks = Effect.fn('replay.marks.start')(function* (options: T
   }
   // What they copied, unless it was out of a field, which is theirs, or out of what names nothing: the product's
   // marked parts and its chat (v0.3.2), where a reader's own words or details are shown outside any field.
-  const unnamed = blocks.chat === null ? `${FIELDS}, ${blocks.unnamed}` : `${FIELDS}, ${blocks.unnamed}, ${blocks.chat.within}`
-  const element_of = (node: Node | null | undefined): Element | null =>
-    node === null || node === undefined ? null : node instanceof Element ? node : node.parentElement
+  const unnamed = Option.match(chat, {
+    onNone: () => `${FIELDS}, ${blocks.unnamed}`,
+    onSome: ({ within }) => `${FIELDS}, ${blocks.unnamed}, ${within}`,
+  })
+  const element_of = (node: Node | null): Option.Option<Element> =>
+    Option.map(Option.fromNullishOr(node), (one) => (one instanceof Element ? Option.some(one) : Option.fromNullishOr(one.parentElement))).pipe(
+      Option.flatten,
+    )
   const on_copy = () => {
     const active = doc.activeElement
     const field = active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement
-    const selection = win.getSelection()
-    const kept_back = [selection?.anchorNode, selection?.focusNode].some((node) => {
-      const element = element_of(node)
-      return element !== null && element.closest(unnamed) !== null
-    })
-    const text = field || kept_back ? '' : words(selection?.toString(), 80)
+    const selection = Option.fromNullishOr(win.getSelection())
+    const kept_back = Option.exists(selection, (said) =>
+      [said.anchorNode, said.focusNode].some((node) => inside(element_of(node), unnamed)),
+    )
+    const text = field || kept_back ? '' : words(Option.getOrUndefined(Option.map(selection, String)), 80)
     push(text ? { k: 'copy', t: now(), text } : { k: 'copy', t: now() })
   }
   const on_visibility = () => {
     if (doc.visibilityState === 'hidden') {
-      mark_depth()
+      before_sending()
       push({ k: 'hidden', t: now() })
       flush(true)
     } else push({ k: 'visible', t: now() })
   }
   const on_page_hide = () => {
-    mark_depth()
+    before_sending()
     flush(true)
   }
   // Back from the back-forward cache: another page of the visit may have recorded since, so take up where it is.
   const on_page_show = (event: PageTransitionEvent) => {
     if (!event.persisted) return
-    const latest = read_visit()
-    if (latest === undefined || latest.id !== visit.id || latest.stopped) return stop()
-    visit = latest
-    tally = new_tally(latest.tally)
-    paths = [...latest.paths]
-    events = []
+    const latest = Option.filter(read_visit(), (visit) => visit.id === state.visit.id && !visit.stopped)
+    if (Option.isNone(latest)) return stop()
+    state.visit = latest.value
+    state.tally = new_tally(latest.value.tally)
+    state.paths = [...latest.value.paths]
+    state.events = []
     opened()
   }
 
-  const timer = setInterval(() => {
-    mark_depth()
-    check_wrote()
-    flush(false)
-  }, MARKS_FLUSH_MS)
-
-  const passive = { passive: true } as const
-  const unlisten: Array<() => void> = []
-  const listen = <K extends keyof WindowEventMap>(
-    type: K,
-    listener: (event: WindowEventMap[K]) => void,
-    options: AddEventListenerOptions = {},
-  ) => {
-    win.addEventListener(type, listener, options)
-    unlisten.push(() => win.removeEventListener(type, listener, options))
-  }
-  listen('pointermove', on_pointer, passive)
-  listen('pointerdown', on_pointer, passive)
-  listen('touchmove', on_touch, passive)
-  listen('scroll', on_scroll, passive)
-  listen('keydown', on_key, passive)
-  listen('resize', on_resize, passive)
-  listen('click', on_click, { capture: true, passive: true })
-  listen('copy', on_copy)
-  listen('pagehide', on_page_hide)
-  listen('pageshow', on_page_show)
-  doc.addEventListener('visibilitychange', on_visibility)
-  unlisten.push(() => doc.removeEventListener('visibilitychange', on_visibility))
-  const chat_opened = blocks.chat?.opened
-  if (chat_opened !== undefined) {
-    win.addEventListener(chat_opened, mark_chat)
-    unlisten.push(() => win.removeEventListener(chat_opened, mark_chat))
-  }
-
-  const unnamed_story = blocks.chat === null ? blocks.unnamed : `${blocks.unnamed}, ${blocks.chat.within}`
-  let collector: TStoryCollector | null = null
-
   /** At 30 minutes, or as many chunks as the Worker takes: the rest of the visit is not recorded. */
   const stop = () => {
-    if (!recording) return
+    if (!state.recording) return
     mark_depth()
-    collector?.stop()
-    recording = false
-    clearInterval(timer)
-    for (const off of unlisten.splice(0)) off()
-    visit = { ...visit, stopped: true }
+    state.recording = false
+    state.visit = { ...state.visit, stopped: true }
     // What was gathered goes; nothing after.
     flush(true)
     save()
+    // Its listeners, its beat, what waits and the story's collector, off: what comes after is not heard.
+    Deferred.doneUnsafe(stopping, Effect.void)
   }
+
+  const passive = { passive: true } as const
+  const unnamed_story = Option.match(chat, {
+    onNone: () => blocks.unnamed,
+    onSome: ({ within }) => `${blocks.unnamed}, ${within}`,
+  })
+  yield* in_scope(
+    Effect.gen(function* () {
+      yield* listen(win, 'pointermove', on_pointer, passive)
+      yield* listen(win, 'pointerdown', on_pointer, passive)
+      yield* listen(win, 'touchmove', on_touch, passive)
+      yield* listen(win, 'scroll', on_scroll, passive)
+      yield* listen(win, 'keydown', on_key, passive)
+      yield* listen(win, 'resize', on_resize, passive)
+      yield* listen(win, 'click', on_click, { capture: true, passive: true })
+      yield* listen(win, 'copy', on_copy)
+      yield* listen(win, 'pagehide', on_page_hide)
+      yield* listen(win, 'pageshow', on_page_show)
+      yield* listen(doc, 'visibilitychange', on_visibility)
+      if (Option.isSome(chat)) yield* listen(win, chat.value.opened, mark_chat)
+      // Every five seconds, what is gathered goes, what they did before it marked.
+      yield* Effect.sync(() => {
+        before_sending()
+        flush(false)
+      }).pipe(Effect.repeat(Schedule.spaced(MARKS_FLUSH_MS)), Effect.delay(MARKS_FLUSH_MS), Effect.forkScoped)
+    }),
+  )
 
   opened()
   // After the page's first events: what the page said and its load come after `start` and `page`.
   if (story.on)
-    collector = collect_story({
-      win,
-      now: tab.now,
-      path: tab.path,
-      own: [marks_path(base)],
-      unnamed: unnamed_story,
-      cut: story.cut,
-      rage: false,
-      emit: story_mark,
-    })
+    yield* in_scope(
+      Effect.acquireRelease(
+        Effect.sync(() =>
+          collect_story({
+            win,
+            now: tab.now,
+            path: tab.path,
+            own: [marks_path(base)],
+            unnamed: unnamed_story,
+            cut: story.cut,
+            rage: false,
+            emit: story_mark,
+          }),
+        ),
+        (collector) => Effect.sync(collector.stop),
+      ),
+    )
   return {
-    id: () => visit.id,
-    pending: () => events.length,
+    id: () => state.visit.id,
+    pending: () => state.events.length,
     flush,
     stop,
   } satisfies TMarksRecording
 })
 
+/** The browser's next moment to spare: an idle callback where there is one, a short wait where not. */
+const idle_moment: Effect.Effect<void> = Effect.suspend(() =>
+  Predicate.hasProperty(globalThis, 'requestIdleCallback')
+    ? Effect.callback<void>((resume) => {
+        const handle = requestIdleCallback(() => resume(Effect.void), { timeout: IDLE_MS })
+        return Effect.sync(() => cancelIdleCallback(handle))
+      })
+    : Effect.sleep(IDLE_FALLBACK_MS),
+)
+
+/** The window's `load`, once: heard, and the listener taken off. */
+const loaded = Effect.fnUntraced(function* (win: Window) {
+  const heard = yield* Deferred.make<void>()
+  yield* listen(win, 'load', () => Deferred.doneUnsafe(heard, Effect.void))
+  yield* Deferred.await(heard)
+}, Effect.scoped)
+
 /** Once the page has loaded and the browser has a moment. */
-export const page_idle: Effect.Effect<void> = Effect.callback<void>((resume) => {
-  const go = () => resume(Effect.void)
-  const when_idle = () =>
-    typeof requestIdleCallback === 'function' ? requestIdleCallback(go, { timeout: 3000 }) : setTimeout(go, 200)
-  if (document.readyState === 'complete') when_idle()
-  else addEventListener('load', when_idle, { once: true })
-})
+export const page_idle: Effect.Effect<void> = Effect.suspend(() =>
+  document.readyState === 'complete' ? idle_moment : loaded(window).pipe(Effect.andThen(idle_moment)),
+)
 
 /**
  * Record this page, once it is idle: what a product's client calls after its
  * gate let the tab record (`effect-session-replay/gate`), with its seams and its
  * `HttpClient` provided.
  */
-export const record_marks = (options: TMarksOptions = {}) => page_idle.pipe(Effect.andThen(start_marks(options)))
+export const record_marks = Effect.fn('replay.marks.record')(function* (options: TMarksOptions = {}) {
+  yield* page_idle
+  return yield* start_marks(options)
+})
