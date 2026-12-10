@@ -1,0 +1,461 @@
+/**
+ * The server's Effect side: the bucket as a service (`ReplayObjects`) and its
+ * Promise shape, the stores over it, health, the SQL objects, and what the
+ * door reads off a request. Time is the TestClock's.
+ */
+import { SqliteClient } from '@effect/sql-sqlite-node'
+import { assert, describe, it, layer } from '@effect/vitest'
+import * as Effect from 'effect/Effect'
+import * as Layer from 'effect/Layer'
+import * as Option from 'effect/Option'
+import * as Schema from 'effect/Schema'
+import * as Stream from 'effect/Stream'
+import { HttpServerRequest } from 'effect/http'
+import { TestClock } from 'effect/testing'
+
+import { browser_of, device_of, os_of, replay_name, type TReplayHead } from '../src/domain/shape'
+import { ReplayStorage, type TReplayBucket } from '../src/seams'
+import {
+  BlobBytes,
+  BucketListing,
+  BucketPage,
+  CfSaid,
+  ChunkComing,
+  DELETE_MOST,
+  DrawnMeta,
+  ErrorBucket,
+  MetaText,
+  ReplayMigration,
+  REPLAY_MIGRATIONS,
+  ReplayObjects,
+  Replays,
+  base64_of,
+  bucket_of_layer,
+  bucket_over,
+  cf_of,
+  count_drawn,
+  delete_all,
+  drawn_key,
+  gzipped,
+  heard_at,
+  id_in,
+  keep_drawn,
+  keys_under,
+  listed,
+  migrate,
+  objects_of,
+  objects_under,
+  prefixed,
+  row_of,
+  sql_objects,
+  sql_objects_layer,
+  stored_head,
+  sweep_drawn,
+  unanswered,
+  where_of,
+  where_said,
+  type TReplayObjects,
+} from '../src/server'
+import { MarksChunks, MarksStore, same_origin } from '../src/server-marks'
+import { Kept, memory_bucket, memory_objects } from '../src/testing/bucket'
+
+const ID = 'a'.repeat(32)
+const bytes = (...values: ReadonlyArray<number>) => new Uint8Array(values).buffer
+const seen = (buffer: ArrayBuffer) => [...new Uint8Array(buffer)]
+
+const HEAD: Omit<TReplayHead, 'tags'> & { readonly chunks: number; readonly country: string; readonly device: 'phone'; readonly browser: string } = {
+  started: 1_000,
+  last: 2_000,
+  pages: ['/'],
+  opened: 1,
+  events: 1,
+  bytes: 4,
+  width: 390,
+  height: 844,
+  signed_in: false,
+  referrer: '',
+  chunks: 1,
+  country: '',
+  device: 'phone',
+  browser: '',
+}
+
+/** A bucket every call of which rejects. */
+const broken: TReplayBucket = {
+  put: () => Promise.reject(new Error('down')),
+  get: () => Promise.reject(new Error('down')),
+  list: () => Promise.reject(new Error('down')),
+  delete: () => Promise.reject(new Error('down')),
+}
+
+describe('ReplayObjects', () => {
+  it.effect('over a bucket in hand: keeps, reads, lists and deletes', () =>
+    Effect.gen(function* () {
+      const objects = yield* ReplayObjects.pipe(Effect.provide(ReplayObjects.layerFrom(memory_bucket())))
+      yield* objects.put('k/1', bytes(1, 2), { at: '5' })
+      yield* objects.put('k/2', null)
+      assert.deepStrictEqual(Option.map(yield* objects.get('k/1'), seen), Option.some([1, 2]))
+      assert.isTrue(Option.isNone(yield* objects.get('none')))
+      const page = yield* objects.list({ prefix: 'k/', include: ['customMetadata'] })
+      assert.deepStrictEqual(page.objects, [{ key: 'k/1', customMetadata: { at: '5' } }, { key: 'k/2', customMetadata: undefined }])
+      yield* objects.delete(['k/1'])
+      assert.deepStrictEqual(yield* keys_under(objects, ''), ['k/2'])
+    }),
+  )
+
+  it.effect('over the product\'s ReplayStorage', () =>
+    Effect.gen(function* () {
+      const bucket = memory_bucket()
+      const objects = yield* ReplayObjects.pipe(
+        Effect.provide(ReplayObjects.layer.pipe(Layer.provide(ReplayStorage.layer(bucket)))),
+      )
+      yield* objects.put('x', bytes(7))
+      assert.deepStrictEqual(Object.keys(bucket.objects), ['x'])
+    }),
+  )
+
+  it.effect('a bucket that does not answer is an ErrorBucket, by call and key', () =>
+    Effect.gen(function* () {
+      const objects = objects_of(broken)
+      const error = yield* Effect.flip(objects.put('k', null))
+      assert.instanceOf(error, ErrorBucket)
+      assert.deepStrictEqual([error.call, error.key], ['put', 'k'])
+      assert.strictEqual((yield* Effect.flip(objects.get('g'))).call, 'get')
+      assert.strictEqual((yield* Effect.flip(objects.list({ prefix: 'p' }))).key, 'p')
+      assert.strictEqual((yield* Effect.flip(objects.delete(['d', 'e']))).call, 'delete')
+    }),
+  )
+
+  it.effect('objects_under keeps every key under a prefix, and lists them without it', () =>
+    Effect.gen(function* () {
+      const bucket = memory_bucket()
+      const under = objects_under(objects_of(bucket), 'probe/')
+      yield* under.put('heads/x', null, { head: 'h' })
+      assert.deepStrictEqual(Object.keys(bucket.objects), ['probe/heads/x'])
+      assert.deepStrictEqual((yield* under.list({ prefix: 'heads/', include: ['customMetadata'] })).objects, [
+        { key: 'heads/x', customMetadata: { head: 'h' } },
+      ])
+      yield* under.delete(['heads/x'])
+      assert.deepStrictEqual(Object.keys(bucket.objects), [])
+    }),
+  )
+
+  it.effect('listed walks every page, as the bucket hands them over', () =>
+    Effect.gen(function* () {
+      const objects = memory_objects({}, 2)
+      yield* Effect.forEach(['a', 'b', 'c', 'd', 'e'], (key) => objects.put(key, null), { discard: true })
+      assert.strictEqual(yield* Stream.runCount(listed(objects, { prefix: '' })), 5)
+      assert.deepStrictEqual(yield* keys_under(objects, ''), ['a', 'b', 'c', 'd', 'e'])
+    }),
+  )
+
+  it.effect('delete_all deletes a thousand keys a call, R2\'s ceiling', () =>
+    Effect.gen(function* () {
+      const calls: Array<number> = []
+      const counting: TReplayObjects = {
+        ...memory_objects({}),
+        delete: (keys) => Effect.sync(() => void calls.push(keys.length)),
+      }
+      yield* delete_all(counting, Array.from({ length: DELETE_MOST * 2 + 1 }, (_, at) => `k${at}`))
+      assert.deepStrictEqual(calls, [1000, 1000, 1])
+      yield* delete_all(counting, [])
+      assert.lengthOf(calls, 3)
+    }),
+  )
+
+  it('its listing and page are Schemas', () => {
+    assert.deepStrictEqual(Schema.decodeUnknownSync(BucketListing)({ prefix: 'p', limit: 2 }), { prefix: 'p', limit: 2 })
+    assert.throws(() => Schema.decodeUnknownSync(BucketListing)({ prefix: 'p', include: ['other'] }))
+    assert.deepStrictEqual(Schema.decodeUnknownSync(BucketPage)({ objects: [{ key: 'k' }], truncated: false }), {
+      objects: [{ key: 'k' }],
+      truncated: false,
+    })
+  })
+})
+
+describe('bucket_over and bucket_of_layer', () => {
+  it.effect('are R2-shaped: null for nothing, bytes read later, a key or keys deleted', () =>
+    Effect.gen(function* () {
+      const kept = {}
+      const bucket = bucket_of_layer(Layer.succeed(ReplayObjects, memory_objects(kept)))
+      yield* Effect.promise(() => bucket.put('a', bytes(3), { customMetadata: { m: '1' } }))
+      yield* Effect.promise(() => bucket.put('b', null))
+      const got = yield* Effect.promise(() => bucket.get('a'))
+      assert.deepStrictEqual(seen(yield* Effect.promise(() => got!.arrayBuffer())), [3])
+      assert.isNull(yield* Effect.promise(() => bucket.get('none')))
+      assert.deepStrictEqual(
+        (yield* Effect.promise(() => bucket.list({ prefix: '', include: ['customMetadata'] }))).objects,
+        [{ key: 'a', customMetadata: { m: '1' } }, { key: 'b', customMetadata: undefined }],
+      )
+      yield* Effect.promise(() => bucket.delete('a'))
+      yield* Effect.promise(() => bucket.delete(['b']))
+      assert.deepStrictEqual(Object.keys(kept), [])
+    }),
+  )
+
+  it.effect('rejects with the ErrorBucket the call failed with', () =>
+    Effect.gen(function* () {
+      const bucket = bucket_over((use) => Effect.runPromise(use(objects_of(broken))))
+      const error = yield* Effect.promise(() => bucket.put('k', null).then(() => undefined, (cause: unknown) => cause))
+      assert.instanceOf(error, ErrorBucket)
+    }),
+  )
+})
+
+describe('memory_objects', () => {
+  it.effect('pages by `page`, never more than asked, with a cursor while there is more', () =>
+    Effect.gen(function* () {
+      const kept = {}
+      const objects = memory_objects(kept, 2)
+      yield* Effect.forEach(['c', 'a', 'b'], (key) => objects.put(key, bytes(1)), { discard: true })
+      assert.deepStrictEqual(yield* objects.list({ prefix: '' }), {
+        objects: [{ key: 'a', customMetadata: undefined }, { key: 'b', customMetadata: undefined }],
+        truncated: true,
+        cursor: '2',
+      })
+      assert.deepStrictEqual(yield* objects.list({ prefix: '', cursor: '2' }), {
+        objects: [{ key: 'c', customMetadata: undefined }],
+        truncated: false,
+      })
+      assert.lengthOf((yield* objects.list({ prefix: '', limit: 1 })).objects, 1)
+      assert.isTrue(Schema.is(Kept)(Reflect.get(kept, 'a')))
+    }),
+  )
+})
+
+describe('health', () => {
+  const report = { player: 'web', problem: 'no-page' } as const
+
+  it('keys a report by visit, player and problem; reads its time, none as 0', () => {
+    assert.strictEqual(drawn_key('v', report), 'drawn/v/web/no-page')
+    assert.deepStrictEqual(Schema.encodeSync(DrawnMeta)({ at: 5 }), { at: '5' })
+    assert.strictEqual(heard_at({ key: 'k', customMetadata: { at: '42' } }), 42)
+    assert.strictEqual(heard_at({ key: 'k' }), 0)
+    assert.strictEqual(base64_of(new Uint8Array([1, 2, 3])), 'AQID')
+  })
+
+  it.effect('keeps a report at the clock\'s now, counts since, and sweeps before', () =>
+    Effect.gen(function* () {
+      const objects = memory_objects({})
+      yield* TestClock.setTime(5_000)
+      yield* keep_drawn(objects, 'v1', report)
+      yield* TestClock.setTime(9_000)
+      yield* keep_drawn(objects, 'v2', report)
+      assert.strictEqual(yield* count_drawn(objects, 5_000), 2)
+      assert.strictEqual(yield* count_drawn(objects, 5_001), 1)
+      assert.strictEqual(yield* sweep_drawn(objects, 9_000), 1)
+      assert.deepStrictEqual(yield* keys_under(objects, ''), ['drawn/v2/web/no-page'])
+    }),
+  )
+
+  it.effect('prefixed is the same bucket, every key under a prefix', () =>
+    Effect.gen(function* () {
+      const bucket = memory_bucket()
+      const probes = prefixed(bucket, 'probe/')
+      yield* Effect.promise(() => probes.put('x', bytes(1)))
+      assert.deepStrictEqual(Object.keys(bucket.objects), ['probe/x'])
+      assert.deepStrictEqual((yield* Effect.promise(() => probes.list({ prefix: '' }))).objects.map((object) => object.key), ['x'])
+    }),
+  )
+})
+
+describe('Replays', () => {
+  const name = replay_name(HEAD.started, ID)
+
+  it('reads a visit\'s id off its name, branded; a row off its head', () => {
+    assert.deepStrictEqual(id_in(name), Option.some(ID))
+    assert.isTrue(Option.isNone(id_in('not-a-name')))
+    assert.isTrue(Option.isNone(row_of(`heads/${name}`, { head: '{' })))
+    assert.isTrue(Option.isNone(row_of('heads/nope', undefined)))
+  })
+
+  it.effect('keeps, lists, opens, reads and forgets a replay', () =>
+    Effect.gen(function* () {
+      const replays = yield* Replays
+      yield* replays.put({ name, seq: 0, body: bytes(1), head: HEAD })
+      yield* replays.put({ name, seq: 1, body: bytes(2), head: { ...HEAD, chunks: 2 } })
+      const page = yield* replays.list(null)
+      assert.deepStrictEqual(page.replays.map((row) => [row.name, row.chunks]), [[name, 2]])
+      assert.isNull(page.cursor)
+      assert.deepStrictEqual((yield* replays.open(name)).chunks, [0, 1])
+      assert.deepStrictEqual(seen(yield* replays.chunk(name, 1)), [2])
+      assert.strictEqual((yield* Effect.flip(replays.chunk(name, 9))).reason, 'not_found')
+      yield* replays.forget(name)
+      assert.strictEqual((yield* Effect.flip(replays.open(name))).reason, 'not_found')
+    }).pipe(Effect.provide(Replays.layerTest())),
+  )
+
+  it.effect('a name that is not one names nothing; a bucket that fails is `store`', () =>
+    Effect.gen(function* () {
+      const replays = yield* Replays
+      assert.strictEqual((yield* Effect.flip(replays.forget('nope'))).reason, 'not_found')
+      assert.strictEqual((yield* Effect.flip(replays.drawn('nope', { player: 'web', problem: 'blank' }))).reason, 'not_found')
+      const down = yield* Replays.pipe(Effect.provide(Replays.layerFrom(broken)))
+      assert.strictEqual((yield* Effect.flip(down.list(null))).reason, 'store')
+      assert.strictEqual((yield* Effect.flip(unanswered(new ErrorBucket({ call: 'get', key: 'k', cause: null })))).reason, 'store')
+    }).pipe(Effect.provide(Replays.layerTest())),
+  )
+
+  it.effect('a page holds `size` rows, with a cursor to the next', () =>
+    Effect.gen(function* () {
+      const replays = yield* Replays
+      yield* Effect.forEach(
+        ['1', '2', '3'],
+        (digit) => replays.put({ name: replay_name(HEAD.started + Number(digit), digit.repeat(32)), seq: 0, body: bytes(1), head: HEAD }),
+        { discard: true },
+      )
+      const first = yield* replays.list(null, 2)
+      assert.lengthOf(first.replays, 2)
+      assert.isNotNull(first.cursor)
+      const second = yield* replays.list(first.cursor, 2)
+      assert.lengthOf(second.replays, 1)
+      assert.isNull(second.cursor)
+    }).pipe(Effect.provide(Replays.layerTest())),
+  )
+
+  it.effect('sweeps what ended before, with the probe\'s leftovers and the reports', () =>
+    Effect.gen(function* () {
+      const bucket = memory_bucket()
+      const replays = yield* Replays.pipe(Effect.provide(Replays.layerFrom(bucket)))
+      yield* replays.put({ name, seq: 0, body: bytes(1), head: HEAD })
+      yield* replays.probe.put({ name, seq: 0, body: bytes(1), head: HEAD })
+      yield* replays.drawn(name, { player: 'web', problem: 'blank' })
+      assert.strictEqual(yield* replays.undrawn(0), 1)
+      assert.strictEqual(yield* replays.sweep(HEAD.last), 0 + 0 + 1)
+      assert.strictEqual(yield* replays.sweep(HEAD.last + 1), 2)
+      assert.deepStrictEqual(Object.keys(bucket.objects), [])
+    }),
+  )
+})
+
+describe('MarksStore', () => {
+  const id = '11111111-1111-4111-8111-111111111111'
+
+  it.effect('keeps chunks with their format, opens them in order, and forgets them', () =>
+    Effect.gen(function* () {
+      const store = yield* MarksStore
+      yield* store.put({ id, seq: 1, body: bytes(2), format: 'tt1' })
+      yield* store.put({ id, seq: 0, body: bytes(1), format: undefined })
+      assert.deepStrictEqual(yield* store.open(id), { seqs: [0, 1], format: 'tt1' })
+      assert.deepStrictEqual(seen(yield* store.chunk(id, 0)), [1])
+      assert.strictEqual((yield* Effect.flip(store.chunk(id, 5))).reason, 'not_found')
+      assert.strictEqual(yield* store.forget(id), 2)
+      assert.deepStrictEqual(yield* store.open(id), { seqs: [], format: 'rrweb' })
+      assert.strictEqual((yield* Effect.flip(store.probe.take(id))).reason, 'not_found')
+      assert.isTrue(Schema.is(MarksChunks)({ seqs: [0], format: 'tt1' }))
+    }).pipe(Effect.provide(MarksStore.layerTest())),
+  )
+
+  it.effect('over the product\'s ReplayStorage, a report at the clock\'s now', () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(100)
+      const store = yield* MarksStore.pipe(
+        Effect.provide(MarksStore.layer.pipe(Layer.provide(ReplayStorage.layer(memory_bucket())))),
+      )
+      yield* store.drawn(id, { player: 'marks', problem: 'no-marks' })
+      assert.strictEqual(yield* store.undrawn(100), 1)
+      assert.strictEqual(yield* store.undrawn(101), 0)
+    }),
+  )
+})
+
+describe('SQL objects', () => {
+  const database = Layer.effectDiscard(migrate()).pipe(Layer.provideMerge(SqliteClient.layer({ filename: ':memory:' })))
+
+  layer(sql_objects_layer.pipe(Layer.provideMerge(database)))((it) => {
+    it.effect('keep, read, list by range and page, delete more than one statement names', () =>
+      Effect.gen(function* () {
+        const objects = yield* ReplayObjects
+        yield* objects.put('a/1', bytes(1, 2), { head: 'h' })
+        yield* objects.put('a/2', null)
+        yield* objects.put('b/1', bytes(3))
+        assert.deepStrictEqual(Option.map(yield* objects.get('a/1'), seen), Option.some([1, 2]))
+        assert.isTrue(Option.isNone(yield* objects.get('a/2')))
+        const first = yield* objects.list({ prefix: 'a/', limit: 1, include: ['customMetadata'] })
+        assert.deepStrictEqual(first, { objects: [{ key: 'a/1', customMetadata: { head: 'h' } }], truncated: true, cursor: 'a/1' })
+        const second = yield* objects.list({ prefix: 'a/', cursor: 'a/1' })
+        assert.deepStrictEqual(second, { objects: [{ key: 'a/2', customMetadata: undefined }], truncated: false })
+        const many = Array.from({ length: 200 }, (_, at) => `m/${String(at).padStart(3, '0')}`)
+        yield* Effect.forEach(many, (key) => objects.put(key, null), { discard: true })
+        assert.lengthOf(yield* keys_under(objects, 'm/'), 200)
+        yield* objects.delete(many)
+        assert.deepStrictEqual(yield* keys_under(objects, ''), ['a/1', 'a/2', 'b/1'])
+      }),
+    )
+
+    it.effect('sql_objects is the same over the client in hand', () =>
+      Effect.gen(function* () {
+        const objects = yield* sql_objects()
+        yield* objects.put('z', bytes(9))
+        assert.deepStrictEqual(Option.map(yield* objects.get('z'), seen), Option.some([9]))
+      }),
+    )
+  })
+
+  it('reads a blob however a driver hands it back, and metadata that is not JSON of strings as none', () => {
+    const decode = Schema.decodeUnknownSync(BlobBytes)
+    assert.deepStrictEqual(seen(decode(bytes(1, 2))), [1, 2])
+    assert.deepStrictEqual(seen(decode(new Uint8Array([0, 5, 6]).subarray(1))), [5, 6])
+    assert.deepStrictEqual(seen(decode([7, 8])), [7, 8])
+    assert.throws(() => decode('text'))
+    const meta = Schema.decodeUnknownSync(MetaText)
+    assert.deepStrictEqual(meta('{"head":"x"}'), { head: 'x' })
+    assert.isNull(meta('{nope'))
+    assert.isNull(meta('{"n":1}'))
+    assert.isNull(meta(null))
+    assert.isTrue(REPLAY_MIGRATIONS.every(Schema.is(ReplayMigration)))
+  })
+})
+
+describe('the door', () => {
+  const agent = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1'
+  const plain = { device: device_of(agent), browser: browser_of(agent), os: os_of(agent) }
+
+  it('keeps of Cloudflare\'s word only what is what its name says', () => {
+    const said = { country: 'NO', city: ' Oslo ', region: 'Oslo', continent: 'EU', asOrganization: 'Telenor', asn: 2119, colo: 'OSL', clientTcpRtt: 12, postalCode: '0150' }
+    const where = { ...plain, country: 'NO', city: 'Oslo', region: 'Oslo', continent: 'EU', network: 'Telenor', asn: 2119, colo: 'OSL', rtt_ms: 12 }
+    assert.deepStrictEqual(where_of(said, agent), where)
+    assert.deepStrictEqual(where_said(Schema.decodeUnknownSync(CfSaid)(said), agent), where)
+    assert.deepStrictEqual(where_of({ city: 3, asn: 0.5, clientTcpRtt: 0, continent: 'europe', colo: 'osl' }, agent), { ...plain, country: '' })
+    assert.deepStrictEqual(where_of(undefined, agent), { ...plain, country: '' })
+  })
+
+  it('reads `cf` off the request the platform handed over, and nothing where there is none', () => {
+    const web = new Request('https://example.com/')
+    Object.defineProperty(web, 'cf', { value: { country: 'TH', asn: 'x' } })
+    assert.deepStrictEqual(cf_of(HttpServerRequest.fromWeb(web)), { country: 'TH' })
+    assert.deepStrictEqual(cf_of(HttpServerRequest.fromWeb(new Request('https://example.com/'))), {})
+  })
+
+  it('keeps only the tags the product says to keep', () => {
+    const head = { ...HEAD, tags: { user: 'ada', plan: 'pro' } }
+    const keep_user = { stored: (tags: Readonly<Record<string, string>>) => (tags['user'] === undefined ? {} : { user: tags['user'] }) }
+    assert.deepStrictEqual(stored_head(head, { ...keep_user, coming: () => Effect.succeed('keep'), kept: () => Effect.void, forgotten: () => Effect.void }).tags, { user: 'ada' })
+    const none = stored_head(head, { stored: () => ({}), coming: () => Effect.succeed('keep'), kept: () => Effect.void, forgotten: () => Effect.void })
+    assert.notProperty(none, 'tags')
+  })
+
+  it.effect('gzips a chunk that came plain, and keeps one that came gzipped', () =>
+    Effect.gen(function* () {
+      const plain_chunk = new TextEncoder().encode('[{"t":0}]')
+      const zipped = new Uint8Array(yield* gzipped(plain_chunk))
+      assert.deepStrictEqual([zipped[0], zipped[1]], [0x1f, 0x8b])
+      assert.deepStrictEqual(seen(yield* gzipped(zipped)), [...zipped])
+    }),
+  )
+
+  it('a marks chunk is the product\'s own page\'s: Sec-Fetch-Site, or the Origin with none', () => {
+    const url = new URL('https://example.com/replays')
+    const request = (headers: Record<string, string>) => HttpServerRequest.fromWeb(new Request(url, { method: 'POST', headers }))
+    assert.isTrue(same_origin(request({ 'sec-fetch-site': 'same-origin' }), url))
+    assert.isFalse(same_origin(request({ 'sec-fetch-site': 'cross-site', origin: url.origin }), url))
+    assert.isTrue(same_origin(request({ origin: url.origin }), url))
+    assert.isFalse(same_origin(request({}), url))
+  })
+
+  it('the seams\' data are Schemas', () => {
+    const chunk = { id: ID, name: 'n', seq: 0, head: HEAD, where: { country: '', device: 'phone', browser: '' }, agent, bytes: 3 }
+    assert.isTrue(Schema.is(ChunkComing)(chunk))
+    assert.isFalse(Schema.is(ChunkComing)({ ...chunk, seq: 0.5 }))
+  })
+})
