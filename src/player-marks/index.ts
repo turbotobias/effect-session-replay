@@ -14,18 +14,35 @@
  * here for what it says the reader did (`rrweb_visit_of`); drawing its pages
  * is the DOM player's.
  *
- * Total and synchronous, so plain functions (R1).
+ * Total and synchronous, so plain functions (R1), over Schemas' types: what it
+ * makes of a visit (`MarksVisit`, `MarksStage`, `MarksFrame`) is a Schema, as the
+ * events are (`../marks`).
  *
  * @see ../marks — the events and the tally
  */
+import * as Arr from 'effect/Array'
 import * as Option from 'effect/Option'
+import * as Schema from 'effect/Schema'
 
-import { events_of, type TMarkEvent, type TMarkOf } from '../marks/format'
-import { new_tally, rrweb_time, tally_rrweb, type TMarksMoment, type TMarksPage } from '../marks/tally'
-import type { TMarksSummary } from '../marks/visit'
+import {
+  ClickMark,
+  HiddenMark,
+  MarkEvent,
+  MoveMark,
+  PageMark,
+  ResizeMark,
+  ScrollMark,
+  TouchMark,
+  VisibleMark,
+  events_of,
+  type TMarkEvent,
+  type TMarkOf,
+} from '../marks/format'
+import { MarksMoment, MarksPage, new_tally, rrweb_time, tally_rrweb, type TMarksMoment, type TMarksPage } from '../marks/tally'
+import { MarksSummary, type TMarksSummary } from '../marks/visit'
 import { page_problem, type TDrawnDocument, type TReplayProblem } from '../domain/drawn'
 import { MARKS_WORDS_EN, type TMarksWords } from '../seams'
-import { RAGE_MS, RAGE_PX, RAGE_TAPS, type TStoryMark } from '../story/mark'
+import { RAGE_MS, RAGE_PX, RAGE_TAPS } from '../story/mark'
 import { story_moments, type TStoryMoment } from '../story/model'
 
 export { page_problem, REPLAY_PROBLEMS, type TDrawnDocument, type TDrawnReport, type TReplayProblem } from '../domain/drawn'
@@ -46,52 +63,48 @@ export const TOUCH_MS = 600
 const RIPPLE_SPAN_MS = 1000
 
 /** What a recording says the reader did, counted from all of it. */
-export type TMarksVisit = {
-  readonly events: ReadonlyArray<TMarkEvent>
-  readonly summary: TMarksSummary
-  readonly pages: ReadonlyArray<TMarksPage>
-  readonly moments: ReadonlyArray<TMarksMoment>
-}
+export const MarksVisit = Schema.Struct({
+  events: Schema.Array(MarkEvent),
+  summary: MarksSummary,
+  pages: Schema.Array(MarksPage),
+  moments: Schema.Array(MarksMoment),
+})
+export type TMarksVisit = typeof MarksVisit.Type
+
+/** What an rrweb recording says the reader did: its events as rrweb wrote them, counted as a marks visit's. */
+export const RrwebVisit = Schema.Struct({ ...MarksVisit.fields, events: Schema.Array(Schema.Unknown) })
+export type TRrwebVisit = typeof RrwebVisit.Type
 
 /** A visit's chunks, each as its JSON read (an array of events), as one visit: every event in time's order, counted. */
+// effect-allow(no-unknown): the input a Schema decodes (`MarkEvent`, by `events_of`): each chunk as its JSON read
 export const marks_visit_of = (chunks: ReadonlyArray<unknown>): TMarksVisit => {
   const events = chunks.flatMap(events_of).toSorted((a, b) => a.t - b.t)
   const tally = new_tally()
-  for (const event of events) tally.add(event)
+  events.forEach(tally.add)
   return { events, summary: tally.summary(), pages: tally.pages(), moments: tally.moments() }
 }
 
 /** An rrweb visit's chunks, each an array of rrweb's events, as one: every event in time's order, and what it says they did. */
-export const rrweb_visit_of = (
-  chunks: ReadonlyArray<unknown>,
-): Omit<TMarksVisit, 'events'> & { readonly events: ReadonlyArray<unknown> } => {
-  const events = chunks
-    .flatMap((chunk): ReadonlyArray<unknown> => (Array.isArray(chunk) ? chunk : []))
-    .toSorted((a, b) => rrweb_time(a) - rrweb_time(b))
+// effect-allow(no-unknown): the input a Schema decodes (`RrwebEvent`, by `tally_rrweb`): each chunk as its JSON read
+export const rrweb_visit_of = (chunks: ReadonlyArray<unknown>): TRrwebVisit => {
+  const events = Arr.flatMap(chunks, (chunk) => (Arr.isArray(chunk) ? chunk : [])).toSorted((a, b) => rrweb_time(a) - rrweb_time(b))
   const tally = tally_rrweb(events)
   return { events, summary: tally.summary(), pages: tally.pages(), moments: tally.moments() }
 }
 
-/** The index of the last time at or before `t`, or -1. */
-export const last_at = (times: ReadonlyArray<number>, t: number): number => {
-  let low = 0
-  let high = times.length - 1
-  let found = -1
-  while (low <= high) {
-    const middle = (low + high) >> 1
-    if ((times[middle] ?? Infinity) <= t) {
-      found = middle
-      low = middle + 1
-    } else high = middle - 1
-  }
-  return found
+/** The index of the last time at or before `t`, or -1: halving `low`…`high`, the last found so far `found`. */
+const search = (times: ReadonlyArray<number>, t: number, low: number, high: number, found: number): number => {
+  if (low > high) return found
+  const middle = (low + high) >> 1
+  return (times[middle] ?? Infinity) <= t ? search(times, t, middle + 1, high, middle) : search(times, t, low, middle - 1, found)
 }
 
+/** The index of the last time at or before `t`, or -1. */
+export const last_at = (times: ReadonlyArray<number>, t: number): number => search(times, t, 0, times.length - 1, -1)
+
 /** Events of some kinds, in order, with their times beside them for finding a moment quickly. */
-export type TTrack<K extends TMarkEvent['k']> = {
-  readonly events: ReadonlyArray<TMarkOf<K>>
-  readonly times: ReadonlyArray<number>
-}
+const Track = <S extends Schema.Top>(events: S) => Schema.Struct({ events: Schema.Array(events), times: Schema.Array(Schema.Number) })
+export type TTrack<K extends TMarkEvent['k']> = ReturnType<typeof Track<Schema.Codec<TMarkOf<K>>>>['Type']
 
 const track = <K extends TMarkEvent['k']>(events: ReadonlyArray<TMarkEvent>, kinds: ReadonlyArray<K>): TTrack<K> => {
   const list = events.filter((event): event is TMarkOf<K> => kinds.some((kind) => kind === event.k))
@@ -99,16 +112,17 @@ const track = <K extends TMarkEvent['k']>(events: ReadonlyArray<TMarkEvent>, kin
 }
 
 /** A visit laid out to be played: each kind of event on its own track, and how long it lasts. */
-export type TMarksStage = {
-  readonly pages: TTrack<'page'>
-  readonly views: TTrack<'page' | 'resize'>
-  readonly scrolls: TTrack<'scroll'>
-  readonly pointers: TTrack<'move' | 'touch' | 'click'>
-  readonly clicks: TTrack<'click'>
-  readonly shown: TTrack<'hidden' | 'visible'>
-  readonly times: ReadonlyArray<number>
-  readonly duration: number
-}
+export const MarksStage = Schema.Struct({
+  pages: Track(PageMark),
+  views: Track(Schema.Union([PageMark, ResizeMark])),
+  scrolls: Track(ScrollMark),
+  pointers: Track(Schema.Union([MoveMark, TouchMark, ClickMark])),
+  clicks: Track(ClickMark),
+  shown: Track(Schema.Union([HiddenMark, VisibleMark])),
+  times: Schema.Array(Schema.Number),
+  duration: Schema.Number,
+})
+export type TMarksStage = typeof MarksStage.Type
 
 /** The stage of a visit's events, in order; `duration` is what the product kept, when longer than the last event. */
 export const stage_of = (events: ReadonlyArray<TMarkEvent>, duration = 0): TMarksStage => ({
@@ -122,67 +136,62 @@ export const stage_of = (events: ReadonlyArray<TMarkEvent>, duration = 0): TMark
   duration: Math.max(events.at(-1)?.t ?? 0, duration),
 })
 
+const Place = Schema.Struct({ x: Schema.Number, y: Schema.Number })
+
 /** What to draw at a moment. */
-export type TMarksFrame = {
+export const MarksFrame = Schema.Struct({
   /** The page they were on, and which of the visit's it was (to load it only when it changes); none before the first. */
-  readonly page: TMarkOf<'page'> | undefined
-  readonly page_index: number
+  page: Schema.UndefinedOr(PageMark),
+  page_index: Schema.Number,
   /** Their window's size, as the page opened or it was last resized. */
-  readonly view: { readonly w: number; readonly h: number } | undefined
+  view: Schema.UndefinedOr(Schema.Struct({ w: Schema.Number, h: Schema.Number })),
   /** How far the page was scrolled: none on this page yet is the top. */
-  readonly scroll: { readonly x: number; readonly y: number }
+  scroll: Place,
   /** Where the pointer was, in their window's pixels; `touch` a finger, `pressing` while it shows. None before it moved. */
-  readonly pointer:
-    | { readonly x: number; readonly y: number; readonly touch: boolean; readonly pressing: boolean }
-    | undefined
+  pointer: Schema.UndefinedOr(Schema.Struct({ x: Schema.Number, y: Schema.Number, touch: Schema.Boolean, pressing: Schema.Boolean })),
   /** The clicks since the last frame, when the player moved on a little: each one ripples. */
-  readonly ripples: ReadonlyArray<{ readonly x: number; readonly y: number }>
+  ripples: Schema.Array(Place),
   /** In another tab or app. */
-  readonly away: boolean
+  away: Schema.Boolean,
+})
+export type TMarksFrame = typeof MarksFrame.Type
+
+/** Where the pointer was at `to`: gliding toward the next place when it came within {@link GLIDE_MS}. */
+const pointer_at = (stage: TMarksStage, to: number): TMarksFrame['pointer'] => {
+  const at = last_at(stage.pointers.times, to)
+  return Option.getOrUndefined(
+    Option.map(Option.fromUndefinedOr(stage.pointers.events[at]), (here) => {
+      const next = Option.filter(Option.fromUndefinedOr(stage.pointers.events[at + 1]), (one) => one.k === here.k && one.t - here.t < GLIDE_MS)
+      const glide = Option.match(next, { onNone: () => 0, onSome: (one) => (to - here.t) / (one.t - here.t) })
+      const toward = (a: number, b: number) => a + (glide > 0 ? (b - a) * Math.min(1, glide) : 0)
+      const touch = here.k === 'touch'
+      const there = Option.getOrElse(Option.fromUndefinedOr(stage.pointers.events[at + 1]), () => here)
+      return { x: toward(here.x, there.x), y: toward(here.y, there.y), touch, pressing: touch && to - here.t <= TOUCH_MS }
+    }),
+  )
 }
 
 /** The frame at `to`, the player coming from `from` (the same moment, for a jump). */
 export const frame_at = (stage: TMarksStage, from: number, to: number): TMarksFrame => {
   const index = Math.max(0, last_at(stage.pages.times, to))
-  const page = stage.pages.events[index]
-  const view = stage.views.events[last_at(stage.views.times, to)] ?? page
-  const scrolled = stage.scrolls.events[last_at(stage.scrolls.times, to)]
-  const scroll =
-    scrolled !== undefined && page !== undefined && scrolled.t >= page.t
-      ? { x: scrolled.x, y: scrolled.y }
-      : { x: 0, y: 0 }
-
-  const at = last_at(stage.pointers.times, to)
-  const here = stage.pointers.events[at]
-  const next = stage.pointers.events[at + 1]
-  const pointer = (() => {
-    if (here === undefined) return undefined
-    const glide =
-      next !== undefined && next.k === here.k && next.t - here.t < GLIDE_MS ? (to - here.t) / (next.t - here.t) : 0
-    const toward = (a: number, b: number) => a + (glide > 0 ? (b - a) * Math.min(1, glide) : 0)
-    const touch = here.k === 'touch'
-    return {
-      x: toward(here.x, next?.x ?? here.x),
-      y: toward(here.y, next?.y ?? here.y),
-      touch,
-      pressing: touch && to - here.t <= TOUCH_MS,
-    }
-  })()
-
-  const ripples: Array<{ readonly x: number; readonly y: number }> = []
-  if (to > from && to - from < RIPPLE_SPAN_MS)
-    for (let i = last_at(stage.clicks.times, from) + 1; i <= last_at(stage.clicks.times, to); i++) {
-      const click = stage.clicks.events[i]
-      if (click !== undefined) ripples.push({ x: click.x, y: click.y })
-    }
-
+  const page = Option.fromUndefinedOr(stage.pages.events[index])
+  const view = Option.orElse(Option.fromUndefinedOr(stage.views.events[last_at(stage.views.times, to)]), () => page)
+  const scrolled = Option.fromUndefinedOr(stage.scrolls.events[last_at(stage.scrolls.times, to)])
   return {
-    page,
-    page_index: page === undefined ? -1 : index,
-    view: view === undefined ? undefined : { w: view.w, h: view.h },
-    scroll,
-    pointer,
-    ripples,
+    page: Option.getOrUndefined(page),
+    page_index: Option.isSome(page) ? index : -1,
+    view: Option.getOrUndefined(Option.map(view, ({ w, h }) => ({ w, h }))),
+    scroll: Option.match(
+      Option.filter(scrolled, (one) => Option.exists(page, (on) => one.t >= on.t)),
+      { onNone: () => ({ x: 0, y: 0 }), onSome: ({ x, y }) => ({ x, y }) },
+    ),
+    pointer: pointer_at(stage, to),
+    ripples:
+      to > from && to - from < RIPPLE_SPAN_MS
+        ? stage.clicks.events
+            .slice(last_at(stage.clicks.times, from) + 1, last_at(stage.clicks.times, to) + 1)
+            .map(({ x, y }) => ({ x, y }))
+        : [],
     away: stage.shown.events[last_at(stage.shown.times, to)]?.k === 'hidden',
   }
 }
@@ -193,12 +202,11 @@ export const frame_at = (stage: TMarksStage, from: number, to: number): TMarksFr
  * `skip`, to a moment before the next thing happens; never past the end.
  */
 export const played_to = (stage: TMarksStage, from: number, elapsed: number, skip: boolean): number => {
-  let to = from + elapsed
-  if (skip) {
-    const next = stage.times[last_at(stage.times, from) + 1]
-    if (next !== undefined && next - from > SKIP_MS) to = Math.max(to, next - SKIP_LEAD_MS)
-  }
-  return Math.min(stage.duration, to)
+  const next = Option.filter(Option.fromUndefinedOr(stage.times[last_at(stage.times, from) + 1]), (at) => skip && at - from > SKIP_MS)
+  return Math.min(
+    stage.duration,
+    Option.match(next, { onNone: () => from + elapsed, onSome: (at) => Math.max(from + elapsed, at - SKIP_LEAD_MS) }),
+  )
 }
 
 /* ── Did it draw ─────────────────────────────────────────────────────────── */
@@ -221,10 +229,9 @@ export type TMarksOwnProblem = Extract<TMarksProblem, 'no-marks' | 'unplaced'>
  */
 export const marks_problem = (stage: TMarksStage): TMarksOwnProblem | undefined => {
   if (stage.times.length === 0) return 'no-marks'
-  const page = stage.pages.events[0]
-  if (page === undefined) return 'unplaced'
-  const view = stage.views.events.find((event) => event.w > 0 && event.h > 0)
-  return view === undefined ? 'unplaced' : undefined
+  return Arr.isReadonlyArrayNonEmpty(stage.pages.events) && stage.views.events.some((event) => event.w > 0 && event.h > 0)
+    ? undefined
+    : 'unplaced'
 }
 
 /**
@@ -244,9 +251,11 @@ export const marks_drawn_problem = (
 /* ── The visit's line ────────────────────────────────────────────────────── */
 
 /** A page or a moment on the visit's line, in time's order. */
-export type TMarksLineItem =
-  | { readonly type: 'page'; readonly at: number; readonly page: TMarksPage }
-  | { readonly type: 'moment'; readonly at: number; readonly moment: TMarksMoment }
+export const MarksLineItem = Schema.Union([
+  Schema.Struct({ type: Schema.Literal('page'), at: Schema.Number, page: MarksPage }),
+  Schema.Struct({ type: Schema.Literal('moment'), at: Schema.Number, moment: MarksMoment }),
+])
+export type TMarksLineItem = typeof MarksLineItem.Type
 
 /** The pages, with what happened on each between them. */
 export const line_of = (
@@ -259,18 +268,11 @@ export const line_of = (
   ].sort((a, b) => a.at - b.at || (a.type === 'page' ? -1 : 1))
 
 /** Until the recording loads: the pages and their times, as the recorder last sent them. */
-export const summary_pages = (summary: TMarksSummary | null): Array<TMarksPage> => {
-  let at = 0
-  return (summary?.pages ?? []).map(([path, ms]) => {
-    const page = { path, at, ms, depth: null }
-    at += ms
-    return page
-  })
-}
+export const summary_pages = (summary: TMarksSummary | null): Array<TMarksPage> =>
+  Arr.mapAccum(summary?.pages ?? [], 0, (at, [path, ms]): readonly [number, TMarksPage] => [at + ms, { path, at, ms, depth: null }])[1]
 
 /** An address, read; none when it is not one. Not `URL.canParse`: Safari before 17 has none. */
-const parse_url = Option.liftThrowable((href: string) => new URL(href))
-const url_of = (href: string): URL | undefined => Option.getOrUndefined(parse_url(href))
+const url_of = Option.liftThrowable((href: string) => new URL(href))
 
 /** A moment, as the player's words say it. */
 export const moment_said = (moment: TMarksMoment, words: TMarksWords = MARKS_WORDS_EN): string => {
@@ -279,9 +281,10 @@ export const moment_said = (moment: TMarksMoment, words: TMarksWords = MARKS_WOR
   switch (moment.kind) {
     case 'link': {
       const href = moment.href ?? ''
-      const url = url_of(href)
-      const host =
-        url === undefined ? href : url.protocol === 'mailto:' ? url.pathname : url.hostname.replace(/^www\./, '')
+      const host = Option.match(url_of(href), {
+        onNone: () => href,
+        onSome: (url) => (url.protocol === 'mailto:' ? url.pathname : url.hostname.replace(/^www\./, '')),
+      })
       return moment.text
         ? fill(words.left_for_named, { host, text: moment.text })
         : fill(words.left_for, { host })
@@ -309,35 +312,35 @@ export const moment_said = (moment: TMarksMoment, words: TMarksWords = MARKS_WOR
  * v0.4.0 has its rage too — each at its `t`, the marks player's clock.
  */
 export const story_of_marks = (events: ReadonlyArray<TMarkEvent>): ReadonlyArray<TStoryMoment> => {
-  const marks: Array<{ readonly at: number; readonly mark: TStoryMark }> = []
-  let recent: Array<readonly [number, number, number]> = []
-  for (const event of events) {
+  const no_taps: TTaps = []
+  const [, marks] = Arr.mapAccum(events, no_taps, (recent: TTaps, event): readonly [TTaps, ReadonlyArray<TMarked>] => {
     const at = event.t
     switch (event.k) {
       case 'error':
-        marks.push({ at, mark: { k: 'error', at, what: event.what, where: event.where } })
-        break
+        return [recent, [{ at, mark: { k: 'error', at, what: event.what, where: event.where } }]]
       case 'request':
-        marks.push({ at, mark: { k: 'request', at, method: event.method, path: event.path, status: event.status, ms: event.ms } })
-        break
+        return [recent, [{ at, mark: { k: 'request', at, method: event.method, path: event.path, status: event.status, ms: event.ms } }]]
       case 'dead':
-        marks.push({ at, mark: { k: 'dead', at, x: event.x, y: event.y, tag: event.tag, text: event.text } })
-        break
+        return [recent, [{ at, mark: { k: 'dead', at, x: event.x, y: event.y, tag: event.tag, text: event.text } }]]
       case 'load':
-        marks.push({ at, mark: { k: 'load', at, path: event.path, ms: event.ms } })
-        break
+        return [recent, [{ at, mark: { k: 'load', at, path: event.path, ms: event.ms } }]]
       case 'step':
-        marks.push({ at, mark: { k: 'step', at, name: event.name } })
-        break
+        return [recent, [{ at, mark: { k: 'step', at, name: event.name } }]]
       case 'click': {
-        recent = recent.filter(([when, x, y]) => at - when < RAGE_MS && Math.hypot(x - event.x, y - event.y) < RAGE_PX)
-        recent.push([at, event.x, event.y])
-        if (recent.length === RAGE_TAPS) marks.push({ at, mark: { k: 'rage', at, x: event.x, y: event.y } })
-        break
+        const taps = [
+          ...recent.filter(([when, x, y]) => at - when < RAGE_MS && Math.hypot(x - event.x, y - event.y) < RAGE_PX),
+          [at, event.x, event.y] as const,
+        ]
+        return [taps, taps.length === RAGE_TAPS ? [{ at, mark: { k: 'rage', at, x: event.x, y: event.y } }] : []]
       }
       default:
-        break
+        return [recent, []]
     }
-  }
-  return story_moments(marks)
+  })
+  return story_moments(marks.flat())
 }
+
+/** A mark, at its moment on the line. */
+type TMarked = Parameters<typeof story_moments>[0][number]
+/** The clicks of a burst on one spot: when, and where. */
+type TTaps = ReadonlyArray<readonly [number, number, number]>

@@ -16,27 +16,15 @@
  *
  * @see ./format.ts — the events
  */
+import * as Arr from 'effect/Array'
+import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
+import * as Predicate from 'effect/Predicate'
 import * as Schema from 'effect/Schema'
+import type * as Types from 'effect/Types'
 
 import { MAX_MS, Text, type TMarkEvent } from './format'
 import type { TMarksSummary } from './visit'
-
-/** A page of the visit: when it opened, how long they were on it, and how far down they got, in %, when said. */
-export type TMarksPage = {
-  readonly path: string
-  readonly at: number
-  readonly ms: number
-  readonly depth: number | null
-}
-
-/** A moment worth a line on the visit's timeline. */
-export type TMarksMoment = {
-  readonly at: number
-  readonly kind: 'link' | 'chat' | 'wrote' | 'copy' | 'hidden' | 'back' | 'rage'
-  readonly text?: string | undefined
-  readonly href?: string | undefined
-}
 
 /** Longer than this without a move, a scroll, a click or a key is idle. */
 export const IDLE_MS = 10_000
@@ -49,6 +37,19 @@ const MAX_LEFT_FOR = 20
 
 const Int = (minimum: number, maximum: number) =>
   Schema.Number.check(Schema.isInt(), Schema.isBetween({ minimum, maximum }))
+
+/** A page of the visit: when it opened, how long they were on it, and how far down they got, in %, when said. */
+export const MarksPage = Schema.Struct({ path: Text(300), at: Int(0, MAX_MS), ms: Int(0, MAX_MS), depth: Schema.NullOr(Int(0, 100)) })
+export type TMarksPage = typeof MarksPage.Type
+
+/** A moment worth a line on the visit's timeline. */
+export const MarksMoment = Schema.Struct({
+  at: Int(0, MAX_MS),
+  kind: Schema.Literals(['link', 'chat', 'wrote', 'copy', 'hidden', 'back', 'rage']),
+  text: Schema.optional(Text(80)),
+  href: Schema.optional(Text(300)),
+})
+export type TMarksMoment = typeof MarksMoment.Type
 
 /** The tally so far, as plain data: the recorder keeps it in the tab while the visit goes from page to page. */
 export const MarksTallyState = Schema.Struct({
@@ -63,99 +64,67 @@ export const MarksTallyState = Schema.Struct({
   touch: Schema.Boolean,
   chat: Schema.Literals([0, 1, 2]),
   recent: Schema.Array(Schema.Tuple([Schema.Number, Schema.Number, Schema.Number])).check(Schema.isMaxLength(10)),
-  pages: Schema.Array(
-    Schema.Struct({ path: Text(300), at: Int(0, MAX_MS), ms: Int(0, MAX_MS), depth: Schema.NullOr(Int(0, 100)) }),
-  ).check(Schema.isMaxLength(MAX_PAGES)),
-  moments: Schema.Array(
-    Schema.Struct({
-      at: Int(0, MAX_MS),
-      kind: Schema.Literals(['link', 'chat', 'wrote', 'copy', 'hidden', 'back', 'rage']),
-      text: Schema.optional(Text(80)),
-      href: Schema.optional(Text(300)),
-    }),
-  ).check(Schema.isMaxLength(MAX_MOMENTS)),
+  pages: Schema.Array(MarksPage).check(Schema.isMaxLength(MAX_PAGES)),
+  moments: Schema.Array(MarksMoment).check(Schema.isMaxLength(MAX_MOMENTS)),
   leftFor: Schema.Array(Text(100)).check(Schema.isMaxLength(MAX_LEFT_FOR)),
 })
 export type TMarksTallyState = typeof MarksTallyState.Type
 
-/** The count as it is kept while it is counted. */
-type TCounting = {
-  last: number
-  lastActive: number
-  clicks: number
-  rage: number
-  activeMs: number
-  copies: number
-  hidden: number
-  mouse: boolean
-  touch: boolean
-  chat: 0 | 1 | 2
-  recent: Array<readonly [number, number, number]>
-  pages: Array<TMarksPage>
-  moments: Array<TMarksMoment>
-  leftFor: Array<string>
-}
+/** The count as it is kept while it is counted: the state, each field set anew as it changes. */
+type TCounting = Types.Mutable<TMarksTallyState>
 
-const counting_from = (initial: TMarksTallyState | undefined): TCounting =>
-  initial === undefined
-    ? {
-        last: 0,
-        lastActive: -1,
-        clicks: 0,
-        rage: 0,
-        activeMs: 0,
-        copies: 0,
-        hidden: 0,
-        mouse: false,
-        touch: false,
-        chat: 0,
-        recent: [],
-        pages: [],
-        moments: [],
-        leftFor: [],
-      }
-    : {
-        ...initial,
-        recent: initial.recent.map(([when, x, y]) => [when, x, y] as const),
-        pages: initial.pages.map((page) => ({ ...page })),
-        moments: [...initial.moments],
-        leftFor: [...initial.leftFor],
-      }
+/** A tally that has counted nothing. */
+const TALLY_NONE: TMarksTallyState = {
+  last: 0,
+  lastActive: -1,
+  clicks: 0,
+  rage: 0,
+  activeMs: 0,
+  copies: 0,
+  hidden: 0,
+  mouse: false,
+  touch: false,
+  chat: 0,
+  recent: [],
+  pages: [],
+  moments: [],
+  leftFor: [],
+}
 
 const url_of = Option.liftThrowable((href: string) => new URL(href))
 
 /** Where a link went, as a word: its host, `email` or `phone`. */
-const hostname = (href: string): string | undefined =>
-  Option.getOrUndefined(
-    Option.flatMap(url_of(href), (url) =>
-      url.protocol === 'mailto:'
-        ? Option.some('email')
-        : url.protocol === 'tel:'
-          ? Option.some('phone')
-          : Option.fromUndefinedOr(url.hostname.replace(/^www\./, '') || undefined),
-    ),
+const hostname = (href: string): Option.Option<string> =>
+  Option.flatMap(url_of(href), (url) =>
+    url.protocol === 'mailto:'
+      ? Option.some('email')
+      : url.protocol === 'tel:'
+        ? Option.some('phone')
+        : Option.liftPredicate(url.hostname.replace(/^www\./, ''), (host) => host !== ''),
   )
 
 /** The counting both formats share: what happened, at what ms from the start. */
 const counter = (initial?: TMarksTallyState) => {
-  const s = counting_from(initial)
+  const s: TCounting = { ...(initial ?? TALLY_NONE) }
 
   const moment = (value: TMarksMoment) => {
-    if (s.moments.length < MAX_MOMENTS) s.moments.push(value)
+    if (s.moments.length < MAX_MOMENTS) s.moments = [...s.moments, value]
   }
   const at = (t: number) => {
     s.last = Math.max(s.last, t)
   }
   const page_at = (path: string, t: number) => {
-    const previous = s.pages.at(-1)
-    if (previous?.path === path) return
-    if (previous !== undefined) s.pages[s.pages.length - 1] = { ...previous, ms: Math.max(0, t - previous.at) }
-    if (s.pages.length < MAX_PAGES) s.pages.push({ path: path.slice(0, 300), at: t, ms: 0, depth: null })
+    const previous = Arr.last(s.pages)
+    if (Option.exists(previous, (page) => page.path === path)) return
+    const pages = Option.match(previous, {
+      onNone: () => s.pages,
+      onSome: (page) => [...s.pages.slice(0, -1), { ...page, ms: Math.max(0, t - page.at) }],
+    })
+    s.pages = pages.length < MAX_PAGES ? [...pages, { path: path.slice(0, 300), at: t, ms: 0, depth: null }] : pages
   }
   const depth = (path: string, pct: number) => {
     const index = s.pages.findLastIndex((page) => page.path === path)
-    const page = s.pages[index]
-    if (page !== undefined) s.pages[index] = { ...page, depth: Math.max(page.depth ?? 0, Math.round(pct)) }
+    s.pages = s.pages.map((page, each) => (each === index ? { ...page, depth: Math.max(page.depth ?? 0, Math.round(pct)) } : page))
   }
   const active = (t: number) => {
     const gap = t - s.lastActive
@@ -164,16 +133,16 @@ const counter = (initial?: TMarksTallyState) => {
   }
   const click = (x: number, y: number, t: number) => {
     s.clicks += 1
-    s.recent = s.recent.filter(([when, cx, cy]) => t - when < RAGE_MS && Math.hypot(cx - x, cy - y) < RAGE_PX)
-    s.recent.push([t, x, y])
+    s.recent = [...s.recent.filter(([when, cx, cy]) => t - when < RAGE_MS && Math.hypot(cx - x, cy - y) < RAGE_PX), [t, x, y]]
     if (s.recent.length === RAGE_CLICKS) {
       s.rage += 1
       moment({ at: t, kind: 'rage' })
     }
   }
   const link = (href: string, text: string | undefined, t: number) => {
-    const host = hostname(href)
-    if (host !== undefined && !s.leftFor.includes(host) && s.leftFor.length < MAX_LEFT_FOR) s.leftFor.push(host)
+    Option.map(hostname(href), (host) => {
+      if (!s.leftFor.includes(host) && s.leftFor.length < MAX_LEFT_FOR) s.leftFor = [...s.leftFor, host]
+    })
     moment({ at: t, kind: 'link', href: href.slice(0, 300), text: text?.slice(0, 80) })
   }
   const chat = (t: number) => {
@@ -198,7 +167,7 @@ const counter = (initial?: TMarksTallyState) => {
 
   const duration = () => s.last
 
-  /** Every page, the last one lasting until the end. */
+/** Every page, the last one lasting until the end. */
   const pages = (): ReadonlyArray<TMarksPage> =>
     s.pages.map((page, index) =>
       index === s.pages.length - 1 ? { ...page, ms: Math.max(0, duration() - page.at) } : page,
@@ -219,13 +188,8 @@ const counter = (initial?: TMarksTallyState) => {
       .map((page) => [page.path.slice(0, 200), page.ms] as const),
   })
 
-  const state = (): TMarksTallyState => ({
-    ...s,
-    recent: s.recent.map(([when, x, y]) => [when, x, y] as const),
-    pages: [...s.pages],
-    moments: [...s.moments],
-    leftFor: [...s.leftFor],
-  })
+  /** The tally so far: its arrays are never changed in place, so they are the state's own. */
+  const state = (): TMarksTallyState => ({ ...s })
 
   return {
     s,
@@ -304,63 +268,84 @@ const TOUCH_MOVE = 6
 const CLICK = 2
 const TOUCH_START = 7
 
-const field = (value: unknown, key: string): unknown =>
-  typeof value === 'object' && value !== null && !Array.isArray(value) ? Reflect.get(value, key) : undefined
-const number_of = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) ? value : undefined)
-const text_of = (value: unknown) => (typeof value === 'string' ? value : undefined)
-const is_record = (value: unknown) => typeof value === 'object' && value !== null && !Array.isArray(value)
+/** Odd values are left out, not the event: an rrweb recording says what it says. */
+const maybe = <S extends Schema.Top>(schema: S) => Schema.optionalKey(Schema.catchDecoding<S>(() => Effect.succeedNone)(schema))
 
-/** When an rrweb event happened, ms since 1970; 0 for one that says nothing. */
-export const rrweb_time = (event: unknown): number => number_of(field(event, 'timestamp')) ?? 0
+/** What a tally reads of an rrweb event's `data`: a page's address, a mark the recorder added (`tag`, `payload`), a pointer's doing. */
+const RrwebData = Schema.Struct({
+  href: maybe(Schema.String),
+  tag: maybe(Schema.String),
+  payload: maybe(
+    Schema.Struct({ path: maybe(Schema.String), text: maybe(Schema.String), pct: maybe(Schema.Finite), href: maybe(Schema.String) }),
+  ),
+  source: maybe(Schema.Finite),
+  type: maybe(Schema.Number),
+  pointerType: maybe(Schema.Number),
+  x: maybe(Schema.Finite),
+  y: maybe(Schema.Finite),
+})
+
+/** What a tally reads of an rrweb event: when, which kind, and its `data`. One without a time says nothing. */
+export const RrwebEvent = Schema.Struct({ timestamp: Schema.Finite, type: maybe(Schema.Number), data: maybe(RrwebData) })
+export type TRrwebEvent = typeof RrwebEvent.Type
+
+const decode_rrweb = Schema.decodeUnknownOption(RrwebEvent)
+
+/** When an rrweb event happened, ms since 1970; 0 for one that says nothing. Cheap: it orders a visit's every event. */
+// effect-allow(no-unknown): the input it reads, an rrweb event as its chunk's JSON had it
+export const rrweb_time = (event: unknown): number => {
+  const timestamp = Predicate.isObject(event) ? event['timestamp'] : undefined
+  return Predicate.isNumber(timestamp) && Number.isFinite(timestamp) ? timestamp : 0
+}
+
+/** One rrweb event counted, at `t` ms from the recording's first. */
+const count_rrweb = (c: ReturnType<typeof counter>, event: TRrwebEvent, t: number): void => {
+  c.at(t)
+  const data = event.data
+  if (event.type === META && c.s.pages.length === 0) {
+    // A recording without its address starts without a page.
+    Option.map(url_of(data?.href ?? ''), (url) => c.page_at(url.pathname, t))
+  }
+  if (event.type === CUSTOM) {
+    const payload = data?.payload
+    if (Predicate.isUndefined(payload)) return
+    const { path, text, pct, href } = payload
+    const tag = data?.tag
+    if (tag === 'navigate' && path) c.page_at(path, t)
+    else if (tag === 'depth' && path && Predicate.isNotUndefined(pct)) c.depth(path, pct)
+    else if (tag === 'link' && href) c.link(href, text, t)
+    else if (tag === 'chat') c.chat(t)
+    else if (tag === 'wrote') c.wrote(t)
+    else if (tag === 'copy') c.copy(text, t)
+    else if (tag === 'hidden') c.hidden(t)
+    else if (tag === 'visible') c.visible(t)
+    return
+  }
+  if (event.type !== INCREMENTAL || Predicate.isUndefined(data)) return
+  const source = data.source ?? -1
+  // Moving, clicking, scrolling, resizing, typing and touching are what rrweb counts as the reader's doing.
+  if (source >= MOUSE_MOVE && source <= TOUCH_MOVE) c.active(t)
+  if (source === MOUSE_MOVE) c.s.mouse = true
+  if (source === TOUCH_MOVE) c.s.touch = true
+  if (source !== MOUSE_INTERACTION) return
+  if (data.type === TOUCH_START || data.pointerType === 2) c.s.touch = true
+  if (data.type === CLICK) c.click(data.x ?? 0, data.y ?? 0, t)
+}
 
 /**
  * What an rrweb recording says the reader did: its pages, clicks, activity
  * and the marks the recorder added then (`navigate`, `link`, `chat`, `wrote`,
  * `copy`, `hidden`, `visible`, `depth`). Events in order of their time.
  */
+// effect-allow(no-unknown): the input a Schema decodes (`RrwebEvent`): rrweb's events as their chunks' JSON had them
 export const tally_rrweb = (events: ReadonlyArray<unknown>) => {
   const c = counter()
-  let first = 0
-  for (const event of events) {
-    const timestamp = number_of(field(event, 'timestamp'))
-    if (!is_record(event) || timestamp === undefined) continue
-    if (first === 0) first = timestamp
-    const t = Math.max(0, Math.min(MAX_MS, Math.round(timestamp - first)))
-    c.at(t)
-    const type = field(event, 'type')
-    const data = field(event, 'data')
-
-    if (type === META && c.s.pages.length === 0) {
-      // A recording without its address starts without a page.
-      Option.map(url_of(text_of(field(data, 'href')) ?? ''), (url) => c.page_at(url.pathname, t))
-    }
-    if (type === CUSTOM) {
-      const tag = text_of(field(data, 'tag'))
-      const payload = field(data, 'payload')
-      if (!is_record(payload)) continue
-      const path = text_of(field(payload, 'path'))
-      const text = text_of(field(payload, 'text'))
-      const pct = number_of(field(payload, 'pct'))
-      const href = text_of(field(payload, 'href'))
-      if (tag === 'navigate' && path) c.page_at(path, t)
-      else if (tag === 'depth' && path && pct !== undefined) c.depth(path, pct)
-      else if (tag === 'link' && href) c.link(href, text, t)
-      else if (tag === 'chat') c.chat(t)
-      else if (tag === 'wrote') c.wrote(t)
-      else if (tag === 'copy') c.copy(text, t)
-      else if (tag === 'hidden') c.hidden(t)
-      else if (tag === 'visible') c.visible(t)
-      continue
-    }
-    if (type !== INCREMENTAL || !is_record(data)) continue
-    const source = number_of(field(data, 'source')) ?? -1
-    // Moving, clicking, scrolling, resizing, typing and touching are what rrweb counts as the reader's doing.
-    if (source >= MOUSE_MOVE && source <= TOUCH_MOVE) c.active(t)
-    if (source === MOUSE_MOVE) c.s.mouse = true
-    if (source === TOUCH_MOVE) c.s.touch = true
-    if (source !== MOUSE_INTERACTION) continue
-    if (field(data, 'type') === TOUCH_START || field(data, 'pointerType') === 2) c.s.touch = true
-    if (field(data, 'type') === CLICK) c.click(number_of(field(data, 'x')) ?? 0, number_of(field(data, 'y')) ?? 0, t)
-  }
+  const read = Arr.getSomes(events.map((event) => decode_rrweb(event)))
+  // The first time said, not 0: what every moment counts from.
+  const first = Option.getOrElse(
+    Arr.findFirst(read, (event) => event.timestamp !== 0),
+    () => ({ timestamp: 0 }),
+  ).timestamp
+  read.forEach((event) => count_rrweb(c, event, Math.max(0, Math.min(MAX_MS, Math.round(event.timestamp - first)))))
   return { summary: c.summary, pages: c.pages, moments: c.moments, duration: c.duration }
 }
