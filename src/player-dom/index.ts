@@ -17,14 +17,20 @@
  * The events are read as the core reads them (`../domain/dom.ts`), and
  * handed back of the type they came as.
  *
- * Plain functions (R1), and one Effect: unzipping a chunk. No Schema and no
- * seams.
+ * Plain functions over the events (R1), and two Effects: unzipping a chunk,
+ * and a chunk's events. It never reaches `effect/Schema` (`test/browser.test.ts`:
+ * a console's page would load it, 13.8 kB more for the viewer,
+ * `scripts/cost.mjs --payload`), so the wire is read by Predicate guards and its
+ * shapes are types.
  */
-import { page_problem, type TDrawnDocument, type TReplayProblem } from '../domain/drawn'
+import * as Arr from 'effect/Array'
 import * as Data from 'effect/Data'
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
+import * as Order from 'effect/Order'
+import * as Predicate from 'effect/Predicate'
 
+import { page_problem, type TDrawnDocument, type TReplayProblem } from '../domain/drawn'
 import {
   DOM_CLICK,
   DOM_EVENT,
@@ -47,10 +53,35 @@ export * from '../domain/dom'
 export * from './play'
 export { fitted, is_phone, shell_side } from './shell'
 
-/** A chunk that does not read: not gzip, nor JSON, nor rrweb's events. A `Data` error: a console's player carries no Schema. */
+/** A chunk that does not read: not gzip, nor JSON, nor rrweb's events. */
+// effect-allow(no-data-error): Schema.TaggedError would bring effect/Schema into the player (test/browser.test.ts; 13.8 kB to the viewer, scripts/cost.mjs --payload)
 export class ErrorReplayChunk extends Data.TaggedError('ErrorReplayChunk')<{
   readonly reason: 'unzip' | 'json'
 }> {}
+
+/* ── The wire, read ──────────────────────────────────────────────────────── */
+
+/** A value of the wire before it is read: rrweb's events say nothing of their data's shape. */
+// effect-allow(no-unknown): the input the censor and the check below read, by Predicate guards: the player never reaches effect/Schema (test/browser.test.ts; 13.8 kB to the viewer)
+type TWire = unknown
+/** An object of the wire (an array is one too), its fields not yet read. */
+type TFields = { readonly [key: string]: TWire }
+
+const is_fields = (value: TWire): value is TFields => Predicate.isObjectOrArray(value)
+/** A serialised node, as far as the panel reads one: an object with a kind. */
+const is_node = (value: TWire): value is TFields => is_fields(value) && Predicate.isNumber(value['type'])
+/** An object's own fields, copied, or none. */
+const record_of = (value: TWire): TFields => (is_fields(value) ? { ...value } : {})
+/** A list of objects from a field, or none. */
+const objects_of = (value: TWire): ReadonlyArray<TFields> => (Arr.isArray(value) ? value.filter(is_fields) : [])
+/** The nodes a serialised node holds, or none. */
+const children_of = (node: TFields): ReadonlyArray<TWire> => {
+  const children = node['childNodes']
+  return Arr.isArray(children) ? children : []
+}
+
+/** Events in the order they happened; those of one moment as they came. */
+const by_time = /* @__PURE__ */ Order.mapInput(Order.Number, (event: TDomEvent) => event.timestamp)
 
 /* ── A chunk ─────────────────────────────────────────────────────────────── */
 
@@ -63,32 +94,42 @@ const is_gzip = (bytes: Uint8Array): boolean => bytes[0] === 0x1f && bytes[1] ==
  */
 export const unzipped = /* @__PURE__ */ Effect.fn('replay.dom.unzip')(function* (bytes: ArrayBuffer | Uint8Array) {
   const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)
-  yield* Effect.annotateCurrentSpan({ 'replay.bytes': view.byteLength })
-  if (!is_gzip(view)) return new TextDecoder().decode(view)
-  const copy = view.slice().buffer
+  const gzip = is_gzip(view)
+  yield* Effect.annotateCurrentSpan({ 'replay.bytes': view.byteLength, 'replay.gzip': gzip })
+  if (!gzip) return new TextDecoder().decode(view)
+  // A copy of the view alone: a Node `Buffer`'s own `slice` shares the pool it was cut from.
+  const copy = new Uint8Array(view).buffer
   return yield* Effect.tryPromise({
     try: () => new Response(new Blob([copy]).stream().pipeThrough(new DecompressionStream('gzip'))).text(),
     catch: () => new ErrorReplayChunk({ reason: 'unzip' }),
   })
 })
 
+/** A chunk's text as JSON, whatever it holds, or nothing for text that is not JSON. */
+// effect-allow(no-json, no-unknown): Schema.fromJsonString would bring effect/Schema into the player (test/browser.test.ts; 13.8 kB to the viewer); what it reads is decoded at once, by is_dom_event
+const json_of = Option.liftThrowable((text: string): unknown => JSON.parse(text))
+
 /**
  * A chunk's events from its text, in the order they happened: anything in it
  * that is not one of rrweb's events is left out, never the chunk. Text that is
  * not a JSON array is none.
  */
-export const events_in = (text: string): ReadonlyArray<TDomEvent> => {
-  const parsed = Option.liftThrowable((json: string): unknown => JSON.parse(json))(text)
-  if (Option.isNone(parsed) || !Array.isArray(parsed.value)) return []
-  return parsed.value.filter(is_dom_event).toSorted((a, b) => a.timestamp - b.timestamp)
-}
+export const events_in = (text: string): ReadonlyArray<TDomEvent> =>
+  Option.match(json_of(text), {
+    onNone: () => [],
+    onSome: (parsed) => (Arr.isArray(parsed) ? Arr.sort(parsed.filter(is_dom_event), by_time) : []),
+  })
 
 /** A chunk's events, from its bytes as the store keeps them. */
-export const chunk_events = (bytes: ArrayBuffer | Uint8Array) => Effect.map(unzipped(bytes), events_in)
+export const chunk_events = /* @__PURE__ */ Effect.fn('player-dom.chunk_events')(function* (bytes: ArrayBuffer | Uint8Array) {
+  const events = events_in(yield* unzipped(bytes))
+  yield* Effect.annotateCurrentSpan({ 'replay.events': events.length })
+  return events
+})
 
 /** A visit's events, every chunk's, in the order they happened. */
 export const visit_events = <E extends TDomEvent>(chunks: ReadonlyArray<ReadonlyArray<E>>): ReadonlyArray<E> =>
-  chunks.flat().toSorted((a, b) => a.timestamp - b.timestamp)
+  Arr.sort(chunks.flat(), by_time)
 
 /* ── The line ────────────────────────────────────────────────────────────── */
 
@@ -102,7 +143,7 @@ export const tap_of = (event: TDomEvent): Option.Option<{ readonly x: number; re
     return Option.none()
   const x = data_field(event, 'x')
   const y = data_field(event, 'y')
-  return typeof x === 'number' && typeof y === 'number' ? Option.some({ x, y }) : Option.none()
+  return Predicate.isNumber(x) && Predicate.isNumber(y) ? Option.some({ x, y }) : Option.none()
 }
 
 /** Is this a tap or a click? */
@@ -111,10 +152,11 @@ export const is_tap = (event: TDomEvent): boolean => Option.isSome(tap_of(event)
 /** The address a page was drawn at, as its Meta event says it, or empty. */
 export const page_href = (event: TDomEvent): string => {
   const href = data_field(event, 'href')
-  return is_page(event) && typeof href === 'string' ? href : ''
+  return is_page(event) && Predicate.isString(href) ? href : ''
 }
 
 /** The visit's line: each page drawn and each tap, in ms from its first event. */
+// effect-allow(prefer-schema): the player never reaches effect/Schema at run time (test/browser.test.ts: 42 KB to every visitor); a type alone
 export type TDomMarks = {
   readonly pages: ReadonlyArray<{ readonly at: number; readonly href: string }>
   readonly taps: ReadonlyArray<{ readonly at: number; readonly x: number; readonly y: number }>
@@ -141,11 +183,14 @@ export const marks_of = (events: ReadonlyArray<TDomEvent>): TDomMarks => {
 export const story_of_dom = (events: ReadonlyArray<TDomEvent>): ReadonlyArray<TStoryMoment> => {
   const first = events[0]?.timestamp ?? 0
   return story_moments(
-    events.flatMap((event) => {
-      if (event.type !== DOM_EVENT.Custom || data_field(event, 'tag') !== STORY_TAG) return []
-      const mark = mark_of(data_field(event, 'payload'))
-      return mark === undefined ? [] : [{ at: Math.max(0, mark.at - first), mark }]
-    }),
+    events.flatMap((event) =>
+      event.type !== DOM_EVENT.Custom || data_field(event, 'tag') !== STORY_TAG
+        ? []
+        : Option.match(Option.fromNullishOr(mark_of(data_field(event, 'payload'))), {
+            onNone: () => [],
+            onSome: (mark) => [{ at: Math.max(0, mark.at - first), mark }],
+          }),
+    ),
   )
 }
 
@@ -154,13 +199,14 @@ export const story_of_dom = (events: ReadonlyArray<TDomEvent>): ReadonlyArray<TS
  * (the one before its full picture) — so a player following a visit as it
  * goes draws the page they are on, not the whole visit. 0 for none.
  */
-export const latest_page_from = (events: ReadonlyArray<TDomEvent>): number => {
-  for (let at = events.length - 1; at >= 0; at -= 1) {
-    if (events[at]?.type !== DOM_EVENT.FullSnapshot) continue
-    return at > 0 && events[at - 1]?.type === DOM_EVENT.Meta ? at - 1 : at
-  }
-  return 0
-}
+export const latest_page_from = (events: ReadonlyArray<TDomEvent>): number =>
+  Option.match(
+    Arr.findLastIndex(events, (event) => event.type === DOM_EVENT.FullSnapshot),
+    {
+      onNone: () => 0,
+      onSome: (at) => (at > 0 && events[at - 1]?.type === DOM_EVENT.Meta ? at - 1 : at),
+    },
+  )
 
 /** How long the visit is so far, first event to last. */
 export const length_of = (events: ReadonlyArray<TDomEvent>): number =>
@@ -192,31 +238,32 @@ export const censor_rules = (words: TDomWords = DOM_WORDS_EN): ReadonlyArray<str
     'letter-spacing:.04em;color:#f3f2ee}',
 ]
 
-/** A serialised node, as far as the panel reads one. */
-type TNode = {
-  readonly type: number
-  readonly id?: number
-  readonly tagName?: string
-  readonly attributes?: Readonly<Record<string, unknown>>
-  readonly childNodes?: ReadonlyArray<TNode>
-  readonly textContent?: unknown
-  readonly isStyle?: boolean
-  readonly isSVG?: boolean
-}
-
-const is_node = (value: unknown): value is TNode =>
-  typeof value === 'object' && value !== null && typeof Reflect.get(value, 'type') === 'number'
-
 /** Every star a mask wrote, a bar. */
 const barred = (text: string): string => text.replace(/\*+/g, (run) => BAR.repeat(run.length))
 
-/** An object's own fields, copied, or none. */
-const record_of = (value: unknown): Record<string, unknown> =>
-  typeof value === 'object' && value !== null ? { ...value } : {}
-
-/** A list of objects from a field, or none. */
-const objects_of = (value: unknown): ReadonlyArray<Record<string, unknown>> =>
-  Array.isArray(value) ? value.filter((one): one is Record<string, unknown> => typeof one === 'object' && one !== null) : []
+/** A node as a player should draw it: every masked letter a bar, a left-out part a panel. */
+const censored_node = (node: TFields): TFields => {
+  const kind = node['type']
+  if (kind === DOM_NODE.Text) {
+    const text = node['textContent']
+    return node['isStyle'] === true || !Predicate.isString(text) ? node : { ...node, textContent: barred(text) }
+  }
+  if (kind !== DOM_NODE.Element && kind !== DOM_NODE.Document) return node
+  const attributes = record_of(node['attributes'])
+  // Left out by the recorder: only its class and its size came; a panel of that size.
+  if (is_left_out(node)) {
+    const named = attributes['class']
+    const kept = Predicate.isString(named) ? `${named} ` : ''
+    return { ...node, tagName: 'div', isSVG: false, attributes: { ...attributes, class: `${kept}${CENSORED}` }, childNodes: [] }
+  }
+  const value = attributes['value']
+  const children = node['childNodes']
+  return {
+    ...node,
+    ...(Predicate.isString(value) ? { attributes: { ...attributes, value: barred(value) } } : {}),
+    ...(Arr.isArray(children) ? { childNodes: children.map((child) => (is_fields(child) ? censored_node(child) : child)) } : {}),
+  }
+}
 
 /**
  * Every event as a player should draw it, each a copy (the recorded ones stay
@@ -228,48 +275,16 @@ const objects_of = (value: unknown): ReadonlyArray<Record<string, unknown>> =>
  */
 export const censorer = (): (<E extends TDomEvent>(event: E) => E) => {
   const parts = left_out()
-  const node = (n: TNode): TNode => {
-    if (n.type === DOM_NODE.Text)
-      return n.isStyle === true || typeof n.textContent !== 'string' ? n : { ...n, textContent: barred(n.textContent) }
-    if (n.type !== DOM_NODE.Element && n.type !== DOM_NODE.Document) return n
-    const attributes = n.attributes ?? {}
-    // Left out by the recorder: only its class and its size came; a panel of that size.
-    if (is_left_out(n)) {
-      const kept = typeof attributes['class'] === 'string' ? `${attributes['class']} ` : ''
-      return { ...n, tagName: 'div', isSVG: false, attributes: { ...attributes, class: `${kept}${CENSORED}` }, childNodes: [] }
-    }
-    const value = attributes['value']
-    return {
-      ...n,
-      ...(typeof value === 'string' ? { attributes: { ...attributes, value: barred(value) } } : {}),
-      ...(n.childNodes === undefined ? {} : { childNodes: n.childNodes.map(node) }),
-    }
-  }
-  const drawn = (recorded: TDomEvent): TDomEvent => {
-    const event = parts.kept(recorded)
-    // Nothing of it may be drawn. A change: the same change, empty. Anything else (a scroll, a
-    // click, a move in it) names a node the player never built, which rrweb passes over.
-    if (event === undefined)
-      return data_field(recorded, 'source') === DOM_SOURCE.Mutation
-        ? {
-            ...recorded,
-            data: {
-              ...Object.fromEntries(Object.entries(record_of(recorded.data)).filter(([key]) => key !== 'isAttachIframe')),
-              adds: [],
-              removes: [],
-              texts: [],
-              attributes: [],
-            },
-          }
-        : recorded
+  /** What was kept of an event, with its letters barred and its left-out parts panels. */
+  const shown = <E extends TDomEvent>(event: E): E => {
     if (event.type === DOM_EVENT.FullSnapshot) {
       const root = data_field(event, 'node')
-      return is_node(root) ? { ...event, data: { ...record_of(event.data), node: node(root) } } : event
+      return is_node(root) ? { ...event, data: { ...record_of(event.data), node: censored_node(root) } } : event
     }
     if (event.type !== DOM_EVENT.IncrementalSnapshot) return event
     const source = data_field(event, 'source')
     const text = data_field(event, 'text')
-    if (source === DOM_SOURCE.Input && typeof text === 'string')
+    if (source === DOM_SOURCE.Input && Predicate.isString(text))
       return { ...event, data: { ...record_of(event.data), text: barred(text) } }
     if (source !== DOM_SOURCE.Mutation) return event
     return {
@@ -278,24 +293,50 @@ export const censorer = (): (<E extends TDomEvent>(event: E) => E) => {
         ...record_of(event.data),
         adds: objects_of(data_field(event, 'adds')).map((add) => {
           const added = add['node']
-          return is_node(added) ? { ...add, node: node(added) } : add
+          return is_node(added) ? { ...add, node: censored_node(added) } : add
         }),
-        texts: objects_of(data_field(event, 'texts')).map((change) =>
-          typeof change['value'] === 'string' ? { ...change, value: barred(change['value']) } : change,
-        ),
+        texts: objects_of(data_field(event, 'texts')).map((change) => {
+          const value = change['value']
+          return Predicate.isString(value) ? { ...change, value: barred(value) } : change
+        }),
         attributes: objects_of(data_field(event, 'attributes')).map((change) => {
           const next = record_of(change['attributes'])
-          if (typeof next['value'] === 'string') next['value'] = barred(next['value'])
-          if (parts.panel(change['id']) && typeof next['class'] === 'string')
-            next['class'] = `${next['class']} ${CENSORED}`
-          return { ...change, attributes: next }
+          const value = next['value']
+          const named = next['class']
+          return {
+            ...change,
+            attributes: {
+              ...next,
+              ...(Predicate.isString(value) ? { value: barred(value) } : {}),
+              ...(parts.panel(change['id']) && Predicate.isString(named) ? { class: `${named} ${CENSORED}` } : {}),
+            },
+          }
         }),
       },
     }
   }
+  const drawn = <E extends TDomEvent>(recorded: E): E =>
+    Option.match(Option.fromNullishOr(parts.kept(recorded)), {
+      // Nothing of it may be drawn. A change: the same change, empty. Anything else (a scroll, a
+      // click, a move in it) names a node the player never built, which rrweb passes over.
+      onNone: (): E =>
+        data_field(recorded, 'source') === DOM_SOURCE.Mutation
+          ? {
+              ...recorded,
+              data: {
+                ...Object.fromEntries(Object.entries(record_of(recorded.data)).filter(([key]) => key !== 'isAttachIframe')),
+                adds: [],
+                removes: [],
+                texts: [],
+                attributes: [],
+              },
+            }
+          : recorded,
+      onSome: (event): E => shown(event),
+    })
   // A copy of the event it was given with its data drawn: the same kind of event, its data of the
   // same shape with only its letters and left-out parts changed, so of the type it came as.
-  return <E extends TDomEvent>(event: E): E => ({ ...event, ...drawn(event) }) as E
+  return <E extends TDomEvent>(event: E): E => ({ ...event, ...drawn(event) })
 }
 
 /* ── Did it draw ─────────────────────────────────────────────────────────── */
@@ -305,24 +346,25 @@ export type TDrawnProblem = Extract<TReplayProblem, 'no-picture' | 'no-page' | '
 
 export type { TDrawnDocument, TDrawnReport, TReplayProblem } from '../domain/drawn'
 
-/** Has any full picture in these events a body with something in it? */
-const pictured = (events: ReadonlyArray<TDomEvent>): boolean | undefined => {
-  let any: boolean | undefined
-  for (const event of events) {
-    if (event.type !== DOM_EVENT.FullSnapshot) continue
-    any ??= false
-    const body = (function find(node: unknown): unknown {
-      if (!is_node(node)) return undefined
-      if (node.type === DOM_NODE.Element && node.tagName === 'body') return node
-      for (const child of node.childNodes ?? []) {
-        const found = find(child)
-        if (found !== undefined) return found
-      }
-      return undefined
-    })(data_field(event, 'node'))
-    if (is_node(body) && (body.childNodes ?? []).some((child) => child.type === DOM_NODE.Element)) return true
-  }
-  return any
+/** The body of a serialised page: the first, depth first. */
+const body_of = (node: TWire): Option.Option<TFields> => {
+  if (!is_node(node)) return Option.none()
+  if (node['type'] === DOM_NODE.Element && node['tagName'] === 'body') return Option.some(node)
+  return Arr.findFirst(children_of(node), (child) => body_of(child))
+}
+
+/** Has any full picture in these events a body with something in it? None when there is no picture. */
+const pictured = (events: ReadonlyArray<TDomEvent>): Option.Option<boolean> => {
+  const pictures = events.filter((event) => event.type === DOM_EVENT.FullSnapshot)
+  return pictures.length === 0
+    ? Option.none()
+    : Option.some(
+        pictures.some((event) =>
+          Option.exists(body_of(data_field(event, 'node')), (body) =>
+            children_of(body).some((child) => is_fields(child) && child['type'] === DOM_NODE.Element),
+          ),
+        ),
+      )
 }
 
 /**
@@ -338,8 +380,8 @@ export const drawn_problem = (
   events: ReadonlyArray<TDomEvent>,
 ): TDrawnProblem | undefined => {
   const had = pictured(events)
-  if (had === undefined) return 'no-picture'
+  if (Option.isNone(had)) return 'no-picture'
   const page = page_problem(doc)
   if (page === 'no-page') return 'no-page'
-  return had && page === 'blank' ? 'blank' : undefined
+  return had.value && page === 'blank' ? 'blank' : undefined
 }

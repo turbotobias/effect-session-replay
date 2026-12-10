@@ -24,12 +24,10 @@
  *
  * Built in an Effect (`start_dom_player`, or `dom_player` from a console's own
  * code): its time is the `Clock`'s, and a playing player waits each frame on
- * `DomPlayerFrame`, so a test plays a visit on the `TestClock`. No Schema runs:
- * the console bundles this, and Schema would add 13.8 kB to it
- * (`scripts/cost.mjs --payload`). The shapes are Schemas all the same, for
- * their types and a product's own decoding, left out of a bundle that never
- * runs them (`@__PURE__`); the wire is read by Predicate guards, where it is
- * drawn.
+ * `DomPlayerFrame`, so a test plays a visit on the `TestClock`. It never
+ * reaches `effect/Schema` (`test/browser.test.ts`: a console's page would load
+ * it, 13.8 kB more for the viewer, `scripts/cost.mjs --payload`), so the wire
+ * is read by Predicate guards, where it is drawn, and its shapes are types.
  */
 // effect-allow-file(no-loop, no-let, no-nullish-compare): the player's work per node it draws, per rule of a sheet and per frame (docs/effect-rules.md, "Hot paths"): plain loops, inside the Effect that builds it
 import * as Arr from 'effect/Array'
@@ -40,7 +38,6 @@ import type * as Fiber from 'effect/Fiber'
 import { constVoid } from 'effect/Function'
 import * as Option from 'effect/Option'
 import * as Predicate from 'effect/Predicate'
-import * as Schema from 'effect/Schema'
 
 import {
   DOM_EVENT,
@@ -57,32 +54,29 @@ import {
 import { NO_SHELL, fitted, shell_draw, shell_of } from './shell'
 
 /** The pointer's trail: its colour, its width in px, how long a point of it stays (ms). */
-export const PlayerTail = /* @__PURE__ */ Schema.Struct({ color: Schema.String, width: Schema.Number, duration: Schema.Number })
-export type TPlayerTail = typeof PlayerTail.Type
+// effect-allow(prefer-schema): the player never reaches effect/Schema at run time (test/browser.test.ts: 42 KB to every visitor); a type alone
+export type TPlayerTail = { readonly color: string; readonly width: number; readonly duration: number }
 
-/** The visitor's window, as the frame is drawn at. */
-export const PlayerSize = /* @__PURE__ */ Schema.Struct({ width: Schema.Number, height: Schema.Number })
-export type TPlayerSize = typeof PlayerSize.Type
-
-/** What a player is built with, beside where it draws: settings a product may keep. */
-export const PlayerSettings = /* @__PURE__ */ Schema.Struct({
-  /** CSS put into every page it draws: the panels' look (`censor_rules`). */
-  rules: /* @__PURE__ */ Schema.optionalKey(/* @__PURE__ */ Schema.Array(Schema.String)),
-  /** How many times as fast as it happened. 1 by default. */
-  speed: /* @__PURE__ */ Schema.optionalKey(Schema.Number),
-  /** Pass over a quiet stretch (no pointer, key or scroll) longer than {@link QUIET_MS}. */
-  skip: /* @__PURE__ */ Schema.optionalKey(Schema.Boolean),
-  /** The pointer's trail, or none (the default). */
-  tail: /* @__PURE__ */ Schema.optionalKey(/* @__PURE__ */ Schema.Union([PlayerTail, /* @__PURE__ */ Schema.Literal(false)])),
-  /** A visit on a phone drawn in a phone (`./shell.ts`, v0.8.3): on unless `false`. */
-  shell: /* @__PURE__ */ Schema.optionalKey(Schema.Boolean),
-})
-
-/** What a player is built with: where it draws, and its settings. */
-export type TPlayerOptions = typeof PlayerSettings.Type & {
+/** What a player is built with. */
+// effect-allow(prefer-schema): as TPlayerTail; and where it draws is an element, never data to decode
+export type TPlayerOptions = {
   /** Where it draws: the wrapper (the frame, the pointer) is put in it. */
   readonly root: HTMLElement
+  /** CSS put into every page it draws: the panels' look (`censor_rules`). */
+  readonly rules?: ReadonlyArray<string>
+  /** How many times as fast as it happened. 1 by default. */
+  readonly speed?: number
+  /** Pass over a quiet stretch (no pointer, key or scroll) longer than {@link QUIET_MS}. */
+  readonly skip?: boolean
+  /** The pointer's trail, or none (the default). */
+  readonly tail?: TPlayerTail | false
+  /** A visit on a phone drawn in a phone (`./shell.ts`, v0.8.3): on unless `false`. */
+  readonly shell?: boolean
 }
+
+/** The visitor's window, as the frame is drawn at. */
+// effect-allow(prefer-schema): as TPlayerTail
+export type TPlayerSize = { readonly width: number; readonly height: number }
 
 /** What a player tells: the window's size, each event as it is drawn, the end, a picture drawn. */
 export type TPlayerHeard = {
@@ -193,7 +187,7 @@ export const DomPlayerFrame = /* @__PURE__ */ Context.Reference<Effect.Effect<vo
 /* ── The wire, read ──────────────────────────────────────────────────────── */
 
 /** A value of the wire before it is read: rrweb's events say nothing of their data's shape. */
-// effect-allow(no-unknown): the input every reader below decodes, by Predicate guards; Schema would add 13.8 kB to the viewer (scripts/cost.mjs --payload)
+// effect-allow(no-unknown): the input every reader below decodes, by Predicate guards: the player never reaches effect/Schema (test/browser.test.ts; 13.8 kB to the viewer)
 type TWire = unknown
 /** An object of the wire (an array is one too), its fields not yet read. */
 type TFields = { readonly [key: string]: TWire }
@@ -298,11 +292,6 @@ const has_declaration = (rule: CSSRule): rule is CSSRule & Pick<CSSStyleRule, 's
 
 /** One piece of drawing, which a browser may refuse: refused, the page draws without it. */
 const attempt = Option.liftThrowable((then: () => void): void => then())
-
-/** Where a moving point of the pointer's trail was, and when. */
-const TrailPoint = /* @__PURE__ */ Schema.Struct({ x: Schema.Number, y: Schema.Number, at: Schema.Number })
-/** Where a mouse is on the page. */
-const PagePoint = /* @__PURE__ */ Schema.Struct({ x: Schema.Number, y: Schema.Number })
 
 /* ── The player ──────────────────────────────────────────────────────────── */
 
@@ -820,9 +809,10 @@ const player_of = (
   /* ── The pointer ───────────────────────────────────────────────────────── */
 
   const pointer = {
-    points: new Array<typeof TrailPoint.Type>(),
+    /** Where the trail's points were, and when. */
+    points: new Array<{ readonly x: number; readonly y: number; readonly at: number }>(),
     /** Where a mouse is, so what it is over is found as the browser finds it: under it, after a move, a scroll or a change. */
-    at: Option.none<typeof PagePoint.Type>(),
+    at: Option.none<{ readonly x: number; readonly y: number }>(),
     /** What it is over may have changed since it was found. */
     stale: false,
   }
@@ -1147,7 +1137,7 @@ const built = Effect.fnUntraced(function* (events: ReadonlyArray<TDomEvent>, opt
  * A player on these events, drawing into `options.root`, in a scope: destroyed (its wrapper gone,
  * nothing more drawn) when the scope closes.
  */
-export const start_dom_player = Effect.fn('player-dom.start_dom_player')(function* (
+export const start_dom_player = /* @__PURE__ */ Effect.fn('player-dom.start_dom_player')(function* (
   events: ReadonlyArray<TDomEvent>,
   options: TPlayerOptions,
 ) {

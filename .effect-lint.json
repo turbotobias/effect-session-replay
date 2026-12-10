@@ -8,8 +8,6 @@
     "src/gate/index.ts": 2,
     "src/marks/tally.ts": 3,
     "src/player/index.ts": 5,
-    "src/player-dom/index.ts": 2,
-    "src/player-dom/play.ts": 4,
     "src/player-marks/index.ts": 4,
     "src/record/index.ts": 1,
     "src/record-dom/capture.ts": 1,
@@ -27,7 +25,6 @@
   "fn-boundary": {
     "src/browser/index.ts": 1,
     "src/health/index.ts": 1,
-    "src/player-dom/index.ts": 1,
     "src/record/index.ts": 1,
     "src/record-dom/index.ts": 1,
     "src/server/health.ts": 1
@@ -47,8 +44,6 @@
     "src/marks/tally.ts": 4,
     "src/node/index.ts": 1,
     "src/player/index.ts": 3,
-    "src/player-dom/index.ts": 14,
-    "src/player-dom/play.ts": 27,
     "src/record/index.ts": 4,
     "src/record-dom/capture.ts": 7,
     "src/record-dom/index.ts": 10,
@@ -78,8 +73,6 @@
     "src/marks/tally.ts": 8,
     "src/node/index.ts": 7,
     "src/player/index.ts": 5,
-    "src/player-dom/index.ts": 8,
-    "src/player-dom/play.ts": 82,
     "src/player-marks/index.ts": 11,
     "src/record/index.ts": 6,
     "src/record-dom/capture.ts": 73,
@@ -120,8 +113,6 @@
     "src/marks/tally.ts": 7,
     "src/node/index.ts": 3,
     "src/player/index.ts": 11,
-    "src/player-dom/index.ts": 11,
-    "src/player-dom/play.ts": 18,
     "src/player-marks/index.ts": 4,
     "src/record/index.ts": 5,
     "src/record-dom/capture.ts": 14,
@@ -171,7 +162,6 @@
     "src/domain/plain.ts": 1,
     "src/health/index.ts": 1,
     "src/node/index.ts": 2,
-    "src/player-dom/index.ts": 1,
     "src/record-dom/index.ts": 3,
     "src/record-marks/index.ts": 4,
     "src/server/sql.ts": 2,
@@ -188,8 +178,6 @@
     "src/marks/tally.ts": 1,
     "src/node/index.ts": 2,
     "src/player/index.ts": 5,
-    "src/player-dom/index.ts": 3,
-    "src/player-dom/play.ts": 35,
     "src/player-marks/index.ts": 4,
     "src/record/index.ts": 2,
     "src/record-dom/capture.ts": 20,
@@ -212,8 +200,6 @@
     "src/gate/index.ts": 1,
     "src/marks/tally.ts": 1,
     "src/player/index.ts": 2,
-    "src/player-dom/index.ts": 2,
-    "src/player-dom/play.ts": 43,
     "src/player-marks/index.ts": 7,
     "src/record/index.ts": 17,
     "src/record-dom/capture.ts": 14,
@@ -241,7 +227,6 @@
   "no-in": {
     "src/domain/dom.ts": 3,
     "src/domain/trim.ts": 1,
-    "src/player-dom/play.ts": 1,
     "src/record/index.ts": 1,
     "src/record-dom/capture.ts": 1,
     "src/say/index.ts": 3,
@@ -251,14 +236,11 @@
   "no-try": {
     "src/gate/index.ts": 1,
     "src/player/index.ts": 1,
-    "src/player-dom/play.ts": 9,
     "src/record-dom/capture.ts": 4,
     "src/vite/index.js": 1
   },
   "no-cast": {
     "src/node/index.ts": 4,
-    "src/player-dom/index.ts": 1,
-    "src/player-dom/play.ts": 25,
     "src/record-dom/capture.ts": 14,
     "src/say/index.ts": 2,
     "src/viewer/index.ts": 1
@@ -268,7 +250,6 @@
     "src/viewer/index.ts": 1
   },
   "no-data-error": {
-    "src/player-dom/index.ts": 1,
     "src/record-dom/index.ts": 1,
     "src/seams/marks.ts": 1,
     "src/viewer/index.ts": 1
