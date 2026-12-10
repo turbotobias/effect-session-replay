@@ -285,8 +285,6 @@ const send = Effect.fn('replay.marks.send')(function* (
  * in a Scope of its own: the page's life, not the caller's.
  */
 export const start_marks = Effect.fn('replay.marks.start')(function* (options: TMarksOptions = {}) {
-  const context = yield* Effect.context<HttpClient.HttpClient>()
-  const run = Effect.runForkWith(context)
   const { base } = yield* ReplayTransport
   const pages = yield* ReplayPages
   const blocks = yield* ReplayMarksBlocks
@@ -343,8 +341,12 @@ export const start_marks = Effect.fn('replay.marks.start')(function* (options: T
   /** The recording's own Scope: its listeners, its beat and what waits, until `stop`. */
   const scope = yield* Scope.make()
   const in_scope = Scope.provide(scope)
-  const run_later = yield* in_scope(FiberSet.makeRuntime())
-  const later: TLater = (ms, then) => void run_later(Effect.sync(then).pipe(Effect.delay(ms)))
+  /** What the page's events start — a wait, a chunk's send — runs here, in the recording's Scope. */
+  const run_scoped = yield* in_scope(FiberSet.makeRuntime<HttpClient.HttpClient>())
+  const later: TLater = (ms, then) => void run_scoped(Effect.sync(then).pipe(Effect.delay(ms)))
+  /** Told once, by `stop`: the Scope closes, and its listeners, its beat and what waits go with it. */
+  const stopping = yield* Deferred.make<void>()
+  yield* Effect.forkDetach(Deferred.await(stopping).pipe(Effect.andThen(Scope.close(scope, Exit.void))))
 
   const save = () =>
     void write_visit({
@@ -455,8 +457,9 @@ export const start_marks = Effect.fn('replay.marks.start')(function* (options: T
     const events = state.events
     state.events = []
     save()
-    // Its own fiber, outside the recording's Scope: a chunk on its way goes on after `stop`.
-    run(send(tab, url, events, leaving))
+    // Started at once, so a closing page's beacon goes before the page does; on its own, outside the
+    // recording's Scope, so a chunk on its way goes on after `stop`.
+    run_scoped(Effect.forkDetach(send(tab, url, events, leaving), { startImmediately: true }))
   }
 
   /** The page they are on, as it opens or comes back from the back-forward cache. */
@@ -582,12 +585,12 @@ export const start_marks = Effect.fn('replay.marks.start')(function* (options: T
     if (!state.recording) return
     mark_depth()
     state.recording = false
-    // Its listeners, its beat, what waits and the story's collector, off: what comes after is not heard.
-    run(Scope.close(scope, Exit.void))
     state.visit = { ...state.visit, stopped: true }
     // What was gathered goes; nothing after.
     flush(true)
     save()
+    // Its listeners, its beat, what waits and the story's collector, off: what comes after is not heard.
+    Deferred.doneUnsafe(stopping, Effect.void)
   }
 
   const passive = { passive: true } as const
@@ -613,7 +616,7 @@ export const start_marks = Effect.fn('replay.marks.start')(function* (options: T
       yield* Effect.sync(() => {
         before_sending()
         flush(false)
-      }).pipe(Effect.delay(MARKS_FLUSH_MS), Effect.repeat(Schedule.spaced(MARKS_FLUSH_MS)), Effect.forkScoped)
+      }).pipe(Effect.repeat(Schedule.spaced(MARKS_FLUSH_MS)), Effect.delay(MARKS_FLUSH_MS), Effect.forkScoped)
     }),
   )
 

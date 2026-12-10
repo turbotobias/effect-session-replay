@@ -113,9 +113,15 @@ describe('the marks recorder, on Effect’s clock', () => {
         ['start', 'page', 'key', 'depth'],
       )
       assert.strictEqual(decode_address(Object.fromEntries(first?.url.searchParams ?? [])).seq, 0)
+      // The next beat five seconds on: what was done since goes then, not a beat later.
+      state.now += 1_000
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k' }))
+      yield* TestClock.adjust(MARKS_FLUSH_MS)
+      yield* until_sent(fake.count, 2)
+      assert.lengthOf(yield* fake.chunks, 2, 'at ten seconds')
       yield* TestClock.adjust(MARKS_FLUSH_MS)
       yield* settle
-      assert.lengthOf(yield* fake.chunks, 1, 'a quiet beat sends nothing')
+      assert.lengthOf(yield* fake.chunks, 2, 'a quiet beat sends nothing')
       recording.stop()
     }).pipe(Effect.provide(fake.layer))
   })
@@ -176,8 +182,7 @@ describe('the marks recorder, on Effect’s clock', () => {
       Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true })
       document.dispatchEvent(new Event('visibilitychange'))
       Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true })
-      yield* settle
-      assert.strictEqual(state.beacons, 1, 'a small last chunk goes by beacon')
+      assert.strictEqual(state.beacons, 1, 'a small last chunk goes by beacon, before the event is over')
       recording.stop()
     }).pipe(Effect.provide(fake.layer))
   })

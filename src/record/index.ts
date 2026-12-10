@@ -341,8 +341,6 @@ export type TRecordOptions = typeof RecorderOptions.Type
  * a test gives its own window (`tab`).
  */
 export const start_recording = Effect.fn('replay.start')(function* (options: TRecordOptions = {}) {
-  const context = yield* Effect.context<HttpClient.HttpClient>()
-  const run = Effect.runForkWith(context)
   const { base } = yield* ReplayTransport
   const pages = yield* ReplayPages
   const gate = yield* ReplayGate
@@ -402,10 +400,16 @@ export const start_recording = Effect.fn('replay.start')(function* (options: TRe
   const keep = () => void write_visit(key, state.visit)
 
   // As the Scope closes, last: what is gathered is sent (its listeners and its waits are gone by then).
-  yield* Effect.addFinalizer(() => Effect.sync(() => end(false)))
-  /** What waits for the browser — a moment to spare, the page at rest — in the recording's Scope. */
-  const run_scoped = yield* FiberSet.makeRuntime()
+  yield* Effect.addFinalizer(() => Effect.suspend(() => finish))
+  /**
+   * What the page starts — a moment to spare, the page at rest, a chunk as the tab is hidden, the
+   * owner's visit deleted — runs here, in the recording's Scope.
+   */
+  const run_scoped = yield* FiberSet.makeRuntime<HttpClient.HttpClient>()
   const later = (ms: number, then: () => void) => run_scoped(Effect.sync(then).pipe(Effect.delay(ms)))
+  /** A send on its own, outside the recording's Scope: once on its way, it goes on as the page ends. */
+  const send_on_its_own = <E>(sending: Effect.Effect<void, E, HttpClient.HttpClient>) =>
+    run_scoped(Effect.forkDetach(sending, { startImmediately: true }))
 
   const held = held_none()
   // What failed to encode, by component and field, once each: said with the next chunk.
@@ -473,19 +477,22 @@ export const start_recording = Effect.fn('replay.start')(function* (options: TRe
     },
   }
 
-  /** Stop for good; what is gathered is sent unless `drop`. */
-  const end = (drop: boolean) => {
-    if (drop) {
-      state.dropped = true
-      state.frames = []
-      state.side = []
-      state.waiting = []
-    } else if (!state.done) {
-      encode_all()
-      run(flush(false))
-    }
+  /** Stop for good, and send nothing more: what is gathered is dropped. */
+  const drop = () => {
+    state.dropped = true
+    state.frames = []
+    state.side = []
+    state.waiting = []
     state.done = true
   }
+
+  /** Stop for good as the Scope closes: what is gathered goes, on its own. */
+  const finish = Effect.suspend(() => {
+    if (state.done) return Effect.void
+    state.done = true
+    encode_all()
+    return Effect.asVoid(Effect.forkDetach(flush(false), { startImmediately: true }))
+  })
 
   const flush = Effect.fn('replay.flush')(function* (leaving: boolean) {
     if (state.sending || state.dropped || (state.frames.length === 0 && state.side.length === 0)) return
@@ -533,7 +540,7 @@ export const start_recording = Effect.fn('replay.start')(function* (options: TRe
       state.side = [...sent_side, ...state.side]
       state.visit = { ...state.visit, head: { ...state.visit.head, events: state.visit.head.events - count } }
       yield* Effect.logWarning('replay: a chunk was not sent', sent.failure)
-      if (state.failures >= MAX_FAILURES || state.frames.length + state.side.length > MAX_PENDING) end(true)
+      if (state.failures >= MAX_FAILURES || state.frames.length + state.side.length > MAX_PENDING) drop()
     }
     // A value whose Schema could not encode it is a placeholder in the frame; said, never thrown.
     if (warnings.length > 0) yield* Effect.logDebug('replay: values sent as placeholders', warnings.splice(0))
@@ -549,10 +556,10 @@ export const start_recording = Effect.fn('replay.start')(function* (options: TRe
       // The owner, in a browser not yet marked: marked first, so the Worker keeps nothing more
       // of it; then what this tab sent of the visit is deleted, once a send in flight has landed.
       doc.cookie = choice_cookie(gate.cookie, 'off', win.location.protocol === 'https:')
-      end(true)
+      drop()
       clear_visit(key)
       if (state.sending) state.forget_after = true
-      else if (state.visit.seq > 0) run(forget(base, state.visit))
+      else if (state.visit.seq > 0) send_on_its_own(forget(base, state.visit))
       return
     }
     if (!state.visit.head.signed_in) {
@@ -599,7 +606,7 @@ export const start_recording = Effect.fn('replay.start')(function* (options: TRe
     if (visible) return
     // Hidden, maybe for good: what is gathered goes now, while the page can still send.
     encode_all()
-    run(flush(true))
+    send_on_its_own(flush(true))
   }
 
   /**
