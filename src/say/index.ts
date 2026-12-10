@@ -8,8 +8,13 @@
  * `hear_early()` keeps the page's own script errors from its first moment, before the recorder's
  * chunk has loaded: a product calls it once its gate lets the tab record (`effect-session-replay/gate`).
  *
+ * It carries no Effect but `Predicate` (a few hundred bytes for any page, recorded or not), so the
+ * rest is plain: its clock is the page's own, its listeners its own, each given back by `stop`.
+ *
  * @see ../story — the recorder's half: what it collects, and how each format keeps it
  */
+import * as Predicate from 'effect/Predicate'
+
 
 /** A step's name: lowercase words joined by `-`, at most 40 characters. A product's, never a guest's words. */
 export const STEP_NAME = /^[a-z][a-z0-9-]{0,39}$/
@@ -22,28 +27,35 @@ export type TSaid =
   | { readonly k: 'step'; readonly at: number; readonly name: string }
   | { readonly k: 'error'; readonly at: number; readonly what: string; readonly where: string }
 
-/** Where what was said waits in the tab, and the recorder's ear once it listens. */
-const QUEUE = '__effect_session_replay_said'
-const EAR = '__effect_session_replay_ear'
+/**
+ * Where what was said waits in the tab, and the recorder's ear once it listens: on `globalThis`, so
+ * a page's own copy of this module and the recorder's share them.
+ */
+declare global {
+  // A global's type is declared with `var`: `let` and `const` are not on `globalThis`.
+  var __effect_session_replay_said: Array<TSaid> | undefined
+  var __effect_session_replay_ear: ((said: TSaid) => void) | undefined
+}
 
-type THolder = { [QUEUE]?: Array<TSaid>; [EAR]?: (said: TSaid) => void }
-const holder = (): THolder => globalThis as THolder
+/** The page's clock, as a plain function a page calls says it: ms since 1970. */
+// effect-allow(no-date): the edge — said by a page outside any Effect, and this module carries none (its header)
+const now = (): number => Date.now()
 
 const said = (item: TSaid): void => {
-  const ear = holder()[EAR]
-  if (ear !== undefined) return ear(item)
-  const queue = (holder()[QUEUE] ??= [])
+  const ear = globalThis.__effect_session_replay_ear
+  if (Predicate.isNotUndefined(ear)) return ear(item)
+  const queue = (globalThis.__effect_session_replay_said ??= [])
   if (queue.length < SAID_MOST) queue.push(item)
 }
 
 /** A step of the product's own, reached: `booking-opened`, `deposit-asked`, `booked`. A name that is not one is not said. */
 export const say_step = (name: string): void => {
-  if (STEP_NAME.test(name)) said({ k: 'step', at: Date.now(), name })
+  if (STEP_NAME.test(name)) said({ k: 'step', at: now(), name })
 }
 
 /** A failure the product caught itself, in its own words (never a guest's: what is said is shown to its staff). */
 export const say_problem = (what: string, where = ''): void =>
-  said({ k: 'error', at: Date.now(), what: what.slice(0, 300), where: where.slice(0, 200) })
+  said({ k: 'error', at: now(), what: what.slice(0, 300), where: where.slice(0, 200) })
 
 /**
  * The recorder listens: what waited is handed over, in order (`waited`: its `at` is when it was
@@ -51,27 +63,33 @@ export const say_problem = (what: string, where = ''): void =>
  * What `stop` gives back: nothing is heard after it.
  */
 export const listen_said = (ear: (said: TSaid, waited: boolean) => void): (() => void) => {
-  const waiting = holder()[QUEUE] ?? []
-  delete holder()[QUEUE]
-  const now = (said: TSaid) => ear(said, false)
-  holder()[EAR] = now
-  for (const item of waiting) ear(item, true)
+  const waiting = globalThis.__effect_session_replay_said ?? []
+  globalThis.__effect_session_replay_said = undefined
+  const heard = (said: TSaid) => ear(said, false)
+  globalThis.__effect_session_replay_ear = heard
+  waiting.forEach((item) => ear(item, true))
   return () => {
-    if (holder()[EAR] === now) delete holder()[EAR]
+    if (globalThis.__effect_session_replay_ear === heard) globalThis.__effect_session_replay_ear = undefined
   }
 }
 
 /* ── Our own script errors ───────────────────────────────────────────────── */
 
-/** What an error event and a promise nobody caught say: read as plain values. */
-type TErrorEvent = { readonly message?: unknown; readonly filename?: unknown; readonly lineno?: unknown; readonly colno?: unknown; readonly error?: unknown }
+/**
+ * What an error event says, as a browser gives it (an `ErrorEvent`): its own shape, not the DOM's,
+ * so a product's Worker types a module that imports this one.
+ */
+// effect-allow(prefer-schema): a browser's ErrorEvent, typed with no DOM (a Worker's types have none); this module carries no Schema (its header)
+type TErrorEvent = { readonly message?: string; readonly filename?: string; readonly lineno?: number; readonly colno?: number }
+/** What a promise nobody caught says (a `PromiseRejectionEvent`): its reason is whatever was thrown. */
+// effect-allow(prefer-schema, no-unknown): as above; a reason is anything thrown, read by `Predicate.isError` before it is used
 type TRejection = { readonly reason: unknown }
 
+const is_rejection = (event: TErrorEvent | TRejection): event is TRejection => Predicate.hasProperty(event, 'reason')
+
 /** An address's path on `origin`, or nothing when it is another site's (or no address). */
-const ours = (address: string, origin: string): string | null => {
-  if (!address.startsWith(`${origin}/`)) return null
-  return address.slice(origin.length).split(/[?#]/)[0] ?? null
-}
+const ours = (address: string, origin: string): string | null =>
+  address.startsWith(`${origin}/`) ? (address.slice(origin.length).split(/[?#]/)[0] ?? null) : null
 
 /**
  * What a browser says of itself, never of a script (v0.8.3): `ResizeObserver loop completed with
@@ -82,18 +100,16 @@ const BROWSER_SAYS = /^(?:Uncaught )?(?:Error: )?ResizeObserver loop/i
 /** An address without its query and fragment. */
 const bare = (address: string): string => address.split(/[?#]/)[0] ?? address
 
-/** The first line of a stack that names a script of ours, as `path:line:column`. */
-const stack_where = (stack: string, origin: string): string | null => {
-  for (const line of stack.split('\n')) {
-    const at = line.indexOf(`${origin}/`)
-    if (at === -1) continue
-    const found = /^([^\s?#)]+)(?:[?#][^\s:)]*)?:(\d+):(\d+)/.exec(line.slice(at + origin.length))
-    if (found !== null) return `${found[1]}:${found[2]}:${found[3]}`
-  }
-  return null
+/** A line of a stack, as `path:line:column` when it names a script of ours. */
+const line_where = (line: string, origin: string): string | null => {
+  const at = line.indexOf(`${origin}/`)
+  const found = at === -1 ? null : /^([^\s?#)]+)(?:[?#][^\s:)]*)?:(\d+):(\d+)/.exec(line.slice(at + origin.length))
+  return Predicate.isNull(found) ? null : `${found[1]}:${found[2]}:${found[3]}`
 }
 
-const text_of = (value: unknown): string => (typeof value === 'string' ? value : '')
+/** The first line of a stack that names a script of ours, as `path:line:column`. */
+const stack_where = (stack: string, origin: string): string | null =>
+  stack.split('\n').reduce<string | null>((found, line) => found ?? line_where(line, origin), null)
 
 /**
  * A script error, when it is ours: thrown by a script from the page's own `origin`, by its file,
@@ -114,21 +130,20 @@ export const error_said = (
 ): TSaid | null => {
   // The page's own path on `origin`, or "" where it is not given: never a script's file.
   const own = ours(bare(page), origin) ?? ''
-  if ('reason' in event) {
+  if (is_rejection(event)) {
     const reason = event.reason
-    if (!(reason instanceof Error) || typeof reason.stack !== 'string') return null
+    if (!Predicate.isError(reason) || !Predicate.isString(reason.stack)) return null
     if (reason.name === 'AbortError') return null
     if (BROWSER_SAYS.test(reason.message)) return null
     const where = stack_where(reason.stack, origin)
-    if (where === null || (own !== '' && where.startsWith(`${own}:`))) return null
+    if (Predicate.isNull(where) || (own !== '' && where.startsWith(`${own}:`))) return null
     return { k: 'error', at, what: `${reason.name}: ${reason.message}`.slice(0, 300), where }
   }
-  if (BROWSER_SAYS.test(text_of(event.message))) return null
-  const file = ours(text_of(event.filename), origin)
-  if (file === null || file === own) return null
-  const line = typeof event.lineno === 'number' ? event.lineno : 0
-  const column = typeof event.colno === 'number' ? event.colno : 0
-  return { k: 'error', at, what: text_of(event.message).slice(0, 300), where: `${file}:${line}:${column}` }
+  const message = event.message ?? ''
+  if (BROWSER_SAYS.test(message)) return null
+  const file = ours(event.filename ?? '', origin)
+  if (Predicate.isNull(file) || file === own) return null
+  return { k: 'error', at, what: message.slice(0, 300), where: `${file}:${event.lineno ?? 0}:${event.colno ?? 0}` }
 }
 
 /**
@@ -143,27 +158,28 @@ export type TEarlyTab = {
 
 /** The page's own window, where there is one: a Worker has no `location`, and hears nothing. */
 const tab_here = (): TEarlyTab | undefined => {
-  const here: unknown = globalThis
-  return typeof here === 'object' && here !== null && 'location' in here && 'addEventListener' in here
-    ? (here as TEarlyTab)
+  const here: object = globalThis
+  return Predicate.hasProperty(here, 'location') && Predicate.hasProperty(here, 'addEventListener')
+    ? // effect-allow(no-cast): `globalThis` is a window in a tab and none in a Worker, which a build's types cannot say both of: what is there is checked above
+      (here as TEarlyTab)
     : undefined
 }
+
+/** What `hear_early` hears. */
+const HEARD = ['error', 'unhandledrejection'] as const
 
 /**
  * Keep the page's own script errors from now on, until the recorder takes over (`listen_said`
  * hears what waited). What `stop` gives back. Call it once the gate lets the tab record.
  */
 export const hear_early = (win: TEarlyTab | undefined = tab_here()): (() => void) => {
-  if (win === undefined) return () => {}
+  if (Predicate.isUndefined(win)) return () => {}
   const heard = (event: TErrorEvent | TRejection) => {
-    if (holder()[EAR] !== undefined) return
-    const item = error_said(event, win.location.origin, Date.now(), win.location.href)
-    if (item !== null) said(item)
+    if (Predicate.isNotUndefined(globalThis.__effect_session_replay_ear)) return
+    const item = error_said(event, win.location.origin, now(), win.location.href)
+    if (Predicate.isNotNull(item)) said(item)
   }
-  win.addEventListener('error', heard)
-  win.addEventListener('unhandledrejection', heard)
-  return () => {
-    win.removeEventListener('error', heard)
-    win.removeEventListener('unhandledrejection', heard)
-  }
+  // effect-allow(no-listener): the edge — a page calls this before any Effect has loaded, and this module carries none; `stop` removes both
+  HEARD.forEach((type) => win.addEventListener(type, heard))
+  return () => HEARD.forEach((type) => win.removeEventListener(type, heard))
 }

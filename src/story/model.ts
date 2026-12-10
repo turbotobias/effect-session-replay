@@ -9,9 +9,12 @@
  *
  * Plain values and functions (R1), and no Schema: a console's player loads it.
  */
+import * as Option from 'effect/Option'
+
 import { NO_ANSWER, is_problem, request_failed, type TStoryMark, type TStorySummary } from './mark'
 
 /** One mark on a player's line, at its moment in that player's clock. */
+// effect-allow(prefer-schema): a player's own value, never decoded, which a console's player loads, and it carries no Schema (this file's header)
 export type TStoryMoment = { readonly at: number; readonly mark: TStoryMark; readonly problem: boolean }
 
 /** The moments of a visit's marks, in time's order, each said whether it is a problem. */
@@ -38,6 +41,7 @@ export const LEAD_MS = 1_500
  * so a missing key is a type error. `{…}` is what a mark names. A product's steps are its own
  * words (`steps`): a step it does not name is said as its name.
  */
+// effect-allow(prefer-schema): words a console's player loads, which carries no Schema (this file's header)
 export type TStoryWords = {
   readonly error: string
   readonly failed: string
@@ -210,14 +214,17 @@ const PLAIN: Readonly<Record<string, TStoryFilter>> = {
 }
 
 /** A filter from an address's word; none for one that is not. */
-export const story_filter_of = (said: string | null | undefined): TStoryFilter | undefined => {
-  if (said === null || said === undefined) return undefined
-  const plain = PLAIN[said]
-  if (plain !== undefined) return plain
-  const step = /^(reached|left):([a-z][a-z0-9-]{0,39})$/.exec(said)
-  if (step === null) return undefined
-  return step[1] === 'reached' ? { _tag: 'Reached', step: step[2] ?? '' } : { _tag: 'LeftAt', step: step[2] ?? '' }
-}
+export const story_filter_of = (said: string | null | undefined): TStoryFilter | undefined =>
+  Option.getOrUndefined(
+    Option.flatMap(Option.fromNullishOr(said), (word) => Option.orElse(Option.fromUndefinedOr(PLAIN[word]), () => step_filter(word))),
+  )
+
+/** A step's filter, from its word: `reached:booked`, `left:deposit-asked`. */
+const step_filter = (word: string): Option.Option<TStoryFilter> =>
+  Option.map(
+    Option.fromNullishOr(/^(reached|left):([a-z][a-z0-9-]{0,39})$/.exec(word)),
+    (step): TStoryFilter => (step[1] === 'reached' ? { _tag: 'Reached', step: step[2] ?? '' } : { _tag: 'LeftAt', step: step[2] ?? '' }),
+  )
 
 /** A filter as an address says it: what {@link story_filter_of} reads back. */
 export const story_filter_said = (filter: TStoryFilter): string =>
@@ -253,8 +260,10 @@ export const story_filter_named = (
  * Does a visit's summary say what the filter asks? A visit recorded before v0.4.0 has no summary,
  * and matches none. `LeftAt` is the last step the visit reached.
  */
-export const story_matches = (summary: TStorySummary | undefined, filter: TStoryFilter): boolean => {
-  if (summary === undefined) return false
+export const story_matches = (summary: TStorySummary | undefined, filter: TStoryFilter): boolean =>
+  Option.exists(Option.fromUndefinedOr(summary), (said) => summary_matches(said, filter))
+
+const summary_matches = (summary: TStorySummary, filter: TStoryFilter): boolean => {
   switch (filter._tag) {
     case 'Problem':
       return problems_of(summary) > 0
@@ -277,5 +286,7 @@ export const story_matches = (summary: TStorySummary | undefined, filter: TStory
 
 /** How many problems a visit's summary counts: what a row shows beside the visit. */
 export const problems_of = (summary: TStorySummary | undefined): number =>
-  summary === undefined ? 0 : summary.errors + summary.failed + summary.slow + summary.rage + summary.dead
-
+  Option.match(Option.fromUndefinedOr(summary), {
+    onNone: () => 0,
+    onSome: (said) => said.errors + said.failed + said.slow + said.rage + said.dead,
+  })
