@@ -19,7 +19,7 @@ request, hosted on self
 | 🗄️ **Storage** | Anything with `put`, `get`, `list` and `delete` (a folder, Cloudflare R2)|
 | 🔒 **Private** | Typing is masked by default. Bots, Do Not Track and Global Privacy Control are never recorded |
 | 🐞 **Bugs** | Click on errors, failed requests and rage taps on the timeline |
-| ⚖️ **Cost** | 23.3 kB at page load, and 10.7 kB only for recorded visitors |
+| ⚖️ **Cost** | 24.6 kB at page load, and 12.5 kB only for recorded visitors |
 
 ```mermaid
 flowchart LR
@@ -31,7 +31,7 @@ flowchart LR
 ## Install
 
 ```bash
-npm i github:turbotobias/effect-session-replay#v0.8.2 effect@4.1
+npm i github:turbotobias/effect-session-replay#v0.9.0 effect@4.1
 ```
 
 ## Set it up with an agent
@@ -39,7 +39,7 @@ npm i github:turbotobias/effect-session-replay#v0.8.2 effect@4.1
 Paste this one line into Claude Code, Cursor or any coding agent:
 
 ```text
-Add session replay to this app by following https://raw.githubusercontent.com/turbotobias/effect-session-replay/v0.8.2/docs/setup.md
+Add session replay to this app by following https://raw.githubusercontent.com/turbotobias/effect-session-replay/v0.9.0/docs/setup.md
 ```
 
 The steps it follows are in [docs/setup.md](docs/setup.md).
@@ -59,11 +59,11 @@ Effect.runFork(
 )
 
 // ⚖️ on a mid phone
-//    load      +5 kB over your Effect app, +10.7 kB once recorded
-//    start     23 ms
-//    CPU       138 ms per minute of use
-//    memory    +0.8 MB
-//    network   19.4 kB per minute
+//    load      +5.8 kB over your Effect app, +12 kB once recorded
+//    start     27 ms
+//    CPU       154 ms per minute of use
+//    memory    +1.1 MB
+//    network   19.1 kB per minute
 ```
 
 **2 · Keep**, on your server, as a layer of your `HttpRouter`
@@ -86,9 +86,9 @@ HttpRouter.serve(
 )
 
 // ⚖️ in Node, counting Effect's own load
-//    start     183 ms
-//    memory    +13.7 MB
-//    CPU       0.39 ms per chunk kept
+//    start     118 ms
+//    memory    +14.9 MB
+//    CPU       0.35 ms per chunk kept
 ```
 
 **3 · Watch**, on an admin page
@@ -101,11 +101,11 @@ viewer(document.querySelector('#replays')!, {
 })
 
 // ⚖️ on a mid phone
-//    load      33.5 kB, +14.6 kB over your Effect app
-//    list      27 ms
-//    open      17 ms per visit
-//    CPU       9.7 ms per second of play
-//    memory    +2.3 MB
+//    load      37.6 kB, +17.2 kB over your Effect app
+//    list      28 ms
+//    open      11 ms per visit
+//    CPU       7.1 ms per second of play
+//    memory    +2.6 MB
 ```
 
 `effect` is a peer, so the core runs on your app's copy: one runtime. Every decision underneath is a service you can
@@ -130,7 +130,7 @@ export default defineConfig({
 })
 
 // ⚖️ dev only
-//    first page  +93 ms, once, while Vite pre-bundles the recorder
+//    first page  +109 ms, once, while Vite pre-bundles the recorder
 //    build       0 kB, unless you set endpoint
 ```
 
@@ -144,11 +144,11 @@ const stop = record({
 })
 
 // ⚖️ on a mid phone
-//    load      23.3 kB, +10.7 kB once recorded
-//    start     23 ms
-//    CPU       138 ms per minute of use
-//    memory    +0.8 MB
-//    network   19.4 kB per minute
+//    load      24.6 kB, +12.5 kB once recorded
+//    start     27 ms
+//    CPU       154 ms per minute of use
+//    memory    +1.1 MB
+//    network   19.1 kB per minute
 ```
 
 **2 · Keep**, on Node: Express, Connect or `node:http`, in a folder
@@ -164,9 +164,9 @@ app.use(
 )
 
 // ⚖️ in Node, counting Effect's own load
-//    start     121 ms
-//    memory    +14.2 MB
-//    CPU       1.27 ms per chunk written to disk
+//    start     127 ms
+//    memory    +15.4 MB
+//    CPU       1.19 ms per chunk written to disk
 ```
 
 …or on Cloudflare Workers, Bun or Deno, as a `fetch` handler (R2 here)
@@ -188,10 +188,10 @@ export default {
 }
 
 // ⚖️ counting Effect's own load
-//    bundle    +119.3 kB in your Worker
-//    start     183 ms, in Node
-//    memory    +13.7 MB
-//    CPU       0.39 ms per chunk kept
+//    bundle    +122.6 kB in your Worker
+//    start     118 ms, in Node
+//    memory    +14.9 MB
+//    CPU       0.35 ms per chunk kept
 ```
 
 **3 · Watch**: `viewer()` as above. It needs no Effect of yours.
@@ -253,18 +253,18 @@ your law asks for consent first, call `record()` after it.
 
 ## What it costs
 
-Measured by [`scripts/cost.mjs`](scripts/cost.mjs) on 2026-12-07: the tab and the viewer in Chromium at a mid phone's
+Measured by [`scripts/cost.mjs`](scripts/cost.mjs) on 2026-12-10: the tab and the viewer in Chromium at a mid phone's
 speed (CPU 4× slower), over one minute of scripted use against the same page recording nothing; the server in Node on
-darwin arm64, Node 26.14.0, where start and memory include loading Effect itself. Sizes are minified and gzipped.
+darwin arm64, Node 26.15.0, where start and memory include loading Effect itself. Sizes are minified and gzipped.
 
 | Example | Payload | Start | CPU | Memory | Network |
 | --- | --- | --- | --- | --- | --- |
-| `recording()`, with Effect | +5 kB at load, +10.7 kB once recorded | 23 ms | 138 ms per minute | +0.8 MB | 19.4 kB, 26 requests per minute |
-| `record()` | 23.3 kB at load, +10.7 kB once recorded | 23 ms | 138 ms per minute | +0.8 MB | 19.4 kB, 26 requests per minute |
-| `routes()` · `handler()` | +119.3 kB in a Worker | 183 ms | 0.39 ms per chunk | +13.7 MB | Your bucket: one write per chunk |
-| `middleware()`, Node | — | 121 ms | 1.27 ms per chunk | +14.2 MB | A file per chunk |
-| `viewer()` | 33.5 kB (+14.6 kB with Effect) | 27 ms to list | 9.7 ms per second of play | +2.3 MB | A visit's chunks, once |
-| `sessionReplay()`, Vite | 0 kB in a build without `endpoint` | +93 ms, first dev page | — | — | — |
+| `recording()`, with Effect | +5.8 kB at load, +12 kB once recorded | 27 ms | 154 ms per minute | +1.1 MB | 19.1 kB, 26 requests per minute |
+| `record()` | 24.6 kB at load, +12.5 kB once recorded | 27 ms | 154 ms per minute | +1.1 MB | 19.1 kB, 26 requests per minute |
+| `routes()` · `handler()` | +122.6 kB in a Worker | 118 ms | 0.35 ms per chunk | +14.9 MB | Your bucket: one write per chunk |
+| `middleware()`, Node | — | 127 ms | 1.19 ms per chunk | +15.4 MB | A file per chunk |
+| `viewer()` | 37.6 kB (+17.2 kB with Effect) | 28 ms to list | 7.1 ms per second of play | +2.6 MB | A visit's chunks, once |
+| `sessionReplay()`, Vite | 0 kB in a build without `endpoint` | +109 ms, first dev page | — | — | — |
 
 **GPU: none.** The recorder draws nothing, and the viewer draws the page as DOM, scaled by one CSS transform. Stored: a
 visit is about 70 kB (25–210 kB in production) in about 44 writes, so R2's free tier holds about 20,000 visits a month.
@@ -273,7 +273,7 @@ visit is about 70 kB (25–210 kB in production) in about 44 writes, so R2's fre
 
 |  | License | Where it runs | Free | Recorder, gzipped | Masked by default | Do Not Track · GPC | On the timeline | Beyond replay |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| **effect-session-replay** | Apache-2.0 | A library on your server, visits in your bucket. No database | Free; storage is yours | **23.3 kB**, +10.7 kB when recorded | Typing | ✅ · ✅ | Errors, failed requests, rage taps | — |
+| **effect-session-replay** | Apache-2.0 | A library on your server, visits in your bucket. No database | Free; storage is yours | **24.6 kB**, +12.5 kB when recorded | Typing | ✅ · ✅ | Errors, failed requests, rage taps | — |
 | [rrweb](https://github.com/rrweb-io/rrweb) | MIT | A library; you build the server and the viewer | Free | 22.6 kB (record only) | Passwords | ❌ · ❌ | With plugins, no viewer | — |
 | [PostHog](https://posthog.com/pricing) | MIT, `ee/` apart | Cloud, or ~50 services (ClickHouse, Kafka…) self-hosted, unsupported | 5,000 a month | 129.8 kB, recorder extra | Inputs | Opt-in · ❌ | Console, network | Analytics, heatmaps, funnels, mobile |
 | [OpenReplay](https://openreplay.com/pricing) | AGPL-3.0 | Cloud, or ~15 services on one VM | Self-hosted | 67.9 kB | Inputs | Opt-in · ❌ | Console, network, errors | Analytics, heatmaps, funnels, mobile |

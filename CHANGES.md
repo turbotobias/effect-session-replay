@@ -3,6 +3,47 @@
 Every change to the core gets a line here (DESIGN.md, "Rules for anyone changing the core"). The log only grows: a console on a newer
 core reads a visit an older one recorded. `adopt.mjs` prints what lies between a product's pin and the new one.
 
+## v0.9.0 — 2026-12-10 · The whole core the Effect way
+
+The owner: "a serious pass on the entire code base … so much stuff that should use effect that does not
+use effect … never deleting types … be very generous with using schemas … checks and balances that detects any usage
+that could have been written in effect … telemetry on everything and tests on everything." `scripts/effect-lint.mjs`
+counted 1,320 places across 28 rules (docs/effect-rules.md); there are none now, and `pnpm check` fails if one comes
+back. What stays outside Effect says why, next to it: 63 lines, and two per-node loops on measured hot paths
+(record-dom `capture.ts`, player-dom `play.ts`).
+
+- **Schemas for every shape**, read through `Schema.decodeUnknownEffect` where data comes in; errors are
+  `Schema.TaggedError` (same class names and `_tag`s). Where Schema would cost a recorded page or the player 13–15 kB
+  (`test/browser.test.ts` keeps it out of them), the Schemas live beside the code as types only and the reading is
+  Predicate and Option, accepting and rejecting what it did before.
+- **Types kept**: no casts, `any` or `!` left; branded ids (`id_of_name`, `seq_of_key`), literal unions (`browser_of`,
+  `os_of`, `ErrorReplaySend.reason`). Types only became more precise.
+- **Telemetry**: every effectful export is an `Effect.fn` span (`Effect.fnUntraced` on hot paths), annotated with the
+  visit id and sizes on the server.
+- **Timers, listeners and requests in a Scope**: the recorder's flush, the viewer's follow and polling, every
+  listener (one `listen.ts` for the three recorders); `destroy()` and a page's end stop all of it.
+- **The server**: buckets are services with typed errors (`src/server/bucket.ts`); `handler()`, `middleware()` and the
+  Vite plugin run each request once at the edge, in its own span.
+- **Tests on everything**: 182 new, every exported function among them, on `it.effect` and the TestClock; the domain's
+  answers pinned to v0.8.4's (4,000 random inputs a function and 300 recordings gave the same answers).
+- **effect-lint** also counts `Effect.run*With` as a run.
+
+Behaviour a product may notice:
+- The viewer's follow asks 1.5 s after the last answer, not on a fixed beat; `destroy()` also stops follow, the
+  newest-visit wait and requests in flight; a malformed `#replay=` opens nothing (it threw); it warns in the console
+  when a visit can't be read or drew nothing.
+- The player draws a malformed part of the log as nothing, where it threw; pausing cancels the pending frame.
+- `folder_bucket` makes its folder on first use; a drawn report whose `at` is malformed reads as 0 (was NaN) so a
+  sweep removes it; Node's `next` gets an `ErrorMiddleware` around the cause.
+- The marks recorder also checks "wrote in chat" before a hidden or closing page's last chunk.
+- The conformance fails a check on a body that isn't base64 or JSON, where the run crashed.
+
+The wire, the stored log and the buckets' layout are unchanged. Cost, gzipped: `record()` 24.6 kB at load
+(was 23.4), +12.5 kB once recorded (11.4); `recording()` +5.8 kB (5.0); the viewer
+37.6 kB (34.3); the Worker +122.6 kB (119.3).
+
+A product must: nothing.
+
 ## v0.8.4 — 2026-12-09 · A page in Thai keeps the end of its visit
 
 From the same reading of Keawloon's visits: a page going away sends its last chunk as it is when it is small, and

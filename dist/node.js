@@ -1,91 +1,161 @@
 // Built from src/ by scripts/build.mjs: edit the TypeScript, never this.
 import {
+  BucketMeta,
+  ErrorBucket,
+  ReplayObjects,
+  bucket_of_layer,
   handler,
   memory_bucket,
   routes
-} from "./chunk-M5OE24OS.js";
+} from "./chunk-B5SLX3M6.js";
 
 // src/node/index.ts
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { Readable } from "node:stream";
-var folder_bucket = (dir) => {
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+var LIST_DEFAULT = 1e3;
+var MetaFile = Schema.fromJsonString(BucketMeta);
+var encode_meta = Schema.encodeEffect(MetaFile);
+var decode_meta = Schema.decodeUnknownEffect(MetaFile);
+var GITIGNORE = "# effect-session-replay's visits, never committed\n*\n";
+var folder_objects = Effect.fn("replay.folder")(function* (dir) {
   const file = (key) => join(dir, encodeURIComponent(key));
-  const ready = mkdir(dir, { recursive: true }).then(
-    () => writeFile(join(dir, ".gitignore"), "# effect-session-replay's visits, never committed\n*\n")
+  const fs = (call, key) => (attempt) => Effect.tryPromise({ try: attempt, catch: (cause) => new ErrorBucket({ call, key, cause }) });
+  yield* fs("put", dir)(() => mkdir(dir, { recursive: true }));
+  yield* fs("put", ".gitignore")(() => writeFile(join(dir, ".gitignore"), GITIGNORE));
+  yield* Effect.annotateCurrentSpan({ "replay.dir": dir });
+  const meta_of = (key) => Effect.tryPromise(() => readFile(`${file(key)}.json`, "utf8")).pipe(
+    Effect.orElseSucceed(() => "{}"),
+    Effect.flatMap(decode_meta),
+    Effect.mapError((cause) => new ErrorBucket({ call: "read", key, cause }))
   );
-  return {
-    put: async (key, body, options) => {
-      await ready;
-      await writeFile(`${file(key)}.bin`, body === null ? new Uint8Array() : new Uint8Array(body));
-      await writeFile(`${file(key)}.json`, JSON.stringify(options?.customMetadata ?? {}));
-    },
-    get: async (key) => {
-      await ready;
-      const bytes = await readFile(`${file(key)}.bin`).catch(() => null);
-      if (bytes === null) return null;
-      return { arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) };
-    },
-    list: async ({ prefix, limit, cursor, include }) => {
-      await ready;
-      const keys = (await readdir(dir)).filter((name) => name.endsWith(".bin")).map((name) => decodeURIComponent(name.slice(0, -4))).filter((key) => key.startsWith(prefix)).sort();
-      const from = cursor === void 0 ? 0 : Number(cursor);
-      const taken = keys.slice(from, from + (limit ?? 1e3));
-      const truncated = from + taken.length < keys.length;
-      const objects = await Promise.all(
-        taken.map(async (key) => ({
-          key,
-          customMetadata: include?.includes("customMetadata") ? JSON.parse(await readFile(`${file(key)}.json`, "utf8").catch(() => "{}")) : void 0
-        }))
+  const objects = {
+    put: Effect.fn("replay.folder.put")(function* (key, body, meta) {
+      yield* Effect.annotateCurrentSpan({ "replay.key": key, "replay.bytes": body?.byteLength ?? 0 });
+      const said = yield* encode_meta(meta ?? {}).pipe(Effect.mapError((cause) => new ErrorBucket({ call: "put", key, cause })));
+      yield* fs("put", key)(
+        () => writeFile(
+          `${file(key)}.bin`,
+          Option.match(Option.fromNullOr(body), { onNone: () => new Uint8Array(), onSome: (bytes) => new Uint8Array(bytes) })
+        )
       );
-      return { objects, truncated, ...truncated ? { cursor: String(from + taken.length) } : {} };
-    },
-    delete: async (keys) => {
-      await ready;
-      for (const key of typeof keys === "string" ? [keys] : keys) {
-        await rm(`${file(key)}.bin`, { force: true });
-        await rm(`${file(key)}.json`, { force: true });
-      }
-    }
+      yield* fs("put", key)(() => writeFile(`${file(key)}.json`, said));
+    }),
+    get: Effect.fn("replay.folder.get")(function* (key) {
+      yield* Effect.annotateCurrentSpan({ "replay.key": key });
+      const bytes = yield* Effect.option(fs("get", key)(() => readFile(`${file(key)}.bin`)));
+      return Option.map(bytes, (read) => new Uint8Array(read).buffer);
+    }),
+    list: Effect.fn("replay.folder.list")(function* ({ prefix, limit, cursor, include }) {
+      const names = yield* fs("list", prefix)(() => readdir(dir));
+      const keys = yield* Effect.try({
+        try: () => names.filter((name) => name.endsWith(".bin")).map((name) => decodeURIComponent(name.slice(0, -4))).filter((key) => key.startsWith(prefix)).sort(),
+        catch: (cause) => new ErrorBucket({ call: "list", key: prefix, cause })
+      });
+      const from = Option.match(Option.fromUndefinedOr(cursor), { onNone: () => 0, onSome: Number });
+      const taken = keys.slice(from, from + (limit ?? LIST_DEFAULT));
+      const truncated = from + taken.length < keys.length;
+      const metadata = include?.includes("customMetadata") ?? false;
+      const objects2 = yield* Effect.forEach(
+        taken,
+        (key) => metadata ? Effect.map(meta_of(key), (customMetadata) => ({ key, customMetadata })) : Effect.succeed({ key }),
+        { concurrency: "unbounded" }
+      );
+      yield* Effect.annotateCurrentSpan({ "replay.prefix": prefix, "replay.keys": objects2.length });
+      return { objects: objects2, truncated, ...truncated ? { cursor: String(from + taken.length) } : {} };
+    }),
+    delete: Effect.fn("replay.folder.delete")(function* (keys) {
+      yield* Effect.annotateCurrentSpan({ "replay.keys": keys.length });
+      yield* Effect.forEach(
+        keys,
+        (key) => Effect.andThen(
+          fs("delete", key)(() => rm(`${file(key)}.bin`, { force: true })),
+          fs("delete", key)(() => rm(`${file(key)}.json`, { force: true }))
+        ),
+        { discard: true }
+      );
+    })
   };
-};
+  return objects;
+});
+var folder_bucket = (dir) => bucket_of_layer(Layer.effect(ReplayObjects, folder_objects(dir)));
+var header_value = (value) => Predicate.isString(value) ? value : value.join(", ");
+var body_of = (req) => Stream.toReadableStream(
+  Stream.fromAsyncIterable(req, (cause) => new ErrorBucket({ call: "read", key: req.url ?? "/", cause })).pipe(
+    Stream.filter(Predicate.isUint8Array)
+  )
+);
 var web_request = (req) => {
   const url = new URL(req.originalUrl ?? req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
-  const headers = new Headers();
-  for (const [name, value] of Object.entries(req.headers)) {
-    if (value !== void 0 && !name.startsWith(":")) headers.set(name, Array.isArray(value) ? value.join(", ") : value);
-  }
+  const headers = new Headers(
+    Object.entries(req.headers).flatMap(
+      ([name, value]) => Predicate.isUndefined(value) || name.startsWith(":") ? [] : [[name, header_value(value)]]
+    )
+  );
   const bodied = req.method !== "GET" && req.method !== "HEAD";
-  return new Request(url, {
+  const init = {
     method: req.method ?? "GET",
     headers,
-    ...bodied ? { body: Readable.toWeb(req), duplex: "half" } : {}
-  });
+    ...bodied ? { body: body_of(req), duplex: "half" } : {}
+  };
+  return new Request(url, init);
 };
-var send_response = async (res, response) => {
+var response_sent = Effect.fn("replay.node.send")(function* (res, response) {
   res.statusCode = response.status;
   response.headers.forEach((value, name) => res.setHeader(name, value));
-  res.end(Buffer.from(await response.arrayBuffer()));
+  const body = yield* Effect.tryPromise(() => response.arrayBuffer());
+  yield* Effect.annotateCurrentSpan({ "http.status": response.status, "replay.bytes": body.byteLength });
+  res.end(new Uint8Array(body));
+});
+var send_response = (res, response) => (
+  // effect-allow(no-run): a Promise for a caller outside Effect, who awaits the response written
+  Effect.runPromise(response_sent(res, response))
+);
+var ErrorMiddleware = class extends Schema.TaggedError()("ErrorMiddleware", {
+  cause: Schema.Defect()
+}) {
 };
+var answered = Effect.fn("replay.node.middleware", { kind: "server" })(
+  function* (replay, req, res, next) {
+    const on = (error) => Option.match(Option.fromUndefinedOr(next), {
+      onSome: (go_on) => go_on(Option.getOrUndefined(error)),
+      onNone: () => {
+        res.statusCode = Option.isNone(error) ? 404 : 500;
+        res.end();
+      }
+    });
+    const answer = yield* Effect.tryPromise({
+      try: () => replay(web_request(req)),
+      catch: (cause) => new ErrorMiddleware({ cause })
+    }).pipe(Effect.tapError((error) => Effect.sync(() => on(Option.some(error)))));
+    yield* Option.match(Option.fromUndefinedOr(answer), {
+      onNone: () => Effect.sync(() => on(Option.none())),
+      onSome: (response) => response_sent(res, response).pipe(
+        Effect.ignore({ log: "Warn", message: "replay response could not be written to Node" })
+      )
+    });
+  },
+  Effect.catchTag("ErrorMiddleware", (error) => Effect.logWarning("replay middleware could not answer", error.cause))
+);
 var middleware = (options) => {
   const replay = handler(options);
   return (req, res, next) => {
-    const on = (error) => {
-      if (next !== void 0) return next(error);
-      res.statusCode = error === void 0 ? 404 : 500;
-      res.end();
-    };
-    replay(web_request(req)).then(
-      (answer) => answer === void 0 ? on() : send_response(res, answer),
-      (error) => on(error)
-    );
+    Effect.runFork(answered(replay, req, res, next));
   };
 };
 export {
+  ErrorMiddleware,
   folder_bucket,
+  folder_objects,
   handler,
   memory_bucket,
   middleware,
+  response_sent,
   routes,
   send_response,
   web_request

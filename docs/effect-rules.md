@@ -51,7 +51,7 @@ node scripts/effect-lint.mjs --update  # lower the baseline (.effect-lint.json) 
 | `no-in` | `'key' in x` | a Schema; `Predicate.hasProperty` |
 | `no-let` | `let` | `const`; `Ref` for state an Effect changes; `Array.reduce` for an accumulator |
 | `no-loop` | `for`, `while` | `Array.map`, `Array.filterMap`, `Array.reduce`, `Effect.forEach`, `Effect.repeat`, `Stream` |
-| `no-run` | `Effect.runFork` and the like | compose; run once at the edge (principle 6), with an allowance saying so |
+| `no-run` | `Effect.runFork` and the like, `Effect.runForkWith(services)` and the other `*With` forms too | compose; run once at the edge (principle 6), with an allowance saying so |
 | `no-gen-wrapper` | `(x) => Effect.gen(function* () {…})` | `Effect.fn('name')(function* (x) {…})`, `Effect.fnUntraced` |
 | `no-data-error` | `Data.TaggedError`, `extends Error` | `Schema.TaggedError<E>()('E', { … })` |
 | `no-base64` | `atob`, `btoa`, `Buffer` base64 | `Base64.encode` / `Base64.decode` from `effect/encoding` |
