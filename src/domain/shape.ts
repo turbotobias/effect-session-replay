@@ -488,7 +488,7 @@ export const device_of = (agent: string): TReplayWhere['device'] =>
 /**
  * One of rrweb's events, as the core reads it: its kind, its moment, its data (each reader checks
  * the fields it reads). What `is_dom_event` lets through in a guest's tab, it decodes: a kind that
- * is a number, a moment that is a finite one.
+ * is a number, a moment that is a finite one (and a `delay`, when there is one, a number).
  */
 export const DomEvent = Schema.Struct({
   type: Schema.Number,

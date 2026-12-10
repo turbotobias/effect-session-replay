@@ -265,7 +265,7 @@ export const untouched_problems = (options: TUntouched): Array<string> => {
 }
 
 /** The same, as an Effect: a file that cannot be read is a failure, not a pass. */
-export const untouched = Effect.fn('Conformance.untouched')(function* (options: TUntouched) {
+export const untouched = Effect.fn('conformance.untouched')(function* (options: TUntouched) {
   return yield* Effect.try({
     try: () => untouched_problems(options),
     catch: (cause) => new ErrorUntouched({ reason: String(cause) }),

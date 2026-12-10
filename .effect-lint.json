@@ -1,10 +1,6 @@
 {
   "prefer-schema": {
     "src/browser/index.ts": 1,
-    "src/domain/dom.ts": 3,
-    "src/domain/drawn.ts": 2,
-    "src/domain/shape.ts": 1,
-    "src/domain/trim.ts": 3,
     "src/gate/index.ts": 2,
     "src/marks/tally.ts": 3,
     "src/player/index.ts": 5,
@@ -34,14 +30,6 @@
   },
   "no-typeof": {
     "src/browser/index.ts": 2,
-    "src/conformance/index.ts": 5,
-    "src/conformance/untouched.ts": 5,
-    "src/conformance-marks/index.ts": 5,
-    "src/domain/dom.ts": 11,
-    "src/domain/log.ts": 5,
-    "src/domain/plain.ts": 1,
-    "src/domain/shape.ts": 3,
-    "src/domain/trim.ts": 7,
     "src/gate/index.ts": 2,
     "src/health/index.ts": 1,
     "src/marks/tally.ts": 4,
@@ -64,15 +52,6 @@
   },
   "no-nullish-compare": {
     "src/browser/index.ts": 2,
-    "src/conformance/index.ts": 13,
-    "src/conformance/untouched.ts": 6,
-    "src/conformance-marks/index.ts": 8,
-    "src/domain/dom.ts": 7,
-    "src/domain/drawn.ts": 6,
-    "src/domain/log.ts": 6,
-    "src/domain/plain.ts": 4,
-    "src/domain/shape.ts": 4,
-    "src/domain/trim.ts": 15,
     "src/gate/index.ts": 2,
     "src/handler/index.ts": 2,
     "src/marks/tally.ts": 8,
@@ -104,16 +83,6 @@
     "src/viewer/index.ts": 6
   },
   "no-unknown": {
-    "src/conformance/index.ts": 5,
-    "src/conformance/untouched.ts": 6,
-    "src/conformance-marks/index.ts": 5,
-    "src/domain/dom.ts": 13,
-    "src/domain/drawn.ts": 1,
-    "src/domain/log.ts": 9,
-    "src/domain/mask.ts": 1,
-    "src/domain/plain.ts": 1,
-    "src/domain/shape.ts": 14,
-    "src/domain/trim.ts": 12,
     "src/gate/index.ts": 2,
     "src/health/index.ts": 1,
     "src/marks/format.ts": 2,
@@ -136,7 +105,6 @@
     "src/story/mark.ts": 6
   },
   "no-date": {
-    "src/conformance/index.ts": 1,
     "src/record/index.ts": 1,
     "src/record-dom/index.ts": 1,
     "src/record-marks/index.ts": 1,
@@ -149,8 +117,6 @@
     "src/viewer/index.ts": 1
   },
   "no-gen-wrapper": {
-    "src/conformance/index.ts": 1,
-    "src/conformance-marks/index.ts": 1,
     "src/handler/index.ts": 1,
     "src/record/index.ts": 1,
     "src/server/health.ts": 2,
@@ -160,15 +126,9 @@
     "src/testing/marks.ts": 1
   },
   "no-base64": {
-    "src/conformance/index.ts": 1,
-    "src/conformance-marks/index.ts": 1,
     "src/server/health.ts": 1
   },
   "no-json": {
-    "src/conformance/index.ts": 4,
-    "src/conformance/untouched.ts": 2,
-    "src/conformance-marks/index.ts": 7,
-    "src/domain/plain.ts": 1,
     "src/health/index.ts": 1,
     "src/node/index.ts": 2,
     "src/player-dom/index.ts": 1,
@@ -179,11 +139,6 @@
     "src/vite/index.js": 4
   },
   "no-loop": {
-    "src/conformance/untouched.ts": 12,
-    "src/domain/dom.ts": 3,
-    "src/domain/plain.ts": 3,
-    "src/domain/shape.ts": 1,
-    "src/domain/trim.ts": 5,
     "src/gate/index.ts": 1,
     "src/marks/tally.ts": 1,
     "src/node/index.ts": 2,
@@ -205,10 +160,6 @@
     "src/viewer/index.ts": 6
   },
   "no-let": {
-    "src/conformance/untouched.ts": 3,
-    "src/domain/dom.ts": 2,
-    "src/domain/plain.ts": 3,
-    "src/domain/trim.ts": 3,
     "src/gate/index.ts": 1,
     "src/marks/tally.ts": 1,
     "src/player/index.ts": 2,
@@ -228,7 +179,6 @@
     "src/vite/index.js": 2
   },
   "no-async": {
-    "src/conformance-marks/index.ts": 1,
     "src/handler/index.ts": 3,
     "src/node/index.ts": 7,
     "src/server/health.ts": 1,
@@ -239,8 +189,6 @@
     "src/vite/index.js": 1
   },
   "no-in": {
-    "src/domain/dom.ts": 3,
-    "src/domain/trim.ts": 1,
     "src/player-dom/play.ts": 1,
     "src/record/index.ts": 1,
     "src/record-dom/capture.ts": 1,

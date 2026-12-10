@@ -204,14 +204,16 @@ export const trimmed = <E extends TTrimmable>(
   })
 }
 
+/** The fields a mark stands in for, but a mount's args. */
+const MARKED = ['props', ...TOO_LARGE] as const
+
 /** The encoded frame with what `trimmed` left out said as its marks. */
 export const marked = <F extends { readonly _tag: string }>(frame: F, marks: TMarks): F => {
-  const out = Arr.reduce(['props', ...TOO_LARGE] as const, frame, (said, field): F =>
-    Option.match(Option.fromUndefinedOr(marks[field]), {
-      onNone: () => said,
-      onSome: (mark) => ({ ...said, [field]: mark }),
-    }),
-  )
+  // Read, not wrapped in an Option: this runs for every frame the recorder sends with a mark.
+  const out = Arr.reduce(MARKED, frame, (said, field): F => {
+    const mark = marks[field]
+    return Predicate.isUndefined(mark) ? said : { ...said, [field]: mark }
+  })
   const source = Predicate.hasProperty(frame, 'source') ? frame.source : undefined
   return Predicate.isNotUndefined(marks.source_args) && Predicate.isObject(source)
     ? { ...out, source: { ...source, args: marks.source_args } }

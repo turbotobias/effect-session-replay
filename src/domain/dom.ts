@@ -144,12 +144,12 @@ export const DOM_WORDS_EN: TDomWords = { hidden: 'Hidden for privacy' }
 /* ── Inside a left-out part ──────────────────────────────────────────────── */
 
 /**
- * An object's field, whatever the object is: nothing of what is not one. No field the wire's
- * readers ask for is an array's, so an array has none. Read by `Predicate.isObject` and an index,
- * not `Predicate.hasProperty` (`in`, then the read): this runs for every node of every picture,
- * and one lookup is a fifth faster over a 33k-node page and 40k changes (measured).
+ * An object's field, whatever the object is (an array's too): nothing of what is not one. One
+ * `Reflect.get`, not `Predicate.hasProperty` (`in`, then the read): this runs for every node of
+ * every picture, and one lookup is a fifth faster over a 33k-node page and 40k changes (measured).
  */
-const field_of = <A>(value: A, key: string) => (Predicate.isObject(value) ? value[key] : undefined)
+const field_of = <A>(value: A, key: string): TDomEvent['data'] =>
+  Predicate.isObjectOrArray(value) ? Reflect.get(value, key) : undefined
 
 /** The objects in a list field, or none. */
 const list_of = <A>(value: A, key: string): ReadonlyArray<object> => {
