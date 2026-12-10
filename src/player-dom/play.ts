@@ -1129,6 +1129,7 @@ const built = Effect.fnUntraced(function* (events: ReadonlyArray<TDomEvent>, opt
   const frame = yield* DomPlayerFrame
   const context = yield* Effect.context<never>()
   // A console's play, from its own code, starts the frames: in the context the player was built in.
+  // effect-allow(no-run): the edge: a console's play button calls in from outside Effect, run in the player's own services
   const fork = Effect.runForkWith(context)
   return player_of(events, options, clock, frame, (effect) => fork(effect))
 })

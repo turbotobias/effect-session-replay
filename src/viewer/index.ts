@@ -290,7 +290,9 @@ export const viewing = Effect.fn('replay.viewer')(function* (root: HTMLElement, 
    * closes: so no FiberSet (`FiberSet.makeRuntime`, 1 kB gzipped more for the viewer, scripts/cost.mjs).
    */
   const services = yield* Effect.context()
+  // effect-allow(no-run): the edge: the page's listeners and callers outside Effect fork into the viewer's Scope (no FiberSet: 1 kB more)
   const run = Effect.runForkWith(services)
+  // effect-allow(no-run): the edge: a caller outside Effect awaits the viewer's answer (refresh, open)
   const run_promise = Effect.runPromiseWith(services)
   /** The viewer's own Scope: `destroy` closes it, and the caller's closing does. */
   const viewer_scope = yield* Scope.fork(yield* Effect.scope)

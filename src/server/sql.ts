@@ -250,6 +250,7 @@ export const sql_objects_layer: Layer.Layer<ReplayObjects, never, SqlClient.SqlC
  */
 export const sql_bucket = Effect.fn('replay.sql.bucket')(function* () {
   const objects = yield* sql_objects()
+  // effect-allow(no-run): the edge: R2's Promise-shaped bucket, called from outside Effect, runs in this one's services
   const run = Effect.runPromiseWith(yield* Effect.context<never>())
   const bucket: TReplayBucket = bucket_over((use) => run(use(objects)))
   return bucket

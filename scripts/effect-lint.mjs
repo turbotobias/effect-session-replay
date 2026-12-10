@@ -58,7 +58,7 @@ const ALLOW = /effect-allow\(([a-z-]+(?:\s*,\s*[a-z-]+)*)\):\s*\S.{3,}/
 const ALLOW_FILE = /effect-allow-file\(([a-z-]+(?:\s*,\s*[a-z-]+)*)\):\s*\S.{3,}/
 
 const TIMERS = new Set(['setTimeout', 'setInterval', 'clearTimeout', 'clearInterval'])
-const RUNS = new Set(['runPromise', 'runFork', 'runSync', 'runCallback', 'runPromiseExit', 'runSyncExit'])
+const RUNS = new Set(['runPromise', 'runFork', 'runSync', 'runCallback', 'runPromiseExit', 'runSyncExit', 'runPromiseWith', 'runForkWith', 'runSyncWith', 'runCallbackWith', 'runPromiseExitWith', 'runSyncExitWith'])
 
 /** The name a callee reads as: `a.b.c`, or `undefined` for anything computed. */
 const dotted = (node) => {
