@@ -21,6 +21,7 @@
  * @see ./visit.ts — what a chunk says of itself and of the visitor
  * @see ./tally.ts — what a recording says the reader did
  */
+import * as Arr from 'effect/Array'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 
@@ -50,6 +51,16 @@ const Size = Schema.Number.check(Schema.isInt(), Schema.isBetween({ minimum: 0, 
 /** Text of at most `max` characters. */
 export const Text = (max: number) => Schema.String.check(Schema.isMaxLength(max))
 
+/** The events a player lays on its tracks (`effect-session-replay/player-marks`), each by its kind: see {@link MarkEvent}. */
+export const PageMark = Schema.Struct({ k: Schema.Literal('page'), t: Ms, path: Text(300), title: Text(200), w: Size, h: Size, dh: Size })
+export const ResizeMark = Schema.Struct({ k: Schema.Literal('resize'), t: Ms, w: Size, h: Size, dh: Size })
+export const ScrollMark = Schema.Struct({ k: Schema.Literal('scroll'), t: Ms, x: Px, y: Px })
+export const MoveMark = Schema.Struct({ k: Schema.Literal('move'), t: Ms, x: Px, y: Px })
+export const TouchMark = Schema.Struct({ k: Schema.Literal('touch'), t: Ms, x: Px, y: Px })
+export const ClickMark = Schema.Struct({ k: Schema.Literal('click'), t: Ms, x: Px, y: Px, tag: Text(20), text: Text(60) })
+export const HiddenMark = Schema.Struct({ k: Schema.Literal('hidden'), t: Ms })
+export const VisibleMark = Schema.Struct({ k: Schema.Literal('visible'), t: Ms })
+
 /**
  * One event of a recording, by its kind:
  *
@@ -72,15 +83,15 @@ export const Text = (max: number) => Schema.String.check(Schema.isMaxLength(max)
  */
 export const MarkEvent = Schema.Union([
   Schema.Struct({ k: Schema.Literal('start'), t: Ms, format: Schema.Literal(MARKS_FORMAT) }),
-  Schema.Struct({ k: Schema.Literal('page'), t: Ms, path: Text(300), title: Text(200), w: Size, h: Size, dh: Size }),
-  Schema.Struct({ k: Schema.Literal('resize'), t: Ms, w: Size, h: Size, dh: Size }),
-  Schema.Struct({ k: Schema.Literal('scroll'), t: Ms, x: Px, y: Px }),
-  Schema.Struct({ k: Schema.Literal('move'), t: Ms, x: Px, y: Px }),
-  Schema.Struct({ k: Schema.Literal('touch'), t: Ms, x: Px, y: Px }),
-  Schema.Struct({ k: Schema.Literal('click'), t: Ms, x: Px, y: Px, tag: Text(20), text: Text(60) }),
+  PageMark,
+  ResizeMark,
+  ScrollMark,
+  MoveMark,
+  TouchMark,
+  ClickMark,
   Schema.Struct({ k: Schema.Literal('key'), t: Ms }),
-  Schema.Struct({ k: Schema.Literal('hidden'), t: Ms }),
-  Schema.Struct({ k: Schema.Literal('visible'), t: Ms }),
+  HiddenMark,
+  VisibleMark,
   Schema.Struct({ k: Schema.Literal('link'), t: Ms, href: Text(300), text: Text(60) }),
   Schema.Struct({ k: Schema.Literal('chat'), t: Ms }),
   Schema.Struct({ k: Schema.Literal('wrote'), t: Ms }),
@@ -110,5 +121,6 @@ export type TMarkOf<K extends TMarkEvent['k']> = Extract<TMarkEvent, { readonly 
 const decode_event = Schema.decodeUnknownOption(MarkEvent)
 
 /** A chunk's events, those that are events: one this player does not know is left out, not the chunk. */
+// effect-allow(no-unknown): the input a Schema decodes (`MarkEvent`): a chunk as its JSON read
 export const events_of = (chunk: unknown): ReadonlyArray<TMarkEvent> =>
-  Array.isArray(chunk) ? chunk.flatMap((item: unknown) => Option.toArray(decode_event(item))) : []
+  Arr.isArray(chunk) ? Arr.flatMap(chunk, (item) => Option.toArray(decode_event(item))) : []

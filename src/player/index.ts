@@ -15,12 +15,20 @@
  * Its words are `ReplayWords`', English unless a product gives its own; a
  * screen is named by the product's `ReplayPages.label`.
  *
- * Total and synchronous, so plain functions (R1).
+ * Total and synchronous, so plain functions (R1), over Schemas' types: a frame is
+ * what the log Schema says it is (`LogChunk`: anything), read field by field with
+ * `Predicate` and `Option`; what a player makes of it is a Schema of its own.
  *
  * @see ../domain/log.ts — a chunk's shape
  * @see ../domain/trim.ts — what the recorder leaves out, and its marks
  */
-import { filled, stand_ins, type TLogChunk, type TSide } from '../domain/log'
+import * as Arr from 'effect/Array'
+import * as Option from 'effect/Option'
+import * as Predicate from 'effect/Predicate'
+import * as Result from 'effect/Result'
+import * as Schema from 'effect/Schema'
+
+import { Side, filled, stand_ins, type TLogChunk, type TSide } from '../domain/log'
 import type { TReplayProblem } from '../domain/drawn'
 import { WORDS_EN, type TReplayWords } from '../seams'
 import { story_moments, type TStoryMoment } from '../story/model'
@@ -28,11 +36,11 @@ import { story_moments, type TStoryMoment } from '../story/model'
 export { REPLAY_PROBLEMS, type TDrawnReport, type TReplayProblem } from '../domain/drawn'
 
 /** A visit's log, every chunk's frames and samples in order, and the build that recorded it. */
-export type TVisitLog = {
-  readonly frames: ReadonlyArray<unknown>
-  readonly side: ReadonlyArray<TSide>
-  readonly build: string
-}
+export const VisitLog = Schema.Struct({ frames: Schema.Array(Schema.Unknown), side: Schema.Array(Side), build: Schema.String })
+export type TVisitLog = typeof VisitLog.Type
+
+/** One frame of the log, as its Schema says: anything, read field by field. */
+type TFrame = TVisitLog['frames'][number]
 
 /** The visit's chunks, in their order, as one log: the build is the first chunk's. */
 export const visit_log_of = (chunks: ReadonlyArray<TLogChunk>): TVisitLog => ({
@@ -42,24 +50,21 @@ export const visit_log_of = (chunks: ReadonlyArray<TLogChunk>): TVisitLog => ({
 })
 
 /** A field of a frame, whatever the frame is. */
-const field = (frame: unknown, key: string): unknown =>
-  typeof frame === 'object' && frame !== null ? Reflect.get(frame, key) : undefined
+const field = (frame: TFrame, key: string): TFrame => (Predicate.hasProperty(frame, key) ? frame[key] : undefined)
 
-const number_of = (value: unknown): number | undefined =>
-  typeof value === 'number' ? value : undefined
-
-const string_of = (value: unknown): string => (typeof value === 'string' ? value : '')
+/** Words a frame says under `key`; none for anything else. */
+const string_of = (frame: TFrame, key: string): string => {
+  const said = field(frame, key)
+  return Predicate.isString(said) ? said : ''
+}
 
 /** When a frame or a sample happened, ms since 1970. */
-const at_of = (frame: unknown): number | undefined => number_of(field(frame, 'at'))
+const at_of = (frame: TFrame): Option.Option<number> => Option.liftPredicate(field(frame, 'at'), Predicate.isNumber)
 
 /** The visit's first and last moments, over the log and the samples beside it. */
 export const span_of = (log: TVisitLog): { readonly start: number; readonly end: number } => {
-  const times = [...log.frames.map(at_of), ...log.side.map((item) => item.at)].filter(
-    (at): at is number => at !== undefined,
-  )
-  if (times.length === 0) return { start: 0, end: 0 }
-  return { start: Math.min(...times), end: Math.max(...times) }
+  const times = [...Arr.getSomes(log.frames.map(at_of)), ...log.side.map((item) => item.at)]
+  return Arr.isReadonlyArrayNonEmpty(times) ? { start: Math.min(...times), end: Math.max(...times) } : { start: 0, end: 0 }
 }
 
 /** A part's name, as its path ends: `/App/EventPage[/oslo]/EventView` → `EventView`. */
@@ -70,75 +75,60 @@ export const part_name = (path: string): string =>
     .at(-1) ?? path
 
 /** A part of the page the log names, by its path, and when it was first there. */
-export type TPart = { readonly path: string; readonly name: string; readonly at: number }
+export const Part = Schema.Struct({ path: Schema.String, name: Schema.String, at: Schema.Number })
+export type TPart = typeof Part.Type
 
 /** Every part the log mounted, in the order it first came. */
 export const parts_of = (log: TVisitLog): ReadonlyArray<TPart> => {
-  const seen: Record<string, true> = {}
-  const parts: Array<TPart> = []
-  for (const frame of log.frames) {
-    if (field(frame, '_tag') !== 'Mounted') continue
-    const path = string_of(field(frame, 'path'))
-    if (path === '' || seen[path] === true) continue
-    seen[path] = true
-    parts.push({ path, name: part_name(path), at: at_of(frame) ?? 0 })
-  }
-  return parts
+  const mounted = log.frames.flatMap((frame): ReadonlyArray<TPart> => {
+    const path = string_of(frame, 'path')
+    return field(frame, '_tag') === 'Mounted' && path !== ''
+      ? [{ path, name: part_name(path), at: Option.getOrElse(at_of(frame), () => 0) }]
+      : []
+  })
+  // The first of each path, in the order each first came.
+  return [...mounted.reduce((first, part) => (first.has(part.path) ? first : first.set(part.path, part)), new Map<string, TPart>()).values()]
 }
 
-/** One part's state at a moment, as the log sent it. */
-export type TPartState = {
-  readonly model: unknown
-  readonly props: unknown
-  readonly queries: unknown
-  readonly updates: number
-  readonly mounted: boolean
-}
+/** One part's state at a moment, as the log sent it: its Model, props and results are the product's own. */
+export const PartState = Schema.Struct({
+  model: Schema.Unknown,
+  props: Schema.Unknown,
+  queries: Schema.Unknown,
+  updates: Schema.Number,
+  mounted: Schema.Boolean,
+})
+export type TPartState = typeof PartState.Type
 
 /** The state `path` was in at `at`: its last Model, props and results the log sent before it. */
-export const state_at = (log: TVisitLog, path: string, at: number): TPartState | null => {
-  let state: TPartState | null = null
-  for (const frame of log.frames) {
-    if ((at_of(frame) ?? 0) > at) break
-    if (field(frame, 'path') !== path) continue
-    state = stepped(state, frame)
-  }
-  return state
-}
+export const state_at = (log: TVisitLog, path: string, at: number): TPartState | null =>
+  Option.getOrNull(
+    Arr.takeWhile(log.frames, (frame) => Option.getOrElse(at_of(frame), () => 0) <= at)
+      .filter((frame) => field(frame, 'path') === path)
+      .reduce(stepped, Option.none<TPartState>()),
+  )
 
 /** A part's state after one frame of its own. A frame that sends no results keeps the last ones. */
-const stepped = (state: TPartState | null, frame: unknown): TPartState | null => {
+const stepped = (state: Option.Option<TPartState>, frame: TFrame): Option.Option<TPartState> => {
   const tag = field(frame, '_tag')
   const sent = field(frame, 'queries')
-  const queries = sent === undefined ? (state?.queries ?? null) : sent
-  if (tag === 'Mounted')
-    return {
-      model: field(frame, 'model'),
-      props: field(frame, 'props'),
-      queries,
-      updates: 0,
-      mounted: true,
-    }
-  if (state === null) return null
-  if (tag === 'Update')
-    return {
-      ...state,
-      model: field(frame, 'model'),
-      props: field(frame, 'props'),
-      queries,
-      updates: state.updates + 1,
-    }
-  if (tag === 'PropsChanged') return { ...state, props: field(frame, 'props') }
-  if (tag === 'Unmounted') return { ...state, mounted: false }
-  return state
+  const queries = Predicate.isUndefined(sent) ? Option.match(state, { onNone: () => null, onSome: (had) => had.queries ?? null }) : sent
+  if (tag === 'Mounted') return Option.some({ model: field(frame, 'model'), props: field(frame, 'props'), queries, updates: 0, mounted: true })
+  return Option.map(state, (had): TPartState => {
+    if (tag === 'Update') return { ...had, model: field(frame, 'model'), props: field(frame, 'props'), queries, updates: had.updates + 1 }
+    if (tag === 'PropsChanged') return { ...had, props: field(frame, 'props') }
+    if (tag === 'Unmounted') return { ...had, mounted: false }
+    return had
+  })
 }
 
-/** Something the reader did or the page did, on the visit's line. */
-export type TMoment = { readonly at: number; readonly what: string; readonly kind: TMomentKind }
-export type TMomentKind = 'message' | 'page' | 'press' | 'away' | 'back'
+/** What kind of moment it was: a message a part was sent, a page, a press, the tab left and back. */
+export const MomentKind = Schema.Literals(['message', 'page', 'press', 'away', 'back'])
+export type TMomentKind = typeof MomentKind.Type
 
-/** A message's name: its `_tag`, which the log keeps in clear whatever it carries. */
-const message_tag = (message: unknown): string => string_of(field(message, '_tag'))
+/** Something the reader did or the page did, on the visit's line. */
+export const Moment = Schema.Struct({ at: Schema.Number, what: Schema.String, kind: MomentKind })
+export type TMoment = typeof Moment.Type
 
 /**
  * The visit's moments, in order: each message a part was sent (by its name and
@@ -150,48 +140,34 @@ export const moments_of = (
   words: TReplayWords = WORDS_EN,
   label: (path: string) => string = (path) => path,
 ): ReadonlyArray<TMoment> => {
-  const moments: Array<TMoment> = []
-  for (const frame of log.frames) {
-    if (field(frame, '_tag') !== 'Update') continue
-    const tag = message_tag(field(frame, 'message'))
-    if (tag === '') continue
-    moments.push({
-      at: at_of(frame) ?? 0,
-      what: `${part_name(string_of(field(frame, 'path')))} · ${tag}`,
-      kind: 'message',
-    })
-  }
-  for (const item of log.side) {
-    if (item._tag === 'Page') moments.push({ at: item.at, what: label(item.path), kind: 'page' })
-    else if (item._tag === 'Press') moments.push({ at: item.at, what: words.pressed, kind: 'press' })
-    else if (item._tag === 'Visibility')
-      moments.push({
-        at: item.at,
-        what: item.visible ? words.back_tab : words.left_tab,
-        kind: item.visible ? 'back' : 'away',
-      })
-  }
-  return moments.toSorted((a, b) => a.at - b.at)
+  const sent = log.frames.flatMap((frame): ReadonlyArray<TMoment> => {
+    // A message's name: its `_tag`, which the log keeps in clear whatever it carries.
+    const tag = field(frame, '_tag') === 'Update' ? string_of(field(frame, 'message'), '_tag') : ''
+    return tag === ''
+      ? []
+      : [{ at: Option.getOrElse(at_of(frame), () => 0), what: `${part_name(string_of(frame, 'path'))} · ${tag}`, kind: 'message' }]
+  })
+  const done = log.side.flatMap((item): ReadonlyArray<TMoment> => {
+    switch (item._tag) {
+      case 'Page':
+        return [{ at: item.at, what: label(item.path), kind: 'page' }]
+      case 'Press':
+        return [{ at: item.at, what: words.pressed, kind: 'press' }]
+      case 'Visibility':
+        return [{ at: item.at, what: item.visible ? words.back_tab : words.left_tab, kind: item.visible ? 'back' : 'away' }]
+      default:
+        return []
+    }
+  })
+  return [...sent, ...done].toSorted((a, b) => a.at - b.at)
 }
 
 /** The last sample of a kind at or before `at`. */
-const last_at = <T extends TSide['_tag']>(
-  log: TVisitLog,
-  tag: T,
-  at: number,
-): Extract<TSide, { readonly _tag: T }> | undefined => {
-  let found: Extract<TSide, { readonly _tag: T }> | undefined
-  for (const item of log.side) {
-    if (item.at > at) break
-    if (is_tag(item, tag)) found = item
-  }
-  return found
-}
-
-const is_tag = <T extends TSide['_tag']>(
-  item: TSide,
-  tag: T,
-): item is Extract<TSide, { readonly _tag: T }> => item._tag === tag
+const last_at = <T extends TSide['_tag']>(log: TVisitLog, tag: T, at: number): Option.Option<Extract<TSide, { readonly _tag: T }>> =>
+  Arr.findLast(
+    Arr.takeWhile(log.side, (item) => item.at <= at),
+    (item): item is Extract<TSide, { readonly _tag: T }> => item._tag === tag,
+  )
 
 /** The window the reader had before the visit said, a laptop's. */
 export const WINDOW_FIRST = { width: 1280, height: 800 } as const
@@ -199,35 +175,33 @@ export const WINDOW_FIRST = { width: 1280, height: 800 } as const
 /** How long a press stays drawn on the stage. */
 export const PRESS_MS = 600
 
+const Place = Schema.Struct({ x: Schema.Number, y: Schema.Number })
+
 /** What the stage draws at a moment: the window, the page, where it was scrolled, the pointer, presses. */
-export type TStage = {
-  readonly width: number
-  readonly height: number
-  readonly path: string
-  readonly scroll: { readonly x: number; readonly y: number }
-  readonly pointer: { readonly x: number; readonly y: number } | null
-  readonly presses: ReadonlyArray<{ readonly x: number; readonly y: number; readonly age: number }>
-  readonly visible: boolean
-}
+export const Stage = Schema.Struct({
+  width: Schema.Number,
+  height: Schema.Number,
+  path: Schema.String,
+  scroll: Place,
+  pointer: Schema.NullOr(Place),
+  presses: Schema.Array(Schema.Struct({ x: Schema.Number, y: Schema.Number, age: Schema.Number })),
+  visible: Schema.Boolean,
+})
+export type TStage = typeof Stage.Type
 
 export const stage_at = (log: TVisitLog, at: number): TStage => {
   const viewport = last_at(log, 'Viewport', at)
-  const page = last_at(log, 'Page', at)
   const scroll = last_at(log, 'Scroll', at)
-  const pointer = last_at(log, 'Pointer', at)
-  const visibility = last_at(log, 'Visibility', at)
   return {
-    width: viewport?.width ?? WINDOW_FIRST.width,
-    height: viewport?.height ?? WINDOW_FIRST.height,
-    path: page?.path ?? '',
-    scroll: { x: scroll?.x ?? 0, y: scroll?.y ?? 0 },
-    pointer: pointer === undefined ? null : { x: pointer.x, y: pointer.y },
+    width: Option.match(viewport, { onNone: () => WINDOW_FIRST.width, onSome: (said) => said.width }),
+    height: Option.match(viewport, { onNone: () => WINDOW_FIRST.height, onSome: (said) => said.height }),
+    path: Option.match(last_at(log, 'Page', at), { onNone: () => '', onSome: (page) => page.path }),
+    scroll: Option.match(scroll, { onNone: () => ({ x: 0, y: 0 }), onSome: ({ x, y }) => ({ x, y }) }),
+    pointer: Option.getOrNull(Option.map(last_at(log, 'Pointer', at), ({ x, y }) => ({ x, y }))),
     presses: log.side.flatMap((item) =>
-      item._tag === 'Press' && item.at <= at && at - item.at < PRESS_MS
-        ? [{ x: item.x, y: item.y, age: at - item.at }]
-        : [],
+      item._tag === 'Press' && item.at <= at && at - item.at < PRESS_MS ? [{ x: item.x, y: item.y, age: at - item.at }] : [],
     ),
-    visible: visibility?.visible ?? true,
+    visible: Option.match(last_at(log, 'Visibility', at), { onNone: () => true, onSome: (said) => said.visible }),
   }
 }
 
@@ -272,13 +246,11 @@ export const log_problem = (input: {
  * A player's drawing, run: what it drew, or `throws` when it threw — the
  * player's own error, which a console would otherwise show as nothing.
  */
-export const drawn_or_problem = <A>(draw: () => A): { readonly drawn: A } | { readonly problem: 'throws' } => {
-  try {
-    return { drawn: draw() }
-  } catch {
-    return { problem: 'throws' }
-  }
-}
+export const drawn_or_problem = <A>(draw: () => A): { readonly drawn: A } | { readonly problem: 'throws' } =>
+  Result.match(Result.try(draw), {
+    onSuccess: (drawn) => ({ drawn }),
+    onFailure: () => ({ problem: 'throws' }),
+  })
 
 /* ── The clock ───────────────────────────────────────────────────────────── */
 

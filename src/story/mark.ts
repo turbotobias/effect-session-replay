@@ -14,13 +14,21 @@
  * body), its status and how long it took; a tap names what was tapped only as the format would
  * (never a field, nor what the product masks).
  *
- * Plain values and functions (R1), and no Schema: a guest's page pays for every kilobyte.
+ * Plain values and functions (R1), and no Schema at run time: a guest's page pays for every kilobyte.
+ * Their types are the Schemas' (`../domain/story.ts`: `StoryMark`, `StorySummary`), imported as
+ * types only, so the tab carries none of them; a mark read back is read here, field by field,
+ * with `Option` and `Predicate`.
  *
  * @see ../say — what a product's page says of itself
  * @see ./collect.ts — how the tab collects them
  * @see ./model.ts — what a player and a list make of them
  */
+import * as Arr from 'effect/Array'
+import * as Option from 'effect/Option'
+import * as Predicate from 'effect/Predicate'
+
 import { contacts_masked } from '../domain/mask'
+import type { StoryMark, StorySummary } from '../domain/story'
 
 /** A request this long or longer is slow: the guest waited for it. */
 export const SLOW_MS = 3_000
@@ -59,27 +67,7 @@ export const NO_ANSWER = 0
  * - `load` — the page loaded, `ms` from the start of its navigation to its load event;
  * - `step` — the product's own step reached (`say_step`): its `name`, never a guest's words.
  */
-export type TStoryMark =
-  | { readonly k: 'error'; readonly at: number; readonly what: string; readonly where: string }
-  | {
-      readonly k: 'request'
-      readonly at: number
-      readonly method: string
-      readonly path: string
-      readonly status: number
-      readonly ms: number
-    }
-  | { readonly k: 'rage'; readonly at: number; readonly x: number; readonly y: number }
-  | {
-      readonly k: 'dead'
-      readonly at: number
-      readonly x: number
-      readonly y: number
-      readonly tag: string
-      readonly text: string
-    }
-  | { readonly k: 'load'; readonly at: number; readonly path: string; readonly ms: number }
-  | { readonly k: 'step'; readonly at: number; readonly name: string }
+export type TStoryMark = typeof StoryMark.Type
 export type TStoryKind = TStoryMark['k']
 export type TStoryOf<K extends TStoryKind> = Extract<TStoryMark, { readonly k: K }>
 
@@ -136,62 +124,67 @@ export const cut_path = (path: string): string =>
 
 /* ── A mark read back ────────────────────────────────────────────────────── */
 
-const field = (value: unknown, key: string): unknown =>
-  typeof value === 'object' && value !== null && !Array.isArray(value) ? Reflect.get(value, key) : undefined
-const number_in = (value: unknown, key: string): number | undefined => {
-  const said = field(value, key)
-  return typeof said === 'number' && Number.isFinite(said) ? said : undefined
+/** A step's name, as `say_step` takes it: lowercase words joined by `-`. */
+const STEP = /^[a-z][a-z0-9-]{0,39}$/
+
+/** What a recorded object says under `key`, before it is read. */
+const said_in = (value: object, key: string) => (Predicate.hasProperty(value, key) ? value[key] : undefined)
+/** A finite number it says. */
+const number_in = (value: object, key: string): Option.Option<number> =>
+  Option.filter(Option.liftPredicate(said_in(value, key), Predicate.isNumber), Number.isFinite)
+/** Words it says, at most `most`. */
+const text_in = (value: object, key: string, most: number): Option.Option<string> =>
+  Option.map(Option.liftPredicate(said_in(value, key), Predicate.isString), (said) => said.slice(0, most))
+/** A count it says: whole, at least 0, at most `at_most`. */
+const whole = (value: Option.Option<number>, at_most = 1e9): Option.Option<number> =>
+  Option.map(value, (said) => Math.max(0, Math.min(at_most, Math.round(said))))
+/** A place it says, rounded: 0 when it says none. */
+const place_in = (value: object, key: string): number => Math.round(Option.getOrElse(number_in(value, key), () => 0))
+const or_empty = (said: Option.Option<string>): string => Option.getOrElse(said, () => '')
+
+/** The mark a recorded object is, at `at`: by its kind, each field read and cut. */
+const marked = (value: object, at: number): Option.Option<TStoryMark> => {
+  const k = said_in(value, 'k')
+  switch (k) {
+    case 'error':
+      return Option.map(text_in(value, 'what', 300), (what) => ({ k, at, what, where: or_empty(text_in(value, 'where', 200)) }))
+    case 'request':
+      return Option.map(
+        Option.all({ path: text_in(value, 'path', 200), status: whole(number_in(value, 'status'), 999), ms: whole(number_in(value, 'ms')) }),
+        ({ path, status, ms }) => ({ k, at, method: Option.getOrElse(text_in(value, 'method', 10), () => 'GET'), path, status, ms }),
+      )
+    case 'rage':
+      return Option.some({ k, at, x: place_in(value, 'x'), y: place_in(value, 'y') })
+    case 'dead':
+      return Option.some({
+        k,
+        at,
+        x: place_in(value, 'x'),
+        y: place_in(value, 'y'),
+        tag: or_empty(text_in(value, 'tag', 20)),
+        text: or_empty(text_in(value, 'text', 60)),
+      })
+    case 'load':
+      return Option.map(whole(number_in(value, 'ms')), (ms) => ({ k, at, path: or_empty(text_in(value, 'path', 200)), ms }))
+    case 'step':
+      return Option.map(
+        Option.filter(text_in(value, 'name', 40), (name) => STEP.test(name)),
+        (name) => ({ k, at, name }),
+      )
+    default:
+      return Option.none()
+  }
 }
-const text_in = (value: unknown, key: string, most: number): string | undefined => {
-  const said = field(value, key)
-  return typeof said === 'string' ? said.slice(0, most) : undefined
-}
-const whole = (value: number | undefined, at_most = 1e9) =>
-  value === undefined ? undefined : Math.max(0, Math.min(at_most, Math.round(value)))
 
 /**
  * A mark, from what a recording says: only what a mark is, each field read and cut, so what a
  * player draws is always one. Anything else is none.
  */
-export const mark_of = (value: unknown): TStoryMark | undefined => {
-  const k = field(value, 'k')
-  const at = number_in(value, 'at')
-  if (at === undefined) return undefined
-  switch (k) {
-    case 'error': {
-      const what = text_in(value, 'what', 300)
-      return what === undefined ? undefined : { k, at, what, where: text_in(value, 'where', 200) ?? '' }
-    }
-    case 'request': {
-      const path = text_in(value, 'path', 200)
-      const status = whole(number_in(value, 'status'), 999)
-      const ms = whole(number_in(value, 'ms'))
-      if (path === undefined || status === undefined || ms === undefined) return undefined
-      return { k, at, method: text_in(value, 'method', 10) ?? 'GET', path, status, ms }
-    }
-    case 'rage':
-      return { k, at, x: Math.round(number_in(value, 'x') ?? 0), y: Math.round(number_in(value, 'y') ?? 0) }
-    case 'dead':
-      return {
-        k,
-        at,
-        x: Math.round(number_in(value, 'x') ?? 0),
-        y: Math.round(number_in(value, 'y') ?? 0),
-        tag: text_in(value, 'tag', 20) ?? '',
-        text: text_in(value, 'text', 60) ?? '',
-      }
-    case 'load': {
-      const ms = whole(number_in(value, 'ms'))
-      return ms === undefined ? undefined : { k, at, path: text_in(value, 'path', 200) ?? '', ms }
-    }
-    case 'step': {
-      const name = text_in(value, 'name', 40)
-      return name === undefined || !/^[a-z][a-z0-9-]{0,39}$/.test(name) ? undefined : { k, at, name }
-    }
-    default:
-      return undefined
-  }
-}
+// effect-allow(no-unknown): the input this reads (a recording's own), field by field: no Schema here, a guest's tab pays for it (this file's header)
+export const mark_of = (value: unknown): TStoryMark | undefined =>
+  Predicate.isObject(value)
+    ? Option.getOrUndefined(Option.flatMap(number_in(value, 'at'), (at) => marked(value, at)))
+    : undefined
 
 /* ── A visit's summary ───────────────────────────────────────────────────── */
 
@@ -203,15 +196,7 @@ export const mark_of = (value: unknown): TStoryMark | undefined => {
  * - `steps`: the product's steps reached, each once, in the order first reached;
  * - `load`: the slowest page's load, in ms; 0 when none was said.
  */
-export type TStorySummary = {
-  readonly errors: number
-  readonly failed: number
-  readonly slow: number
-  readonly rage: number
-  readonly dead: number
-  readonly steps: ReadonlyArray<string>
-  readonly load: number
-}
+export type TStorySummary = typeof StorySummary.Type
 
 export const STORY_NONE: TStorySummary = { errors: 0, failed: 0, slow: 0, rage: 0, dead: 0, steps: [], load: 0 }
 
@@ -246,24 +231,25 @@ export const story_counted = (summary: TStorySummary, mark: TStoryMark): TStoryS
 }
 
 /** A summary, as a tab kept it or a store read it back: each count a count, each step a step. None for nothing. */
+// effect-allow(no-unknown): the input this reads (a tab's or a store's own), field by field: no Schema here, a guest's tab pays for it (this file's header)
 export const summary_of = (value: unknown): TStorySummary | undefined => {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined
-  const count = (key: string) => whole(number_in(value, key), COUNT_MOST) ?? 0
-  const steps = field(value, 'steps')
+  if (!Predicate.isObject(value)) return undefined
+  const count = (key: string) => Option.getOrElse(whole(number_in(value, key), COUNT_MOST), () => 0)
+  const steps = said_in(value, 'steps')
   return {
     errors: count('errors'),
     failed: count('failed'),
     slow: count('slow'),
     rage: count('rage'),
     dead: count('dead'),
-    steps: Array.isArray(steps)
-      ? steps.filter((step): step is string => typeof step === 'string' && /^[a-z][a-z0-9-]{0,39}$/.test(step)).slice(0, STEPS_KEPT)
-      : [],
-    load: whole(number_in(value, 'load'), LOAD_MOST) ?? 0,
+    steps: Arr.isArray(steps) ? steps.filter(Predicate.isString).filter((step) => STEP.test(step)).slice(0, STEPS_KEPT) : [],
+    load: Option.getOrElse(whole(number_in(value, 'load'), LOAD_MOST), () => 0),
   }
 }
 
 /** Did anything go wrong in the visit, by its summary? */
 export const had_problem = (summary: TStorySummary | undefined): boolean =>
-  summary !== undefined &&
-  (summary.errors > 0 || summary.failed > 0 || summary.slow > 0 || summary.rage > 0 || summary.dead > 0 || summary.load >= SLOW_LOAD_MS)
+  Option.exists(
+    Option.fromUndefinedOr(summary),
+    (said) => said.errors > 0 || said.failed > 0 || said.slow > 0 || said.rage > 0 || said.dead > 0 || said.load >= SLOW_LOAD_MS,
+  )
