@@ -17,6 +17,12 @@ export type TReplayViteOptions = Omit<TRecordOptions, 'endpoint'> & {
 /** A bucket in a folder, shaped as R2's binding is: what the dev server keeps its visits in. */
 export declare const folder_bucket: (dir: string) => TReplayBucket
 
+/** The options a page's `record` is given, as a line of JavaScript: a pattern as the `RegExp` it is, anything else as JSON. */
+export declare const options_said: (options: Readonly<Record<string, unknown>>) => string
+
+/** Is this address the machine itself? None (a socket already gone) is taken as it. */
+export declare const loopback: (address: string | undefined) => boolean
+
 /** The plugin, named `vite-plugin-effect-session-replay`. */
 export declare function sessionReplay(options?: TReplayViteOptions): Plugin
 

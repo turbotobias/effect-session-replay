@@ -25,6 +25,8 @@
  *   on one is not recorded, and a recorded tab keeps nothing while it is on one.
  */
 
+import type { GateRules, Tab } from './shapes'
+
 /**
  * The page's own, as much of each as the gate reads: said here, not taken from
  * the DOM's types, so a product's Worker, whose types have none, reads this
@@ -40,10 +42,7 @@ declare const location: { readonly pathname: string }
  * is recorded on. Its `ReplayGate` and `ReplayPages`, as plain values, because
  * the first load holds no Effect.
  */
-export type TGateRules = {
-  readonly cookie: string
-  readonly private: RegExp
-}
+export type TGateRules = typeof GateRules.Type
 
 /**
  * `off` and `on` are the owner's. `probe` is the nightly probe's
@@ -54,14 +53,21 @@ export type TGateRules = {
  */
 export type TRecordingChoice = 'off' | 'on' | 'probe'
 
-/** What a `Cookie` header says the owner chose for this browser in `name`, or null for nothing. */
-export const choice_in = (cookie: string, name: string): TRecordingChoice | null => {
-  for (const part of cookie.split(';')) {
+/** Every choice a browser's cookie may hold. */
+const CHOICES: ReadonlyArray<TRecordingChoice> = ['off', 'on', 'probe']
+
+/** Is this one of the choices? */
+const is_choice = (value: string | undefined): value is TRecordingChoice => CHOICES.some((choice) => choice === value)
+
+/**
+ * What a `Cookie` header says the owner chose for this browser in `name`, or
+ * null for nothing: the first of its cookies by that name that holds a choice.
+ */
+export const choice_in = (cookie: string, name: string): TRecordingChoice | null =>
+  cookie.split(';').flatMap((part) => {
     const [key, value] = part.trim().split('=')
-    if (key === name && (value === 'off' || value === 'on' || value === 'probe')) return value
-  }
-  return null
-}
+    return key === name && is_choice(value) ? [value] : []
+  })[0] ?? null
 
 /**
  * How long a choice is kept: 400 days, the most a browser keeps any cookie.
@@ -76,7 +82,7 @@ export const choice_cookie = (name: string, choice: TRecordingChoice, secure: bo
 
 /** Is this browser recorded, as its cookie `name` says? For a console; false where there is no document. */
 export const recorded_here = (name: string): boolean =>
-  typeof document === 'undefined' ? false : choice_in(document.cookie, name) !== 'off'
+  Reflect.has(globalThis, 'document') && choice_in(document.cookie, name) !== 'off'
 /**
  * A browser that says it is a machine — in its user agent, or in a brand.
  *
@@ -100,29 +106,20 @@ const MACHINE =
  * Chrome, that is the one thing that says it is Lighthouse. Safari and
  * Firefox have no brands, and are read by their user agent alone.
  */
-export const brands_told = (brands: ReadonlyArray<string> | undefined): boolean =>
-  brands !== undefined &&
-  brands.length > 0 &&
-  (brands.some((brand) => MACHINE.test(brand)) ||
-    brands.every((brand) => brand === 'Chromium' || brand === 'Google Chrome'))
+export const brands_told = (brands: ReadonlyArray<string> | undefined): boolean => {
+  const named = brands ?? []
+  return (
+    named.length > 0 &&
+    (named.some((brand) => MACHINE.test(brand)) ||
+      named.every((brand) => brand === 'Chromium' || brand === 'Google Chrome'))
+  )
+}
 
 /** Why a tab does not record — or null, when it does. */
 export type TNotRecorded = 'owner' | 'machine' | 'asked' | 'unable' | 'private'
 
 /** What the tab is, as the rules read it. */
-export type TTab = {
-  readonly cookie: string
-  readonly agent: string
-  /** The brands a Chromium browser names itself by; nothing in one that has none. */
-  readonly brands: ReadonlyArray<string> | undefined
-  readonly automated: boolean
-  /** Global Privacy Control, or Do Not Track. */
-  readonly asked_not: boolean
-  /** Can the tab gzip (`CompressionStream`) and keep a visit (`sessionStorage`)? */
-  readonly able: boolean
-  /** The page it opened on. */
-  readonly path: string
-}
+export type TTab = typeof Tab.Type
 
 /** Does this tab record, by the product's rules? The rules above, in order; the probe's choice before a machine's. */
 export const not_recorded = (tab: TTab, rules: TGateRules): TNotRecorded | null => {
@@ -142,23 +139,25 @@ export const not_recorded = (tab: TTab, rules: TGateRules): TNotRecorded | null 
  * what its types say, and a private window may refuse its storage.
  */
 export const tab_now = (path: string = location.pathname): TTab => {
-  const nav: Record<string, unknown> = Object(navigator)
-  const said = Object(nav['userAgentData'])['brands']
-  let able = typeof CompressionStream === 'function'
-  try {
-    able &&= Reflect.get(globalThis, 'sessionStorage') !== undefined
-  } catch {
-    able = false
-  }
+  const nav: object = Object(navigator)
+  const said = Reflect.get(Object(Reflect.get(nav, 'userAgentData')), 'brands')
   return {
     cookie: document.cookie,
     agent: navigator.userAgent,
-    brands: Array.isArray(said)
-      ? said.map((entry: unknown) => String(Object(entry)['brand']))
-      : undefined,
-    automated: nav['webdriver'] === true,
-    asked_not: nav['globalPrivacyControl'] === true || nav['doNotTrack'] === '1',
-    able,
+    brands: Array.isArray(said) ? said.map((entry) => String(Reflect.get(Object(entry), 'brand'))) : undefined,
+    automated: Reflect.get(nav, 'webdriver') === true,
+    asked_not: Reflect.get(nav, 'globalPrivacyControl') === true || Reflect.get(nav, 'doNotTrack') === '1',
+    able: Reflect.has(globalThis, 'CompressionStream') && storage_kept(),
     path,
+  }
+}
+
+/** Can the tab keep a visit? A private window may refuse `sessionStorage`, and reading it then throws. */
+const storage_kept = (): boolean => {
+  // effect-allow(no-try): the first load holds no Effect (a few hundred bytes), and a refused sessionStorage throws as it is read
+  try {
+    return Boolean(Reflect.get(globalThis, 'sessionStorage'))
+  } catch {
+    return false
   }
 }

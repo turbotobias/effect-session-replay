@@ -14,9 +14,8 @@ import * as Context from 'effect/Context'
 import * as Data from 'effect/Data'
 import * as Effect from 'effect/Effect'
 import type * as Option from 'effect/Option'
-import type { HttpServerRequest } from 'effect/http'
 
-import type { TMarksAddress } from '../marks/visit'
+import type { MarksAbout, MarksBlocks, MarksKept, MarksPlayerWords } from './shapes'
 
 /** The page, as `ReplayMarksTags`' default reads it: said here, so a Worker's types (no DOM) read the seams too. */
 declare const document: { readonly documentElement: { readonly lang: string } }
@@ -33,10 +32,7 @@ declare const document: { readonly documentElement: { readonly lang: string } }
  *   inside it (`within`) is the chat opened (a `chat` mark), never a click,
  *   and the chat says so itself with a window event as it opens (`opened`).
  */
-export type TMarksBlocks = {
-  readonly unnamed: string
-  readonly chat: { readonly within: string; readonly opened: string } | null
-}
+export type TMarksBlocks = typeof MarksBlocks.Type
 
 /** The core's: `data-replay-block` names nothing, and there is no chat. */
 export const MARKS_BLOCKS_DEFAULT: TMarksBlocks = { unnamed: '[data-replay-block]', chat: null }
@@ -64,7 +60,7 @@ export type TMarksTags = {
 
 export const ReplayMarksTags = /* @__PURE__ */ Context.Reference<TMarksTags>('effect-session-replay/ReplayMarksTags', {
   defaultValue: () => ({
-    language: () => (typeof document === 'undefined' ? '' : document.documentElement.lang),
+    language: () => (Reflect.has(globalThis, 'document') ? document.documentElement.lang : ''),
     wrote: () => false,
   }),
 })
@@ -72,29 +68,19 @@ export const ReplayMarksTags = /* @__PURE__ */ Context.Reference<TMarksTags>('ef
 /* ── Visits: what the product keeps beside the chunks ────────────────────── */
 
 /** A chunk of a marks visit, just kept in the bucket: what it says, how much it weighed, and the request it came in. */
-export type TMarksKept = {
-  readonly address: TMarksAddress
-  /** The chunk's size, gzipped, as kept. */
-  readonly bytes: number
-  /** The request it came in: the product reads what it keeps of the visitor off it (the browser, the network). */
-  readonly request: HttpServerRequest.HttpServerRequest
-}
+export type TMarksKept = typeof MarksKept.Type
 
 /** What the product keeps of a visit that a player needs before its chunks. */
-export type TMarksAbout = {
-  /** When it started, ms since 1970. */
-  readonly started: number
-  /** When its newest chunk came. */
-  readonly updated: number
-  /** Ms from its start to its last event. */
-  readonly duration: number
-  /** The window, as the visit started, when said. */
-  readonly width: number | null
-  readonly height: number | null
-}
+export type TMarksAbout = typeof MarksAbout.Type
 
-/** The product's own store of visits did not answer. */
+/**
+ * The product's own store of visits did not answer. A `Data` error, not a
+ * Schema one: the seams are loaded in a guest's browser, which never reaches
+ * `effect/Schema` (test/browser.test.ts).
+ */
+// effect-allow(no-data-error): the seams are a browser entry kept off effect/Schema (test/browser.test.ts)
 export class ErrorMarksVisits extends Data.TaggedError('ErrorMarksVisits')<{
+  // effect-allow(no-unknown): whatever the product's own database threw; products construct it with theirs
   readonly cause: unknown
 }> {}
 
@@ -137,28 +123,7 @@ export const ReplayMarksEvents = /* @__PURE__ */ Context.Reference<{
  * record of them, so a missing key is a type error. `{host}` and `{text}` are
  * what a moment names.
  */
-export type TMarksWords = {
-  /** The stage. */
-  readonly loading: string
-  readonly nothing_recorded: string
-  readonly away: string
-  readonly their_page: string
-  readonly play: string
-  readonly pause: string
-  readonly speed: string
-  readonly skip_idle: string
-  readonly time_in_visit: string
-  /** The moments on the visit's line. */
-  readonly left_for: string
-  readonly left_for_named: string
-  readonly opened_chat: string
-  readonly wrote_chat: string
-  readonly copied: string
-  readonly copied_plain: string
-  readonly left_tab: string
-  readonly came_back: string
-  readonly rage: string
-}
+export type TMarksWords = typeof MarksPlayerWords.Type
 
 /** The core's English: turbotobias.com's, as its owner reads it. */
 export const MARKS_WORDS_EN: TMarksWords = {

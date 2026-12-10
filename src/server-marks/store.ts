@@ -12,29 +12,42 @@
  * @see ../marks/visit.ts — the keys
  * @see ./ingest.ts — the tab's door
  */
+import * as Arr from 'effect/Array'
 import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
+import * as Option from 'effect/Option'
+import * as Order from 'effect/Order'
+import * as Schema from 'effect/Schema'
+import * as Stream from 'effect/Stream'
 
+import type { TDrawnReport } from '../domain/drawn'
 import { MARKS_FORMAT, MARKS_MAX_CHUNKS, type TMarksFormat } from '../marks/format'
 import { marks_chunk_key, marks_prefix, marks_seq_of } from '../marks/visit'
 import { ReplayStorage, type TReplayBucket } from '../seams'
-import type { TDrawnReport } from '../domain/drawn'
-import { count_drawn, keep_drawn, prefixed, PROBES } from '../server/health'
-import { ErrorReplays } from '../server/store'
+import {
+  delete_all,
+  listed,
+  objects_of,
+  objects_under,
+  ReplayObjects,
+  type ErrorBucket,
+  type TBucketObject,
+  type TReplayObjects,
+} from '../server/bucket'
+import { count_drawn, keep_drawn, PROBES } from '../server/health'
+import { ErrorReplays, unanswered } from '../server/store'
 import { memory_bucket } from '../testing/bucket'
 
-/** A visit's chunks, by number in order, and the format they are in. */
-export type TMarksChunks = {
-  readonly seqs: ReadonlyArray<number>
-  readonly format: TMarksFormat
-}
+/** A marks visit's format, as a store reads it off its chunks. */
+export const MarksFormat = Schema.Literals([MARKS_FORMAT, 'rrweb'])
 
-const store = <A>(name: string, attempt: () => Promise<A>) =>
-  Effect.tryPromise({
-    try: attempt,
-    catch: () => new ErrorReplays({ reason: 'store' }),
-  }).pipe(Effect.withSpan(name, { kind: 'client' }))
+/** A visit's chunks, by number in order, and the format they are in. */
+export const MarksChunks = Schema.Struct({
+  seqs: Schema.Array(Schema.Int),
+  format: MarksFormat,
+})
+export type TMarksChunks = typeof MarksChunks.Type
 
 /** Keep one chunk, gzipped, marked with its format when it says one. */
 export type TMarksPut = (input: {
@@ -74,101 +87,86 @@ export class MarksStore extends Context.Service<
   /** Over the product's bucket (`ReplayStorage`). */
   static readonly layer: Layer.Layer<MarksStore, never, ReplayStorage> = Layer.effect(
     MarksStore,
-    Effect.gen(function* () {
-      return MarksStore.of(make(yield* ReplayStorage))
-    }),
-  )
+    ReplayObjects.useSync((objects) => MarksStore.of(make(objects))),
+  ).pipe(Layer.provide(ReplayObjects.layer))
 
   /** Over a bucket in hand. */
   static readonly layerFrom = (bucket: TReplayBucket): Layer.Layer<MarksStore> =>
-    Layer.succeed(MarksStore, MarksStore.of(make(bucket)))
+    Layer.succeed(MarksStore, MarksStore.of(make(objects_of(bucket))))
 
   /** Over a bucket in memory: what the tests write and read. */
   static readonly layerTest = (objects = memory_bucket()): Layer.Layer<MarksStore> => MarksStore.layerFrom(objects)
 }
 
+/** A bucket's work, its failure as the store's. */
+const stored = <A, R>(effect: Effect.Effect<A, ErrorBucket, R>): Effect.Effect<A, ErrorReplays, R> =>
+  Effect.catchTag(effect, 'ErrorBucket', unanswered)
+
 /** Every chunk of a visit, with its metadata, page by page: never more than twice what a visit may send. */
-const listed = (bucket: TReplayBucket, id: string) =>
-  Effect.gen(function* () {
-    const objects: Array<{ readonly key: string; readonly customMetadata?: Record<string, string> | undefined }> = []
-    let cursor: string | undefined
-    do {
-      const page = yield* store('replays.marks.list', () =>
-        bucket.list({
-          prefix: marks_prefix(id),
-          limit: 1000,
-          include: ['customMetadata'],
-          ...(cursor === undefined ? {} : { cursor }),
-        }),
-      )
-      objects.push(...page.objects)
-      cursor = page.truncated ? page.cursor : undefined
-    } while (cursor !== undefined && objects.length < MARKS_MAX_CHUNKS * 2)
-    return objects
-  })
+const chunks_of = (objects: TReplayObjects, id: string): Effect.Effect<Array<TBucketObject>, ErrorReplays> =>
+  stored(
+    listed(objects, { prefix: marks_prefix(id), limit: 1000, include: ['customMetadata'] }).pipe(
+      Stream.take(MARKS_MAX_CHUNKS * 2),
+      Stream.runCollect,
+    ),
+  )
 
 /** A store's own work over a bucket: what a reader's visits and the probe's both are. */
-const plain = (bucket: TReplayBucket): Omit<MarksStore['Service'], 'probe' | 'drawn' | 'undrawn'> => ({
+const plain = (objects: TReplayObjects): Omit<MarksStore['Service'], 'probe' | 'drawn' | 'undrawn'> => ({
   put: Effect.fn('replays.marks.put')(function* ({ id, seq, body, format }) {
-    yield* Effect.annotateCurrentSpan({ 'replay.seq': seq, 'replay.bytes': body.byteLength })
-    yield* store('replays.marks.put.chunk', () =>
-      bucket.put(marks_chunk_key(id, seq), body, format === undefined ? {} : { customMetadata: { format } }),
-    )
+    yield* Effect.annotateCurrentSpan({ 'replay.id': id, 'replay.seq': seq, 'replay.bytes': body.byteLength })
+    const meta = Option.match(Option.fromUndefinedOr(format), { onNone: () => undefined, onSome: (said) => ({ format: said }) })
+    yield* stored(objects.put(marks_chunk_key(id, seq), body, meta))
   }),
 
   open: Effect.fn('replays.marks.open')(function* (id) {
-    const objects = yield* listed(bucket, id)
-    const seqs = objects
-      .flatMap((object) => {
-        const seq = marks_seq_of(id, object.key)
-        return seq === null ? [] : [seq]
-      })
-      .sort((a, b) => a - b)
-    const format: TMarksFormat = objects.some((object) => object.customMetadata?.['format'] === MARKS_FORMAT)
+    const kept = yield* chunks_of(objects, id)
+    const seqs = Arr.sort(
+      Arr.getSomes(kept.map((object) => Option.fromNullOr(marks_seq_of(id, object.key)))),
+      Order.Number,
+    )
+    const format: TMarksFormat = kept.some((object) => object.customMetadata?.['format'] === MARKS_FORMAT)
       ? MARKS_FORMAT
       : 'rrweb'
+    yield* Effect.annotateCurrentSpan({ 'replay.id': id, 'replay.chunks': seqs.length, 'replay.format': format })
     return { seqs, format }
   }),
 
   chunk: Effect.fn('replays.marks.chunk')(function* (id, seq) {
-    const object = yield* store('replays.marks.get', () => bucket.get(marks_chunk_key(id, seq)))
-    if (object === null) return yield* new ErrorReplays({ reason: 'not_found' })
-    return yield* store('replays.marks.read', () => object.arrayBuffer())
+    yield* Effect.annotateCurrentSpan({ 'replay.id': id, 'replay.seq': seq })
+    const found = yield* stored(objects.get(marks_chunk_key(id, seq)))
+    if (Option.isNone(found)) return yield* new ErrorReplays({ reason: 'not_found' })
+    return found.value
   }),
 
   forget: Effect.fn('replays.marks.forget')(function* (id) {
-    const keys = (yield* listed(bucket, id)).map((object) => object.key)
-    // A thousand a call: R2's own ceiling on one delete.
-    for (let from = 0; from < keys.length; from += 1000) {
-      const some = keys.slice(from, from + 1000)
-      yield* store('replays.marks.delete', () => bucket.delete(some))
-    }
-    yield* Effect.annotateCurrentSpan({ 'replay.chunks': keys.length })
+    const keys = (yield* chunks_of(objects, id)).map((object) => object.key)
+    yield* stored(delete_all(objects, keys))
+    yield* Effect.annotateCurrentSpan({ 'replay.id': id, 'replay.chunks': keys.length })
     return keys.length
   }),
 })
 
-const failed = () => new ErrorReplays({ reason: 'store' })
-
-const make = (bucket: TReplayBucket): MarksStore['Service'] => {
-  const probes = plain(prefixed(bucket, PROBES))
+const make = (objects: TReplayObjects): MarksStore['Service'] => {
+  const probes = plain(objects_under(objects, PROBES))
   return {
-    ...plain(bucket),
+    ...plain(objects),
     probe: {
       put: probes.put,
       take: Effect.fn('replays.marks.probe.take')(function* (id) {
         const opened = yield* probes.open(id)
         if (opened.seqs.length === 0) return yield* new ErrorReplays({ reason: 'not_found' })
-        const chunks: Array<ArrayBuffer> = []
-        for (const seq of opened.seqs) chunks.push(yield* probes.chunk(id, seq))
+        const chunks = yield* Effect.forEach(opened.seqs, (seq) => probes.chunk(id, seq))
         yield* probes.forget(id)
         yield* Effect.annotateCurrentSpan({ 'replay.chunks': chunks.length })
         return { format: opened.format, chunks }
       }),
     },
     drawn: Effect.fn('replays.marks.drawn')(function* (id, report) {
-      yield* keep_drawn(bucket, id, report, Date.now(), failed)
+      yield* stored(keep_drawn(objects, id, report))
     }),
-    undrawn: (since) => count_drawn(bucket, since, failed).pipe(Effect.withSpan('replays.marks.undrawn')),
+    undrawn: Effect.fn('replays.marks.undrawn')(function* (since) {
+      return yield* stored(count_drawn(objects, since))
+    }),
   }
 }

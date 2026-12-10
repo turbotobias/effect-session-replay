@@ -17,10 +17,27 @@
  *
  * @see ../domain/drawn.ts — the problems
  */
+import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
+import * as Layer from 'effect/Layer'
+import * as Option from 'effect/Option'
+import * as Schema from 'effect/Schema'
+import * as Stream from 'effect/Stream'
+import { Base64 } from 'effect/encoding'
 
 import type { TDrawnReport } from '../domain/drawn'
 import type { TReplayBucket } from '../seams'
+import {
+  bucket_of_layer,
+  delete_all,
+  listed,
+  objects_of,
+  objects_under,
+  ReplayObjects,
+  type ErrorBucket,
+  type TBucketObject,
+  type TReplayObjects,
+} from './bucket'
 
 /** Where the probe's visits are kept, apart. */
 export const PROBES = 'probe/'
@@ -31,65 +48,69 @@ export const DRAWN = 'drawn/'
 /** How far back the health route counts: the probe runs nightly, so a day and a little. */
 export const HEALTH_MS = 26 * 60 * 60 * 1000
 
-/** The same bucket, every key under `prefix`: a store built over it never sees another key. */
-export const prefixed = (bucket: TReplayBucket, prefix: string): TReplayBucket => ({
-  put: (key, body, options) => bucket.put(prefix + key, body, options),
-  get: (key) => bucket.get(prefix + key),
-  delete: (keys) => bucket.delete(typeof keys === 'string' ? prefix + keys : keys.map((key) => prefix + key)),
-  list: async (options) => {
-    const page = await bucket.list({ ...options, prefix: prefix + options.prefix })
-    return { ...page, objects: page.objects.map((object) => ({ ...object, key: object.key.slice(prefix.length) })) }
-  },
-})
-
-/** The bucket did not answer. */
-const tried = <A, E>(name: string, attempt: () => Promise<A>, fail: () => E) =>
-  Effect.tryPromise({ try: attempt, catch: fail }).pipe(Effect.withSpan(name, { kind: 'client' }))
+/**
+ * The same bucket, every key under `prefix`: a store built over it never sees
+ * another key. Each call is the bucket's own, through `objects_under`.
+ */
+export const prefixed = (bucket: TReplayBucket, prefix: string): TReplayBucket =>
+  bucket_of_layer(Layer.succeed(ReplayObjects, objects_under(objects_of(bucket), prefix)))
 
 /** A report's key: one a visit, a player and a problem. */
 export const drawn_key = (visit: string, report: TDrawnReport): string =>
   `${DRAWN}${visit}/${report.player}/${report.problem}`
 
-/** Keep what a player heard of a visit, at `now`. */
-export const keep_drawn = <E>(bucket: TReplayBucket, visit: string, report: TDrawnReport, now: number, fail: () => E) =>
-  tried('replays.drawn.put', () => bucket.put(drawn_key(visit, report), null, { customMetadata: { at: String(now) } }), fail)
+/** A report's metadata: when it was heard, ms since 1970, as a string. */
+export const DrawnMeta = Schema.Struct({ at: Schema.NumberFromString })
+export type TDrawnMeta = typeof DrawnMeta.Type
 
-/** Every report kept, with when it was heard, page by page. */
-const drawn_kept = <E>(bucket: TReplayBucket, fail: () => E) =>
-  Effect.gen(function* () {
-    const kept: Array<{ readonly key: string; readonly at: number }> = []
-    let cursor: string | undefined
-    do {
-      const page = yield* tried(
-        'replays.drawn.list',
-        () => bucket.list({ prefix: DRAWN, include: ['customMetadata'], ...(cursor === undefined ? {} : { cursor }) }),
-        fail,
-      )
-      for (const object of page.objects) kept.push({ key: object.key, at: Number(object.customMetadata?.['at'] ?? '0') })
-      cursor = page.truncated ? page.cursor : undefined
-    } while (cursor !== undefined)
-    return kept
-  })
+const encode_meta = Schema.encodeSync(DrawnMeta)
+const decode_meta = Schema.decodeUnknownOption(DrawnMeta)
+
+/** When a report was heard: a report kept with no time reads as the first moment there was. */
+export const heard_at = (object: TBucketObject): number =>
+  Option.match(decode_meta(object.customMetadata), { onNone: () => 0, onSome: (meta) => meta.at })
+
+/** Keep what a player heard of a visit, now. */
+export const keep_drawn = Effect.fn('replays.drawn.put')(function* (
+  objects: TReplayObjects,
+  visit: string,
+  report: TDrawnReport,
+): Effect.fn.Return<void, ErrorBucket> {
+  const at = yield* Clock.currentTimeMillis
+  yield* Effect.annotateCurrentSpan({ 'replay.player': report.player, 'replay.problem': report.problem })
+  yield* objects.put(drawn_key(visit, report), null, encode_meta({ at }))
+})
+
+/** Every report kept, as the bucket hands them over. */
+const drawn_kept = (objects: TReplayObjects) => listed(objects, { prefix: DRAWN, include: ['customMetadata'] })
 
 /** How many reports were heard since `since`. */
-export const count_drawn = <E>(bucket: TReplayBucket, since: number, fail: () => E) =>
-  drawn_kept(bucket, fail).pipe(Effect.map((kept) => kept.filter((report) => report.at >= since).length))
+export const count_drawn = Effect.fn('replays.drawn.count')(function* (
+  objects: TReplayObjects,
+  since: number,
+): Effect.fn.Return<number, ErrorBucket> {
+  const heard = yield* drawn_kept(objects).pipe(
+    Stream.filter((object) => heard_at(object) >= since),
+    Stream.runCount,
+  )
+  yield* Effect.annotateCurrentSpan({ 'replay.undrawn': heard })
+  return heard
+})
 
 /** Retention: every report heard before `before` goes. How many went. */
-export const sweep_drawn = <E>(bucket: TReplayBucket, before: number, fail: () => E) =>
-  Effect.gen(function* () {
-    const old = (yield* drawn_kept(bucket, fail)).filter((report) => report.at < before).map((report) => report.key)
-    for (let from = 0; from < old.length; from += 1000) {
-      const some = old.slice(from, from + 1000)
-      yield* tried('replays.drawn.delete', () => bucket.delete(some), fail)
-    }
-    return old.length
-  })
+export const sweep_drawn = Effect.fn('replays.drawn.sweep')(function* (
+  objects: TReplayObjects,
+  before: number,
+): Effect.fn.Return<number, ErrorBucket> {
+  const old = yield* drawn_kept(objects).pipe(
+    Stream.filter((object) => heard_at(object) < before),
+    Stream.map((object) => object.key),
+    Stream.runCollect,
+  )
+  yield* delete_all(objects, old)
+  yield* Effect.annotateCurrentSpan({ 'replay.swept': old.length })
+  return old.length
+})
 
-/** Bytes as base64, a piece at a time (a spread of a large array overflows the stack). */
-export const base64_of = (bytes: Uint8Array): string => {
-  let binary = ''
-  for (let from = 0; from < bytes.length; from += 0x8000)
-    binary += String.fromCharCode(...bytes.subarray(from, from + 0x8000))
-  return btoa(binary)
-}
+/** Bytes as base64 (`effect/encoding`), as the probe reads its chunks back. */
+export const base64_of = (bytes: Uint8Array): string => Base64.encode(bytes)

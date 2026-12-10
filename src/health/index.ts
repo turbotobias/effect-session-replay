@@ -13,6 +13,7 @@
  * own: the visit is the address.
  */
 import * as Effect from 'effect/Effect'
+import * as Predicate from 'effect/Predicate'
 
 import type { TDrawnReport } from '../domain/drawn'
 
@@ -34,10 +35,12 @@ export const drawn_path = (watch: string, visit: string): string =>
  * player, with the console's own cookies. Whether the browser took it; a
  * console tells a visit's problem once.
  */
-export const tell_drawn = (path: string, report: TDrawnReport): Effect.Effect<boolean> =>
-  Effect.sync(() => {
-    const beacon: unknown = Reflect.get(navigator, 'sendBeacon')
-    if (typeof beacon !== 'function') return false
+export const tell_drawn: (path: string, report: TDrawnReport) => Effect.Effect<boolean> = Effect.fn('replay.drawn.tell')(
+  function* (path: string, report: TDrawnReport) {
+    yield* Effect.annotateCurrentSpan({ 'replay.player': report.player, 'replay.problem': report.problem })
+    if (!Predicate.isFunction(Reflect.get(navigator, 'sendBeacon'))) return false
+    // effect-allow(no-json): a guest's console never loads effect/Schema (test/browser.test.ts); the report is two strings
     const body = new Blob([JSON.stringify(report)], { type: 'application/json' })
     return navigator.sendBeacon(path, body)
-  }).pipe(Effect.withSpan('replay.drawn.tell', { attributes: { 'replay.player': report.player, 'replay.problem': report.problem } }))
+  },
+)

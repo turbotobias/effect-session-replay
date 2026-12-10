@@ -6,4 +6,6 @@
 export * from './store'
 export * from './ingest'
 export * from './sql'
-export { DRAWN, HEALTH_MS, PROBES, prefixed } from './health'
+export * from './bucket'
+export * from './health'
+export * from '../seams/shapes'
