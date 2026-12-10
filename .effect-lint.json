@@ -6,22 +6,16 @@
     "src/domain/shape.ts": 1,
     "src/domain/trim.ts": 3,
     "src/gate/index.ts": 2,
-    "src/marks/tally.ts": 3,
-    "src/player/index.ts": 5,
     "src/player-dom/index.ts": 2,
     "src/player-dom/play.ts": 4,
-    "src/player-marks/index.ts": 4,
     "src/record/index.ts": 1,
     "src/record-dom/capture.ts": 1,
     "src/record-dom/index.ts": 2,
     "src/record-marks/index.ts": 1,
-    "src/say/index.ts": 2,
     "src/seams/index.ts": 3,
     "src/seams/marks.ts": 4,
     "src/server/sql.ts": 1,
     "src/server-marks/store.ts": 1,
-    "src/story/mark.ts": 1,
-    "src/story/model.ts": 2,
     "src/testing/bucket.ts": 1
   },
   "fn-boundary": {
@@ -44,22 +38,17 @@
     "src/domain/trim.ts": 7,
     "src/gate/index.ts": 2,
     "src/health/index.ts": 1,
-    "src/marks/tally.ts": 4,
     "src/node/index.ts": 1,
-    "src/player/index.ts": 3,
     "src/player-dom/index.ts": 14,
     "src/player-dom/play.ts": 27,
     "src/record/index.ts": 4,
     "src/record-dom/capture.ts": 7,
     "src/record-dom/index.ts": 10,
     "src/record-marks/index.ts": 8,
-    "src/say/index.ts": 5,
     "src/seams/marks.ts": 1,
     "src/server/health.ts": 1,
     "src/server/ingest.ts": 4,
     "src/server/sql.ts": 5,
-    "src/story/collect.ts": 3,
-    "src/story/mark.ts": 5,
     "src/testing/bucket.ts": 1
   },
   "no-nullish-compare": {
@@ -75,33 +64,24 @@
     "src/domain/trim.ts": 15,
     "src/gate/index.ts": 2,
     "src/handler/index.ts": 2,
-    "src/marks/tally.ts": 8,
     "src/node/index.ts": 7,
-    "src/player/index.ts": 5,
     "src/player-dom/index.ts": 8,
     "src/player-dom/play.ts": 82,
-    "src/player-marks/index.ts": 11,
     "src/record/index.ts": 6,
     "src/record-dom/capture.ts": 73,
     "src/record-dom/index.ts": 23,
     "src/record-marks/index.ts": 16,
-    "src/say/index.ts": 8,
     "src/server/health.ts": 2,
     "src/server/ingest.ts": 5,
     "src/server/sql.ts": 7,
     "src/server/store.ts": 15,
     "src/server-marks/ingest.ts": 5,
     "src/server-marks/store.ts": 5,
-    "src/story/collect.ts": 7,
-    "src/story/mark.ts": 11,
-    "src/story/model.ts": 6,
     "src/testing/bucket.ts": 4,
-    "src/viewer/index.ts": 12,
     "src/vite/index.js": 4
   },
   "no-run": {
-    "src/browser/index.ts": 2,
-    "src/viewer/index.ts": 6
+    "src/browser/index.ts": 2
   },
   "no-unknown": {
     "src/conformance/index.ts": 5,
@@ -116,37 +96,28 @@
     "src/domain/trim.ts": 12,
     "src/gate/index.ts": 2,
     "src/health/index.ts": 1,
-    "src/marks/format.ts": 2,
-    "src/marks/tally.ts": 7,
     "src/node/index.ts": 3,
-    "src/player/index.ts": 11,
     "src/player-dom/index.ts": 11,
     "src/player-dom/play.ts": 18,
-    "src/player-marks/index.ts": 4,
     "src/record/index.ts": 5,
     "src/record-dom/capture.ts": 14,
     "src/record-dom/index.ts": 8,
     "src/record-marks/index.ts": 3,
-    "src/say/index.ts": 8,
     "src/seams/index.ts": 1,
     "src/seams/marks.ts": 1,
     "src/server/ingest.ts": 6,
-    "src/server/sql.ts": 5,
-    "src/story/collect.ts": 1,
-    "src/story/mark.ts": 6
+    "src/server/sql.ts": 5
   },
   "no-date": {
     "src/conformance/index.ts": 1,
     "src/record/index.ts": 1,
     "src/record-dom/index.ts": 1,
     "src/record-marks/index.ts": 1,
-    "src/say/index.ts": 3,
     "src/server/ingest.ts": 2,
     "src/server/store.ts": 1,
     "src/server-marks/ingest.ts": 2,
     "src/server-marks/store.ts": 1,
-    "src/testing/marks.ts": 1,
-    "src/viewer/index.ts": 1
+    "src/testing/marks.ts": 1
   },
   "no-gen-wrapper": {
     "src/conformance/index.ts": 1,
@@ -175,7 +146,6 @@
     "src/record-dom/index.ts": 3,
     "src/record-marks/index.ts": 4,
     "src/server/sql.ts": 2,
-    "src/viewer/index.ts": 1,
     "src/vite/index.js": 4
   },
   "no-loop": {
@@ -185,24 +155,18 @@
     "src/domain/shape.ts": 1,
     "src/domain/trim.ts": 5,
     "src/gate/index.ts": 1,
-    "src/marks/tally.ts": 1,
     "src/node/index.ts": 2,
-    "src/player/index.ts": 5,
     "src/player-dom/index.ts": 3,
     "src/player-dom/play.ts": 35,
-    "src/player-marks/index.ts": 4,
     "src/record/index.ts": 2,
     "src/record-dom/capture.ts": 20,
     "src/record-dom/index.ts": 2,
     "src/record-marks/index.ts": 2,
-    "src/say/index.ts": 2,
     "src/server/health.ts": 4,
     "src/server/sql.ts": 4,
     "src/server/store.ts": 9,
     "src/server-marks/store.ts": 3,
-    "src/story/collect.ts": 1,
-    "src/testing/bucket.ts": 1,
-    "src/viewer/index.ts": 6
+    "src/testing/bucket.ts": 1
   },
   "no-let": {
     "src/conformance/untouched.ts": 3,
@@ -210,11 +174,8 @@
     "src/domain/plain.ts": 3,
     "src/domain/trim.ts": 3,
     "src/gate/index.ts": 1,
-    "src/marks/tally.ts": 1,
-    "src/player/index.ts": 2,
     "src/player-dom/index.ts": 2,
     "src/player-dom/play.ts": 43,
-    "src/player-marks/index.ts": 7,
     "src/record/index.ts": 17,
     "src/record-dom/capture.ts": 14,
     "src/record-dom/index.ts": 2,
@@ -223,8 +184,6 @@
     "src/server/sql.ts": 1,
     "src/server/store.ts": 5,
     "src/server-marks/store.ts": 2,
-    "src/story/collect.ts": 10,
-    "src/viewer/index.ts": 8,
     "src/vite/index.js": 2
   },
   "no-async": {
@@ -235,7 +194,6 @@
     "src/server/sql.ts": 1,
     "src/testing/bucket.ts": 5,
     "src/testing/door.ts": 1,
-    "src/viewer/index.ts": 5,
     "src/vite/index.js": 1
   },
   "no-in": {
@@ -244,13 +202,10 @@
     "src/player-dom/play.ts": 1,
     "src/record/index.ts": 1,
     "src/record-dom/capture.ts": 1,
-    "src/say/index.ts": 3,
-    "src/server/ingest.ts": 1,
-    "src/story/collect.ts": 1
+    "src/server/ingest.ts": 1
   },
   "no-try": {
     "src/gate/index.ts": 1,
-    "src/player/index.ts": 1,
     "src/player-dom/play.ts": 9,
     "src/record-dom/capture.ts": 4,
     "src/vite/index.js": 1
@@ -259,43 +214,33 @@
     "src/node/index.ts": 4,
     "src/player-dom/index.ts": 1,
     "src/player-dom/play.ts": 25,
-    "src/record-dom/capture.ts": 14,
-    "src/say/index.ts": 2,
-    "src/viewer/index.ts": 1
+    "src/record-dom/capture.ts": 14
   },
   "no-promise": {
-    "src/node/index.ts": 1,
-    "src/viewer/index.ts": 1
+    "src/node/index.ts": 1
   },
   "no-data-error": {
     "src/player-dom/index.ts": 1,
     "src/record-dom/index.ts": 1,
-    "src/seams/marks.ts": 1,
-    "src/viewer/index.ts": 1
+    "src/seams/marks.ts": 1
   },
   "no-timer": {
     "src/record/index.ts": 6,
     "src/record-dom/capture.ts": 13,
     "src/record-dom/index.ts": 4,
-    "src/record-marks/index.ts": 4,
-    "src/viewer/index.ts": 7
+    "src/record-marks/index.ts": 4
   },
   "no-listener": {
     "src/record/index.ts": 5,
     "src/record-dom/capture.ts": 9,
     "src/record-dom/index.ts": 3,
-    "src/record-marks/index.ts": 4,
-    "src/say/index.ts": 2,
-    "src/story/collect.ts": 6,
-    "src/viewer/index.ts": 10
+    "src/record-marks/index.ts": 4
   },
   "no-fetch": {
-    "src/record-dom/index.ts": 1,
-    "src/viewer/index.ts": 1
+    "src/record-dom/index.ts": 1
   },
   "untested-module": {
     "src/browser": 1,
-    "src/viewer": 1,
     "src/vite": 1
   }
 }
