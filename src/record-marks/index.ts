@@ -45,6 +45,7 @@ import * as Schema from 'effect/Schema'
 import * as Scope from 'effect/Scope'
 import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http'
 
+import { listen } from '../record-dom/listen'
 import { MARKS_FORMAT, MARKS_MAX_CHUNKS, MAX_RECORDING_MS, MarkEvent, type TMarkEvent } from '../marks/format'
 import { MarksTallyState, new_tally } from '../marks/tally'
 import { MarksClient, MarksSummary, marks_path } from '../marks/visit'
@@ -204,32 +205,6 @@ const throttle = (now: () => number, later: TLater, ms: number, run: () => void)
       go()
     })
   }
-}
-
-/**
- * Hear `type` on `target` for as long as the Scope lives. The one place the marks recorder adds a
- * listener: heard at once, as the browser tells it (a page going away is gone a task later, so a
- * `Stream` of events would hear `pagehide` too late), and taken off as the Scope closes.
- */
-function listen<K extends keyof WindowEventMap>(
-  target: Window,
-  type: K,
-  heard: (event: WindowEventMap[K]) => void,
-  options?: AddEventListenerOptions,
-): Effect.Effect<void, never, Scope.Scope>
-function listen<K extends keyof DocumentEventMap>(
-  target: Document,
-  type: K,
-  heard: (event: DocumentEventMap[K]) => void,
-  options?: AddEventListenerOptions,
-): Effect.Effect<void, never, Scope.Scope>
-function listen(target: EventTarget, type: string, heard: () => void, options?: AddEventListenerOptions): Effect.Effect<void, never, Scope.Scope>
-function listen(target: EventTarget, type: string, heard: (event: Event) => void, options?: AddEventListenerOptions) {
-  return Effect.acquireRelease(
-    // effect-allow(no-listener): the file's one listener, added and taken off by acquireRelease in the recording's Scope
-    Effect.sync(() => target.addEventListener(type, heard, options)),
-    () => Effect.sync(() => target.removeEventListener(type, heard, options)),
-  )
 }
 
 /** What the device is, and how they came: the first chunk's `e`. */
