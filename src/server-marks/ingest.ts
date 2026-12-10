@@ -27,20 +27,28 @@
  * @see ./store.ts — the bucket
  */
 import * as ByteSize from 'effect/ByteSize'
+import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 import { HttpIncomingMessage, HttpServer, HttpServerRequest, HttpServerResponse } from 'effect/http'
 import { HttpApiBuilder } from 'effect/http-api'
 
-import { ReplayForbidden, ReplayNotFound, ReplayTooLarge, ReplayTooMany, ReplayUnavailable } from '../api'
+import {
+  ReplayForbidden,
+  ReplayHealth,
+  ReplayNotFound,
+  ReplayTooLarge,
+  ReplayTooMany,
+  ReplayUnavailable,
+} from '../api'
 import { MAX_CHUNK_BYTES } from '../domain/shape'
 import { choice_in } from '../gate'
 import { MarksAddress } from '../marks/visit'
-import { ReplayGate, ReplayMarksEvents, ReplayMarksVisits } from '../seams'
+import { ReplayGate, ReplayMarksEvents, ReplayMarksVisits, type TMarksAbout } from '../seams'
 import { base64_of, HEALTH_MS } from '../server/health'
 import { ErrorReplays } from '../server/store'
-import { LIVE_MS, MarksApi, MarksRefused } from './api'
+import { LIVE_MS, MarksApi, MarksProbeTaken, MarksRefused } from './api'
 import { MarksStore } from './store'
 
 /** What the door answers when it turns a chunk away: its status, and its tag as HttpApi says one. */
@@ -65,13 +73,24 @@ const answer = (error: TTurnedAway) =>
  * from in `Sec-Fetch-Site`, and in `Origin` with every POST, which a page
  * elsewhere cannot fake.
  */
-export const same_origin = (request: HttpServerRequest.HttpServerRequest, url: URL): boolean => {
-  const site = request.headers['sec-fetch-site']
-  if (site !== undefined) return site === 'same-origin'
-  return request.headers['origin'] === url.origin
-}
+export const same_origin = (request: HttpServerRequest.HttpServerRequest, url: URL): boolean =>
+  Option.match(Option.fromUndefinedOr(request.headers['sec-fetch-site']), {
+    onNone: () => request.headers['origin'] === url.origin,
+    onSome: (site) => site === 'same-origin',
+  })
 
 const decode_address = Schema.decodeUnknownEffect(MarksAddress)
+
+/** The request's own address, or `address` refused: a request the platform could not place. */
+const url_of = (request: HttpServerRequest.HttpServerRequest): Effect.Effect<URL, MarksRefused> =>
+  Option.match(HttpServerRequest.toURL(request), {
+    onNone: () => Effect.fail(new MarksRefused({ reason: 'address' })),
+    onSome: Effect.succeed,
+  })
+
+/** The address a request came from, as Cloudflare says it: `unknown` when it does not. */
+const address_of = (request: HttpServerRequest.HttpServerRequest): string =>
+  request.headers['cf-connecting-ip'] ?? 'unknown'
 
 /** gzip, as the tab would have. */
 const gzip = (body: ArrayBuffer) =>
@@ -84,17 +103,17 @@ const gzip = (body: ArrayBuffer) =>
 const chunk_in = Effect.fn('replay.marks.chunk')(function* () {
   const request = yield* HttpServerRequest.HttpServerRequest
   const gate = yield* ReplayGate
-  const url = Option.getOrUndefined(HttpServerRequest.toURL(request))
-  if (url === undefined) return yield* new MarksRefused({ reason: 'address' })
+  const url = yield* url_of(request)
   if (!same_origin(request, url)) return yield* new ReplayForbidden()
+  const choice = choice_in(request.headers['cookie'] ?? '', gate.cookie)
   // The owner's browser: as though kept, so the tab does not try again.
-  if (choice_in(request.headers['cookie'] ?? '', gate.cookie) === 'off') return HttpServerResponse.empty({ status: 204 })
-  if (!(yield* gate.admits(request.headers['cf-connecting-ip'] ?? 'unknown'))) return yield* new ReplayTooMany()
+  if (choice === 'off') return HttpServerResponse.empty({ status: 204 })
+  if (!(yield* gate.admits(address_of(request)))) return yield* new ReplayTooMany()
 
   const address = yield* decode_address(Object.fromEntries(url.searchParams)).pipe(
     Effect.mapError(() => new MarksRefused({ reason: 'address' })),
   )
-  yield* Effect.annotateCurrentSpan({ 'replay.seq': address.seq })
+  yield* Effect.annotateCurrentSpan({ 'replay.id': address.id, 'replay.seq': address.seq })
   if (Number(request.headers['content-length'] ?? '0') > MAX_CHUNK_BYTES) return yield* new ReplayTooLarge()
   const body = yield* request.arrayBuffer.pipe(
     Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(MAX_CHUNK_BYTES)),
@@ -108,10 +127,11 @@ const chunk_in = Effect.fn('replay.marks.chunk')(function* () {
   const is_json = bytes[0] === 0x5b
   if (!is_gzip && !is_json) return yield* new MarksRefused({ reason: 'unreadable' })
   const gzipped = is_gzip ? body : yield* gzip(body)
+  yield* Effect.annotateCurrentSpan({ 'replay.bytes': gzipped.byteLength })
 
   const store = yield* MarksStore
   // The nightly probe's visit (v0.5.0): kept apart, and nothing of the product's is told of it.
-  if (choice_in(request.headers['cookie'] ?? '', gate.cookie) === 'probe') {
+  if (choice === 'probe') {
     yield* Effect.annotateCurrentSpan({ 'replay.probe': true })
     yield* store.probe
       .put({ id: address.id, seq: address.seq, body: gzipped, format: address.f })
@@ -123,9 +143,15 @@ const chunk_in = Effect.fn('replay.marks.chunk')(function* () {
     .put({ id: address.id, seq: address.seq, body: gzipped, format: address.f })
     .pipe(Effect.mapError(() => new ReplayUnavailable()))
   const kept = { address, bytes: gzipped.byteLength, request }
-  yield* visits.kept(kept).pipe(Effect.mapError(() => new ReplayUnavailable()))
+  yield* visits.kept(kept).pipe(
+    Effect.tapError((error) => Effect.logWarning('replay marks visits did not answer', error.cause)),
+    Effect.mapError(() => new ReplayUnavailable()),
+  )
   // A visit's first chunk, kept: the product hears of it once (the id is the key).
-  if (address.seq === 0) yield* (yield* ReplayMarksEvents).begun(kept)
+  if (address.seq === 0) {
+    yield* Effect.logDebug('replay marks visit begun').pipe(Effect.annotateLogs({ 'replay.id': address.id }))
+    yield* (yield* ReplayMarksEvents).begun(kept)
+  }
   return HttpServerResponse.empty({ status: 204 })
 })
 
@@ -149,29 +175,30 @@ const decode_probe = Schema.decodeUnknownEffect(Schema.Struct({ id: Schema.Strin
 const probe_in = Effect.fn('replay.marks.probe')(function* () {
   const request = yield* HttpServerRequest.HttpServerRequest
   const gate = yield* ReplayGate
-  const url = Option.getOrUndefined(HttpServerRequest.toURL(request))
-  if (url === undefined) return yield* new MarksRefused({ reason: 'address' })
-  if (!(yield* gate.admits(request.headers['cf-connecting-ip'] ?? 'unknown'))) return yield* new ReplayTooMany()
+  const url = yield* url_of(request)
+  if (!(yield* gate.admits(address_of(request)))) return yield* new ReplayTooMany()
   const { id } = yield* decode_probe(Object.fromEntries(url.searchParams)).pipe(
     Effect.mapError(() => new MarksRefused({ reason: 'address' })),
   )
+  yield* Effect.annotateCurrentSpan({ 'replay.id': id })
   const store = yield* MarksStore
   const taken = yield* store.probe.take(id).pipe(Effect.mapError(unavailable))
-  return HttpServerResponse.jsonUnsafe({
+  yield* Effect.annotateCurrentSpan({ 'replay.chunks': taken.chunks.length })
+  return yield* HttpServerResponse.schemaJson(MarksProbeTaken)({
     format: taken.format,
     chunks: taken.chunks.map((chunk) => base64_of(new Uint8Array(chunk))),
-  })
+  }).pipe(Effect.orDie)
 })
 
 /** How many visits the consoles' players found wanting in the last day: a count, nothing of any visit. */
 const health_in = Effect.fn('replay.marks.health')(function* () {
   const request = yield* HttpServerRequest.HttpServerRequest
   const gate = yield* ReplayGate
-  if (!(yield* gate.admits(request.headers['cf-connecting-ip'] ?? 'unknown'))) return yield* new ReplayTooMany()
-  const since = Date.now() - HEALTH_MS
+  if (!(yield* gate.admits(address_of(request)))) return yield* new ReplayTooMany()
+  const since = (yield* Clock.currentTimeMillis) - HEALTH_MS
   const undrawn = yield* (yield* MarksStore).undrawn(since).pipe(Effect.mapError(() => new ReplayUnavailable()))
   yield* Effect.annotateCurrentSpan({ 'replay.undrawn': undrawn })
-  return HttpServerResponse.jsonUnsafe({ undrawn, since })
+  return yield* HttpServerResponse.schemaJson(ReplayHealth)({ undrawn, since }).pipe(Effect.orDie)
 })
 
 /** What the door answers when the probe's read or the count is turned away. */
@@ -201,58 +228,73 @@ export const marks_health_route = Effect.suspend(health_in).pipe(
 const unavailable = (error: ErrorReplays) =>
   error.reason === 'not_found' ? new ReplayNotFound() : new ReplayUnavailable()
 
+/** The window a visit started in, when the product kept it. */
+const window_of = (visit: TMarksAbout): { readonly width?: number; readonly height?: number } => ({
+  ...Option.match(Option.fromNullOr(visit.width), { onNone: () => ({}), onSome: (width) => ({ width }) }),
+  ...Option.match(Option.fromNullOr(visit.height), { onNone: () => ({}), onSome: (height) => ({ height }) }),
+})
+
 /** A visit's manifest: what the product keeps of it, and the chunks the bucket holds. */
-export const marks_manifest_endpoint = HttpApiBuilder.endpoint(MarksApi, 'marks', 'manifest', ({ params }) =>
-  Effect.gen(function* () {
+export const marks_manifest_endpoint = HttpApiBuilder.endpoint(
+  MarksApi,
+  'marks',
+  'manifest',
+  Effect.fn('replay.marks.manifest', { kind: 'server' })(function* ({ params }) {
+    yield* Effect.annotateCurrentSpan({ 'replay.id': params.id })
     const visits = yield* ReplayMarksVisits
     const store = yield* MarksStore
     const [about, chunks] = yield* Effect.all(
-      [visits.about(params.id).pipe(Effect.mapError(() => new ReplayUnavailable())), store.open(params.id).pipe(Effect.mapError(unavailable))],
+      [
+        visits.about(params.id).pipe(Effect.mapError(() => new ReplayUnavailable())),
+        store.open(params.id).pipe(Effect.mapError(unavailable)),
+      ],
       { concurrency: 2 },
     )
     if (Option.isNone(about)) return yield* new ReplayNotFound()
     const visit = about.value
+    const now = yield* Clock.currentTimeMillis
     return {
       startedAt: visit.started,
       durationMs: visit.duration,
       chunks: chunks.seqs,
       format: chunks.format,
-      ...(visit.width === null ? {} : { width: visit.width }),
-      ...(visit.height === null ? {} : { height: visit.height }),
-      live: Date.now() - visit.updated < LIVE_MS,
+      ...window_of(visit),
+      live: now - visit.updated < LIVE_MS,
     }
-  }).pipe(Effect.withSpan('replay.marks.manifest', { kind: 'server' })),
+  }),
 )
 
 /** One chunk, gzipped as kept: a reader unzips it, and may keep it, as it never changes. */
-export const marks_watch_chunk_endpoint = HttpApiBuilder.endpoint(MarksApi, 'marks', 'chunk', ({ params }) =>
-  Effect.gen(function* () {
+export const marks_watch_chunk_endpoint = HttpApiBuilder.endpoint(
+  MarksApi,
+  'marks',
+  'chunk',
+  Effect.fn('replay.marks.watch.chunk', { kind: 'server' })(function* ({ params }) {
     const store = yield* MarksStore
     const bytes = yield* store.chunk(params.id, params.seq).pipe(Effect.mapError(unavailable))
     return HttpServerResponse.uint8Array(new Uint8Array(bytes), {
       contentType: 'application/octet-stream',
       headers: { 'cache-control': 'private, max-age=86400, immutable' },
     })
-  }).pipe(Effect.withSpan('replay.marks.watch.chunk', { kind: 'server' })),
+  }),
 )
 
 /**
  * What a console's player heard of a visit it drew (`../health`): kept once a visit, player and
  * problem, and said in the product's logs, its telemetry.
  */
-export const marks_drawn_endpoint = HttpApiBuilder.endpoint(MarksApi, 'marks', 'drawn', ({ params, payload }) =>
-  Effect.gen(function* () {
+export const marks_drawn_endpoint = HttpApiBuilder.endpoint(
+  MarksApi,
+  'marks',
+  'drawn',
+  Effect.fn('replay.marks.watch.drawn', { kind: 'server' })(function* ({ params, payload }) {
+    yield* Effect.annotateCurrentSpan({ 'replay.player': payload.player, 'replay.problem': payload.problem })
     const store = yield* MarksStore
     yield* store.drawn(params.id, payload).pipe(Effect.mapError(unavailable))
     yield* Effect.logWarning('replay undrawn').pipe(
       Effect.annotateLogs({ 'replay.player': payload.player, 'replay.problem': payload.problem }),
     )
-  }).pipe(
-    Effect.withSpan('replay.marks.watch.drawn', {
-      kind: 'server',
-      attributes: { 'replay.player': payload.player, 'replay.problem': payload.problem },
-    }),
-  ),
+  }),
 )
 
 /** An endpoint as a route's handler, built with the platform's services an endpoint asks for, then run. */

@@ -63,6 +63,7 @@ export const sample_door = (
     told: () => begun.length,
     begun,
     forgot,
+    // effect-allow(no-async): the conformance run (`../conformance`) awaits a Promise; the sample's end is a push
     end: async (id) => void ended.push(id),
   }
 }

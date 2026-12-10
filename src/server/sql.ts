@@ -21,26 +21,41 @@
  *
  * @see ./store.ts — what reads and writes it
  */
+import * as Arr from 'effect/Array'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
-import { SqlClient } from 'effect/sql'
+import * as Schema from 'effect/Schema'
+import * as SchemaGetter from 'effect/SchemaGetter'
+import { SqlClient, SqlError, SqlSchema } from 'effect/sql'
 
 import { ReplayStorage, type TReplayBucket } from '../seams'
+import {
+  BucketMeta,
+  bucket_over,
+  ErrorBucket,
+  ReplayObjects,
+  type TBucketCall,
+  type TBucketListing,
+} from './bucket'
 
 /** The table, as the core names it. */
 export const REPLAY_TABLE = 'replay_object'
+
+/** One of the core's migrations: its number, its name, and its statements in the order they run. */
+export const ReplayMigration = Schema.Struct({
+  id: Schema.Int,
+  name: Schema.String,
+  statements: Schema.Array(Schema.String),
+})
+export type TReplayMigration = typeof ReplayMigration.Type
 
 /**
  * The core's tables, as SQL statements in the order they run: what a
  * product's migrator applies. Only ever added to, `if not exists`, so a
  * product applies them again without harm.
  */
-export const REPLAY_MIGRATIONS: ReadonlyArray<{
-  readonly id: number
-  readonly name: string
-  readonly statements: ReadonlyArray<string>
-}> = [
+export const REPLAY_MIGRATIONS: ReadonlyArray<TReplayMigration> = [
   {
     id: 1,
     name: 'replay_object',
@@ -63,8 +78,9 @@ export const migration_sql = (): string =>
 /** Every migration run, in order: for a test's database, or a product without a migrator of its own. */
 export const migrate = Effect.fn('replay.sql.migrate')(function* () {
   const sql = yield* SqlClient.SqlClient
-  for (const migration of REPLAY_MIGRATIONS)
-    for (const statement of migration.statements) yield* sql.unsafe(statement)
+  const statements = REPLAY_MIGRATIONS.flatMap((migration) => migration.statements)
+  yield* Effect.forEach(statements, (statement) => sql.unsafe(statement), { discard: true })
+  yield* Effect.annotateCurrentSpan({ 'replay.statements': statements.length })
 })
 
 /** How many keys one statement names: D1 binds at most 100 values. */
@@ -79,98 +95,163 @@ const past = (prefix: string): Option.Option<string> =>
     ? Option.none()
     : Option.some(`${prefix.slice(0, -1)}${String.fromCharCode(prefix.charCodeAt(prefix.length - 1) + 1)}`)
 
-/** A blob as a driver reads it back: node's `Uint8Array`, an `ArrayBuffer`, or D1's array of bytes. */
-const bytes_of = (value: unknown): Option.Option<ArrayBuffer> => {
-  if (value instanceof ArrayBuffer) return Option.some(value)
-  if (ArrayBuffer.isView(value))
-    return Option.some(new Uint8Array(value.buffer, value.byteOffset, value.byteLength).slice().buffer)
-  if (Array.isArray(value) && value.every((byte) => typeof byte === 'number'))
-    return Option.some(Uint8Array.from(value).buffer)
-  return Option.none()
-}
+/** Any view of bytes a driver hands back: node's `Uint8Array` (a `Buffer`), or another. */
+const BytesView = Schema.declare((input): input is ArrayBufferView => ArrayBuffer.isView(input))
 
-/** A head's metadata as a row keeps it: JSON of strings, or nothing. */
-const meta_of = (value: unknown): Record<string, string> | undefined => {
-  if (typeof value !== 'string') return undefined
-  const parsed = Option.liftThrowable((text: string): unknown => JSON.parse(text))(value)
-  if (Option.isNone(parsed) || typeof parsed.value !== 'object' || parsed.value === null) return undefined
-  const kept: Record<string, string> = {}
-  for (const [key, said] of Object.entries(parsed.value)) if (typeof said === 'string') kept[key] = said
-  return kept
-}
-
-type TRow = { readonly key: string; readonly body?: unknown; readonly meta?: unknown }
+/** Bytes, whichever way they came, as an `ArrayBuffer` of their own. */
+const buffer_of = (blob: ArrayBuffer | ArrayBufferView | ReadonlyArray<number>): ArrayBuffer =>
+  blob instanceof ArrayBuffer
+    ? blob
+    : ArrayBuffer.isView(blob)
+      ? new Uint8Array(blob.buffer, blob.byteOffset, blob.byteLength).slice().buffer
+      : Uint8Array.from(blob).buffer
 
 /**
- * The bucket over the `SqlClient` in hand: each call one statement (or a few,
- * for a long delete), in its own span. Promises, as the store's buckets are.
+ * A blob as a driver reads it back — node's `Uint8Array`, an `ArrayBuffer`, or
+ * D1's array of bytes — as the bytes; anything else (a head's `null`) as none.
  */
-export const sql_bucket = Effect.fn('replay.sql.bucket')(function* () {
-  const sql = yield* SqlClient.SqlClient
-  const context = yield* Effect.context<never>()
-  const run = Effect.runPromiseWith(context)
+export const BlobBytes = Schema.Union([
+  Schema.instanceOf(ArrayBuffer),
+  BytesView,
+  Schema.Array(Schema.Number),
+]).pipe(
+  Schema.decodeTo(Schema.instanceOf(ArrayBuffer), {
+    decode: SchemaGetter.transform(buffer_of),
+    encode: SchemaGetter.transform((bytes: ArrayBuffer) => bytes),
+  }),
+)
 
-  const put = Effect.fn('replay.sql.put')(function* (
-    key: string,
-    body: ArrayBuffer | null,
-    meta: Record<string, string> | undefined,
-  ) {
+/** A head's metadata as a row keeps it: JSON of strings — or nothing, for none or for anything else. */
+export const MetaText = Schema.NullOr(Schema.fromJsonString(BucketMeta)).pipe(
+  Schema.catchDecoding(() => Effect.succeed(Option.some(null))),
+)
+
+/** A row read for its bytes. */
+const BodyRow = Schema.Struct({
+  key: Schema.String,
+  body: Schema.NullOr(BlobBytes).pipe(Schema.catchDecoding(() => Effect.succeed(Option.some(null)))),
+})
+
+/** A row read for a listing. */
+const ListedRow = Schema.Struct({ key: Schema.String, meta: MetaText })
+
+/** A row as it is written: the bytes, and the metadata as JSON. */
+const WrittenRow = Schema.Struct({
+  key: Schema.String,
+  body: Schema.NullOr(Schema.Uint8Array),
+  meta: Schema.NullOr(Schema.fromJsonString(BucketMeta)),
+})
+
+/** A listing as the table answers it: from where, to where, how many. */
+const Range = Schema.Struct({
+  from: Schema.String,
+  after: Schema.Boolean,
+  to: Schema.NullOr(Schema.String),
+  limit: Schema.Int,
+})
+
+/**
+ * `ReplayObjects` over the `SqlClient` in hand: each call one statement (or a
+ * few, for a long delete), in its own span, its rows decoded by Schema.
+ */
+export const sql_objects = Effect.fn('replay.sql.objects')(function* () {
+  const sql = yield* SqlClient.SqlClient
+  const failed =
+    (call: TBucketCall, key: string) =>
+    (cause: Schema.SchemaError | SqlError.SqlError): ErrorBucket =>
+      new ErrorBucket({ call, key, cause })
+
+  const write = SqlSchema.void({
+    Request: WrittenRow,
+    execute: (row) => sql`insert into replay_object (key, body, meta) values (${row.key}, ${row.body}, ${row.meta})
+      on conflict (key) do update set body = excluded.body, meta = excluded.meta`,
+  })
+  const read = SqlSchema.findOneOption({
+    Request: Schema.String,
+    Result: BodyRow,
+    execute: (key) => sql`select key, body from replay_object where key = ${key}`,
+  })
+  const range = SqlSchema.findAll({
+    Request: Range,
+    Result: ListedRow,
+    execute: ({ from, after, to, limit }) =>
+      sql`select key, meta from replay_object where ${sql.and([
+        after ? sql`key > ${from}` : sql`key >= ${from}`,
+        ...Option.match(Option.fromNullOr(to), { onNone: () => [], onSome: (upper) => [sql`key < ${upper}`] }),
+      ])} order by key limit ${limit}`,
+  })
+
+  const put = Effect.fn('replay.sql.put')(function* (key: string, body: ArrayBuffer | null, meta?: typeof BucketMeta.Type) {
     yield* Effect.annotateCurrentSpan({ 'replay.key': key, 'replay.bytes': body?.byteLength ?? 0 })
-    const blob = body === null ? null : new Uint8Array(body)
-    const text = meta === undefined ? null : JSON.stringify(meta)
-    yield* sql`insert into replay_object (key, body, meta) values (${key}, ${blob}, ${text})
-      on conflict (key) do update set body = excluded.body, meta = excluded.meta`
+    yield* write({
+      key,
+      body: Option.match(Option.fromNullOr(body), { onNone: () => null, onSome: (bytes) => new Uint8Array(bytes) }),
+      meta: meta ?? null,
+    }).pipe(Effect.mapError(failed('put', key)))
   })
 
   const get = Effect.fn('replay.sql.get')(function* (key: string) {
-    const rows = yield* sql<TRow>`select key, body from replay_object where key = ${key}`
-    const found = rows[0]
-    return found === undefined ? Option.none() : bytes_of(found.body)
+    yield* Effect.annotateCurrentSpan({ 'replay.key': key })
+    const row = yield* read(key).pipe(Effect.mapError(failed('get', key)))
+    return Option.flatMap(row, (found) => Option.fromNullOr(found.body))
   })
 
-  const list = Effect.fn('replay.sql.list')(function* (options: {
-    readonly prefix: string
-    readonly limit?: number
-    readonly cursor?: string
-    readonly include?: Array<'customMetadata'>
-  }) {
-    const limit = Math.max(1, Math.min(options.limit ?? LIST_DEFAULT, LIST_DEFAULT))
-    const from = options.cursor !== undefined && options.cursor > options.prefix ? options.cursor : undefined
-    const upper = past(options.prefix)
-    const clauses = [
-      from === undefined ? sql`key >= ${options.prefix}` : sql`key > ${from}`,
-      ...Option.match(upper, { onNone: () => [], onSome: (to) => [sql`key < ${to}`] }),
-    ]
+  const list = Effect.fn('replay.sql.list')(function* (listing: TBucketListing) {
+    const limit = Math.max(1, Math.min(listing.limit ?? LIST_DEFAULT, LIST_DEFAULT))
+    const from = Option.filter(Option.fromUndefinedOr(listing.cursor), (cursor) => cursor > listing.prefix)
     // One more than asked: whether there is a page after this one.
-    const rows = yield* sql<TRow>`select key, meta from replay_object where ${sql.and(clauses)} order by key limit ${limit + 1}`
+    const rows = yield* range({
+      from: Option.getOrElse(from, () => listing.prefix),
+      after: Option.isSome(from),
+      to: Option.getOrNull(past(listing.prefix)),
+      limit: limit + 1,
+    }).pipe(Effect.mapError(failed('list', listing.prefix)))
     const page = rows.slice(0, limit)
     const truncated = rows.length > limit
-    const last = page.at(-1)
+    const metadata = listing.include?.includes('customMetadata') ?? false
+    yield* Effect.annotateCurrentSpan({ 'replay.prefix': listing.prefix, 'replay.keys': page.length })
     return {
       objects: page.map((row) => ({
         key: row.key,
-        customMetadata: options.include?.includes('customMetadata') ? meta_of(row.meta) : undefined,
+        customMetadata: metadata ? Option.getOrUndefined(Option.fromNullOr(row.meta)) : undefined,
       })),
       truncated,
-      ...(truncated && last !== undefined ? { cursor: last.key } : {}),
+      ...Option.match(truncated ? Arr.last(page) : Option.none(), {
+        onNone: () => ({}),
+        onSome: (last) => ({ cursor: last.key }),
+      }),
     }
   })
 
   const remove = Effect.fn('replay.sql.delete')(function* (keys: ReadonlyArray<string>) {
     yield* Effect.annotateCurrentSpan({ 'replay.keys': keys.length })
-    for (let at = 0; at < keys.length; at += KEYS_A_STATEMENT)
-      yield* sql`delete from replay_object where ${sql.in('key', keys.slice(at, at + KEYS_A_STATEMENT))}`
+    yield* Effect.forEach(
+      Arr.chunksOf(keys, KEYS_A_STATEMENT),
+      (some) =>
+        sql`delete from replay_object where ${sql.in('key', some)}`.pipe(
+          Effect.mapError(failed('delete', some[0] ?? '')),
+        ),
+      { discard: true },
+    )
   })
 
-  const bucket: TReplayBucket = {
-    put: (key, body, options) => run(put(key, body, options?.customMetadata)),
-    get: (key) =>
-      run(get(key)).then((found) =>
-        Option.match(found, { onNone: () => null, onSome: (bytes) => ({ arrayBuffer: async () => bytes }) }),
-      ),
-    list: (options) => run(list(options)),
-    delete: (keys) => run(remove(typeof keys === 'string' ? [keys] : keys)),
-  }
+  return ReplayObjects.of({ put, get, list, delete: remove })
+})
+
+/** `ReplayObjects` in the product's database, over its `SqlClient`. */
+export const sql_objects_layer: Layer.Layer<ReplayObjects, never, SqlClient.SqlClient> = Layer.effect(
+  ReplayObjects,
+  sql_objects(),
+)
+
+/**
+ * The bucket over the `SqlClient` in hand, as R2's Promise shape: each call
+ * one run, in the services it was made in (its tracer, its logger).
+ */
+export const sql_bucket = Effect.fn('replay.sql.bucket')(function* () {
+  const objects = yield* sql_objects()
+  const run = Effect.runPromiseWith(yield* Effect.context<never>())
+  const bucket: TReplayBucket = bucket_over((use) => run(use(objects)))
   return bucket
 })
 

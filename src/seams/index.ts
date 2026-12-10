@@ -11,8 +11,9 @@ import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 
-import type { TReplayHead, TReplayTags, TReplayWhere } from '../domain/shape'
+import type { TReplayTags } from '../domain/shape'
 import { cut_path } from '../story/mark'
+import type { ChunkComing, ChunkSaid, PlayerWords, VisitBegun } from './shapes'
 
 /** The page's address, as `ReplayPages`' default reads it: said here, so a Worker's types (no DOM) read the seams too. */
 declare const location: { readonly pathname: string }
@@ -72,6 +73,7 @@ export type TReplayBucket = {
     key: string,
     body: ArrayBuffer | null,
     options?: { readonly customMetadata?: Record<string, string> },
+    // effect-allow(no-unknown): R2's put answers with its own object, which the core never reads; any answer is taken
   ) => Promise<unknown>
   readonly get: (
     key: string,
@@ -177,16 +179,7 @@ export class ReplayPages extends Context.Service<
  * record of them, so a missing key is a type error. `build_moved` names its
  * two builds `{recorded}` and `{here}`.
  */
-export type TReplayWords = {
-  readonly pressed: string
-  readonly left_tab: string
-  readonly back_tab: string
-  readonly nothing_recorded: string
-  readonly build_moved: string
-  readonly play: string
-  readonly pause: string
-  readonly play_again: string
-}
+export type TReplayWords = typeof PlayerWords.Type
 
 /** The core's English, which a product's console may keep. */
 export const WORDS_EN: TReplayWords = {
@@ -209,11 +202,7 @@ export const ReplayWords = Context.Reference<TReplayWords>('effect-session-repla
 /* ── Events: a visit begun ───────────────────────────────────────────────── */
 
 /** A visit whose first chunk was just kept: its name, its head, and where it was. */
-export type TVisitBegun = {
-  readonly name: string
-  readonly head: TReplayHead
-  readonly where: Omit<TReplayWhere, 'chunks'>
-}
+export type TVisitBegun = typeof VisitBegun.Type
 
 /**
  * Told once a visit's first chunk is kept, after the answer: what the product
@@ -299,22 +288,10 @@ export const ReplayTags = Context.Reference<{ readonly now: () => Readonly<Recor
 )
 
 /** A chunk at the Worker's door, past the core's own checks, before it is kept. */
-export type TChunkComing = {
-  /** The replay's id, 32 hex digits, and its name in the store. */
-  readonly id: string
-  readonly name: string
-  readonly seq: number
-  /** The head as the tab sent it, its tags whole. */
-  readonly head: TReplayHead
-  readonly where: Omit<TReplayWhere, 'chunks'>
-  /** The browser's own word for itself: a product reads more into it than the core keeps. */
-  readonly agent: string
-  /** What the chunk weighs as it is kept, gzipped. */
-  readonly bytes: number
-}
+export type TChunkComing = typeof ChunkComing.Type
 
 /** What a product says of a chunk at its door: keep it, or the visit is over (410: the tab stops). */
-export type TChunkSaid = 'keep' | 'over'
+export type TChunkSaid = typeof ChunkSaid.Type
 
 /**
  * The product's say over each chunk of a visit, on its Worker:

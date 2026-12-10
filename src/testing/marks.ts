@@ -5,6 +5,7 @@
  * wire under `/api/watch`. What the core's tests and the marks conformance run
  * send to; a product's own door is the same few routes behind its own seams.
  */
+import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
@@ -50,22 +51,21 @@ export type TSampleVisit = TMarksAbout & {
 export const memory_visits = () => {
   const rows: Record<string, TSampleVisit> = {}
   const visits = ReplayMarksVisits.of({
-    kept: ({ address, request }: TMarksKept) =>
-      Effect.sync(() => {
-        const now = Date.now()
-        const row = rows[address.id]
-        rows[address.id] = {
-          started: row?.started ?? now - address.d,
-          updated: now,
-          duration: Math.max(row?.duration ?? 0, address.d),
-          width: row?.width ?? address.w ?? null,
-          height: row?.height ?? address.h ?? null,
-          chunks: (row?.chunks ?? 0) + 1,
-          paths: paths_of(address.paths).length > (row?.paths.length ?? 0) ? paths_of(address.paths) : (row?.paths ?? []),
-          lang: row?.lang ?? address.lang ?? null,
-          agent: row?.agent ?? request.headers['user-agent'] ?? null,
-        }
-      }),
+    kept: Effect.fn('sample.visits.kept')(function* ({ address, request }: TMarksKept) {
+      const now = yield* Clock.currentTimeMillis
+      const row = rows[address.id]
+      rows[address.id] = {
+        started: row?.started ?? now - address.d,
+        updated: now,
+        duration: Math.max(row?.duration ?? 0, address.d),
+        width: row?.width ?? address.w ?? null,
+        height: row?.height ?? address.h ?? null,
+        chunks: (row?.chunks ?? 0) + 1,
+        paths: paths_of(address.paths).length > (row?.paths.length ?? 0) ? paths_of(address.paths) : (row?.paths ?? []),
+        lang: row?.lang ?? address.lang ?? null,
+        agent: row?.agent ?? request.headers['user-agent'] ?? null,
+      }
+    }),
     about: (id) => Effect.sync(() => Option.fromUndefinedOr(rows[id])),
     forget: (id) =>
       Effect.sync(() => {
@@ -78,8 +78,8 @@ export const memory_visits = () => {
 /** The sample's watcher: the one key, or 403. */
 export const sample_watcher: Layer.Layer<ReplayWatcher> = Layer.succeed(
   ReplayWatcher,
-  ReplayWatcher.of((endpoint) =>
-    Effect.gen(function* () {
+  ReplayWatcher.of(
+    Effect.fn('sample.watcher')(function* (endpoint) {
       const request = yield* HttpServerRequest.HttpServerRequest
       if (request.headers['authorization'] !== SAMPLE_WATCHER_KEY) return yield* new ReplayForbidden()
       return yield* endpoint
