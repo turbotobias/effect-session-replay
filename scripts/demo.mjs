@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * The live demo (`demo/`): an app on the left, its replay on the right as it happens, every part
- * the library's own and all of it in the visitor's browser (the server is a service worker).
+ * the library's own and all of it in the visitor's page, the server too (`demo/server.ts`).
  *
  *   node scripts/demo.mjs            build it into .demo/
  *   node scripts/demo.mjs --serve    build, and serve it at http://localhost:5299/effect-session-replay/
@@ -21,9 +21,10 @@ const BASE = '/effect-session-replay'
 
 rmSync(OUT, { recursive: true, force: true })
 mkdirSync(OUT, { recursive: true })
+// Effect's API documentation pages, 7 MB: split off as chunks although nothing here asks for them
+const UNUSED = ['*/httpApiScalar.js', '*/httpApiSwagger.js']
 const common = { bundle: true, minify: true, target: 'es2022', logLevel: 'warning', legalComments: 'none' }
-await build({ ...common, entryPoints: [join(ROOT, 'demo', 'index.ts'), join(ROOT, 'demo', 'app.ts')], outdir: OUT, format: 'esm', splitting: true, chunkNames: 'chunk-[hash]', platform: 'browser' })
-await build({ ...common, entryPoints: [join(ROOT, 'demo', 'sw.ts')], outfile: join(OUT, 'sw.js'), format: 'iife', platform: 'browser', conditions: ['worker', 'browser'] })
+await build({ ...common, entryPoints: [join(ROOT, 'demo', 'index.ts'), join(ROOT, 'demo', 'app.ts')], outdir: OUT, format: 'esm', splitting: true, chunkNames: 'chunk-[hash]', platform: 'browser', external: UNUSED })
 for (const page of ['index.html', 'app.html']) copyFileSync(join(ROOT, 'demo', page), join(OUT, page))
 writeFileSync(join(OUT, '.nojekyll'), '')
 process.stdout.write(`built ${OUT}\n`)

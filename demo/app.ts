@@ -8,6 +8,7 @@ import * as Layer from 'effect/Layer'
 import { record } from '../src/browser'
 import { not_recorded, tab_now } from '../src/gate'
 import { ReplayGate, ReplayPages, ReplayTags, ReplayTransport } from '../src/seams'
+import type { TDemoPage } from './server'
 
 const base = new URL('.', location.href).pathname.replace(/\/$/, '')
 const endpoint = `${base}/api` as `/${string}`
@@ -16,6 +17,14 @@ const NO_PAGE = /(?!)/
 const AGREED = 'demo-agreed'
 
 const $ = <E extends HTMLElement>(selector: string) => document.querySelector<E>(selector)!
+
+/** The recorder sends with the browser's `fetch`; what is for the replay's server goes to the one in the page around. */
+const server = (window.parent as TDemoPage).demo_server
+if (server !== undefined) {
+  const over_the_network = window.fetch.bind(window)
+  window.fetch = (input, init) =>
+    typeof input === 'string' && input.startsWith(`${endpoint}/`) ? server(input, init) : over_the_network(input, init)
+}
 
 /** Recording for a visitor who said yes here, though their browser asks not to be tracked. */
 const agreed = async () => {

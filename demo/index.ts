@@ -1,35 +1,70 @@
 /**
  * The demo: the app on the left, its replay on the right as it happens. The recorder, the server
- * (`sw.ts`) and the viewer are the library's own; all three run in this browser.
+ * (`server.ts`) and the viewer are the library's own; all three run in this page.
  */
 import { viewer } from '../src/viewer'
+import { demo_server, type TDemoPage } from './server'
 
-const CACHE = 'effect-session-replay-demo'
 const base = new URL('.', location.href).pathname.replace(/\/$/, '')
+const endpoint = `${base}/api` as `/${string}`
 const $ = <E extends HTMLElement>(selector: string) => document.querySelector<E>(selector)!
 
-/** The service worker, answering for this page and the app before either asks it anything. */
-const served = async () => {
-  await navigator.serviceWorker.register(`${base}/sw.js`, { scope: `${base}/` })
-  await navigator.serviceWorker.ready
-  if (navigator.serviceWorker.controller === null)
-    await new Promise((done) => navigator.serviceWorker.addEventListener('controllerchange', done, { once: true }))
+const failed = (error: unknown) => {
+  const said = $('#failed')
+  said.hidden = false
+  said.textContent = `The demo stopped: ${error instanceof Error ? error.message : String(error)}`
 }
-
-/**
- * Every load is a visit of its own. The visits stay in this browser's cache between loads, and the
- * replay follows the newest there: an earlier visit's, if one is kept, instead of the one being made.
- */
-const fresh = async () => {
-  await caches.delete(CACHE)
-  for (const key of Object.keys(sessionStorage)) sessionStorage.removeItem(key)
-}
-
-if (!('serviceWorker' in navigator)) $('#replay').textContent = 'This browser has no service workers, which stand in for the server here.'
-else {
-  await Promise.all([served(), fresh()])
-  $<HTMLIFrameElement>('#app').src = `${base}/app.html`
-  void viewer($('#replay'), { endpoint: `${base}/api`, list: false, link: false }).follow()
-}
-
+window.addEventListener('error', (event) => failed(event.error ?? event.message))
+window.addEventListener('unhandledrejection', (event) => failed(event.reason))
 $('#again').addEventListener('click', () => location.reload())
+
+/** The service worker that was the server before, and what it kept: gone from a browser that had them. */
+const forget = async () => {
+  for (const one of await navigator.serviceWorker.getRegistrations()) if (new URL(one.scope).pathname === `${base}/`) await one.unregister()
+  await caches.delete('effect-session-replay-demo')
+}
+if ('serviceWorker' in navigator) forget().catch(() => undefined)
+
+/** Every load is a visit of its own: the tab may not go on with the one before. */
+try {
+  for (const key of Object.keys(sessionStorage)) sessionStorage.removeItem(key)
+} catch {
+  // A browser that refuses storage has no visit to go on with.
+}
+
+/** A phone's keyboard covers the page instead of shrinking it, so the page fits what is left itself. */
+const seen = window.visualViewport
+const fit = () => {
+  if (seen === null) return
+  document.body.style.height = `${seen.height}px`
+  document.body.style.transform = `translateY(${seen.offsetTop}px)`
+  document.body.toggleAttribute('data-typing', seen.height < innerHeight * 0.75)
+}
+seen?.addEventListener('resize', fit)
+seen?.addEventListener('scroll', fit)
+
+const ask = demo_server(endpoint)
+const page: TDemoPage = window
+page.demo_server = ask
+
+/** Nothing is sent before somebody has used the app, so the replay's side says so, and then that it is on its way. */
+const soon = $('#soon')
+const app = $<HTMLIFrameElement>('#app')
+const used = () => {
+  soon.toggleAttribute('data-recording', true)
+  soon.querySelector('span')!.textContent = 'Recording. The replay starts in a few seconds'
+}
+app.addEventListener('load', () => {
+  for (const does of ['pointerdown', 'keydown']) app.contentWindow?.addEventListener(does, used, { once: true, capture: true })
+})
+app.src = `${base}/app.html`
+const shown = $('#replay')
+viewer(shown, { endpoint, fetch: ask, list: false, link: false })
+  .follow()
+  .catch(failed)
+if (shown.shadowRoot !== null)
+  new MutationObserver((_, watching) => {
+    if (shown.shadowRoot?.querySelector('iframe') === null) return
+    soon.hidden = true
+    watching.disconnect()
+  }).observe(shown.shadowRoot, { childList: true, subtree: true })
