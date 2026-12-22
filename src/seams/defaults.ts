@@ -3,6 +3,8 @@
  * masks. Their own module, with no Effect: `record()` is in a page's first load, and the seams
  * (`./index.ts`, which gives all of this too) are Effect's services.
  */
+// effect-allow-file(no-nullish-compare): in every page's first load, with no Effect (scripts/cost.mjs --payload)
+import type { TGateRules } from '../gate'
 import type { TMarksBlocks } from './marks'
 
 /** Where the replay routes are mounted when nobody says (v0.7.0, `record` and `handler`): `/api/replay/:id/:seq`. */
@@ -10,6 +12,15 @@ export const DEFAULT_ENDPOINT = '/api'
 
 /** The opt-out cookie when nobody names one (v0.7.0): a browser holding `replay=off` is never recorded. */
 export const DEFAULT_COOKIE = 'replay'
+
+/** A pattern no path matches: no page is private unless you say so. */
+const NO_PAGE = /(?!)/
+
+/** Who is never recorded, as the plain recorders are told it (`../browser`): the defaults where they are not. */
+export const rules_of = (options: { readonly cookie?: string; readonly private?: RegExp }): TGateRules => ({
+  cookie: options.cookie ?? DEFAULT_COOKIE,
+  private: options.private ?? NO_PAGE,
+})
 
 /** One chunk of a tab's replay, under the transport's base. */
 export const chunk_path = (base: string, id: string, seq: number): string => `${base}/replay/${id}/${seq}`

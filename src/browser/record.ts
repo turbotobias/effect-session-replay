@@ -8,19 +8,12 @@
 import { not_recorded, tab_now } from '../gate'
 import type { RecordOptions } from '../record-dom/shapes'
 import { hear_touch } from '../record-dom/touch'
-import { DEFAULT_COOKIE, DEFAULT_ENDPOINT, DOM_MASK, OWN_VISIT } from '../seams/defaults'
+import { DEFAULT_ENDPOINT, DOM_MASK, OWN_VISIT, rules_of } from '../seams/defaults'
 
 /** What `record` can be told; every part has a default (`RecordOptions`, `../record-dom/shapes.ts`). */
 export type TRecordOptions = typeof RecordOptions.Type
 
-/** A pattern no path matches: no page is private unless you say so. */
-const NO_PAGE = /(?!)/
-
-/** What `record` and `recording` both make of what they are told: who is not recorded, and what is masked. */
-export const rules_of = (options: Pick<TRecordOptions, 'cookie' | 'private'>) => ({
-  cookie: options.cookie ?? DEFAULT_COOKIE,
-  private: options.private ?? NO_PAGE,
-})
+/** What `record` and `recording` both make of what they are told: what is masked, and the visit's tags. */
 export const mask_of = (options: TRecordOptions) => ({
   personal: options.mask ?? DOM_MASK.personal,
   blocked: options.block ?? DOM_MASK.blocked,

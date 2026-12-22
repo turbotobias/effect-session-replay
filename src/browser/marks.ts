@@ -11,7 +11,7 @@
 // @effect-diagnostics globalConsole:off the same
 import { not_recorded, tab_now } from '../gate'
 import type { RecordMarksOptions } from '../record-marks/shapes'
-import { rules_of } from './record'
+import { rules_of } from '../seams/defaults'
 
 /** What `record_marks` can be told; every part has a default (`RecordMarksOptions`, `../record-marks/shapes.ts`). */
 export type TRecordMarksOptions = typeof RecordMarksOptions.Type

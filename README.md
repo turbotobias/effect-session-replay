@@ -10,7 +10,7 @@ Ported from rrweb to [Effect](https://effect.website).
 - 🔒 **Private.** What is typed is always masked. Bots, Do Not Track and Global Privacy Control are never recorded.
 - 🐞 **Problems marked.** Click an error, a failed request or a rage tap on the timeline.
 - 🗄️ **No database.** A folder, Cloudflare R2, or anything with `put`, `get`, `list` and `delete`.
-- ⚖️ **1.4 kB** at page load, 15.3 kB more once a visitor is recorded.
+- ⚖️ **1.8 kB** at page load, 16 kB more once a visitor is recorded.
 
 **Alpha:** four products run it in production, but its API may change until 1.0. Pin a tag, and read
 [CHANGES.md](CHANGES.md) before you upgrade.
@@ -79,6 +79,9 @@ import { record } from 'effect-session-replay'
 record({ tags: { user: user.id } })
 ```
 
+A site whose pages are the same for everyone can record the pointer, scrolls and taps alone, and never the page, with
+`record_marks()`: 1.2 kB, and 10.7 kB once recorded ([docs/effect.md](docs/effect.md#three-formats-one-store)).
+
 **Node**: Express, Connect or `node:http`
 
 ```ts
@@ -144,8 +147,8 @@ If your law asks for consent, call `record()` after it.
 
 | | Download | Start | While it runs | Memory |
 | --- | --- | --- | --- | --- |
-| `recording()`, in an Effect app | +5.3 kB, +14.8 kB once recorded | 6 ms | 80–100 ms CPU and 19 kB sent a minute | +0.4 MB |
-| `record()` | 1.4 kB, +15.3 kB once recorded | 6 ms | the same | +0.4 MB |
+| `recording()`, in an Effect app | +5.7 kB, +15.4 kB once recorded | 6 ms | 80–100 ms CPU and 19 kB sent a minute | +0.4 MB |
+| `record()` | 1.8 kB, +16 kB once recorded | 6 ms | the same | +0.4 MB |
 | `viewer()` | 41.3 kB, +21.5 kB in an Effect app | 33 ms | 8.4 ms CPU a second of play | +2.7 MB |
 | `handler()`, `routes()` | 122.7 kB in a Worker | 133 ms | 0.3 ms a chunk | +15.2 MB |
 | `middleware()` | | 145 ms | 1–3 ms a chunk | +15.7 MB |
@@ -157,7 +160,7 @@ A visit is about 70 kB, so R2's free tier holds about 20,000 a month.
 
 | | Runs | Free | License | Recorder | Masks |
 | --- | --- | --- | --- | --- | --- |
-| **This** | A library on your server | Yes | Apache‑2.0 | **1.4 kB**, +15.3 kB | Typing |
+| **This** | A library on your server | Yes | Apache‑2.0 | **1.8 kB**, +16 kB | Typing |
 | [rrweb](https://github.com/rrweb-io/rrweb) | A library, without server or viewer | Yes | MIT | 22.6 kB | Passwords |
 | [PostHog](https://posthog.com/pricing) | Cloud, or ~50 services | 5,000/month | MIT | 129.8 kB | Inputs |
 | [OpenReplay](https://openreplay.com/pricing) | Cloud, or ~15 services | Self-hosted | AGPL‑3.0 | 67.9 kB | Inputs |

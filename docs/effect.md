@@ -38,6 +38,10 @@ HttpRouter.serve(Layer.mergeAll(AppRoutes, routes({ bucket: env.REPLAYS, watch }
 
 All three share the gate, the visit, the transport, the head, the story and the store.
 
+On a page that runs no Effect, `record()` and `record_marks()` (both from `effect-session-replay`) are the second and the
+third as plain functions. `record_marks()` takes `endpoint`, `private`, `cookie`, `block`, `chat`, `language`, `wrote`, `here`,
+`cut` and `visit_key`, each with a default.
+
 ## Install
 
 ```jsonc

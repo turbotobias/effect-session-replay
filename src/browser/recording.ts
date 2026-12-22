@@ -10,8 +10,9 @@ import * as Predicate from 'effect/Predicate'
 
 import { not_recorded, tab_now } from '../gate'
 import { DEFAULT_ENDPOINT, ReplayGate, ReplayMask, ReplayPages, ReplayTags, ReplayTransport } from '../seams'
+import { rules_of } from '../seams/defaults'
 import { hear_touch } from '../record-dom/touch'
-import { mask_of, rules_of, tags_now, type TRecordOptions } from './record'
+import { mask_of, tags_now, type TRecordOptions } from './record'
 
 /** The recorder's chunk did not load: offline, or a build gone since the page came. */
 // @effect-diagnostics-next-line preferSchemaTaggedError:off Schema is 14.9 kB gzipped of a guest's page; this chunk carries none (test/browser.test.ts)

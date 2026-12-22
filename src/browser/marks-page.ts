@@ -7,9 +7,8 @@
 import * as Predicate from 'effect/Predicate'
 
 import { BEACON_CHARS, IDLE_MS, MARKS_VISIT_KEY, cut_path, gzipped, mark_page, type TMarksChunk } from '../record-marks/engine'
-import { DEFAULT_ENDPOINT, MARKS_BLOCKS_DEFAULT } from '../seams/defaults'
+import { DEFAULT_ENDPOINT, MARKS_BLOCKS_DEFAULT, rules_of } from '../seams/defaults'
 import type { TRecordMarksOptions } from './marks'
-import { rules_of } from './record'
 
 /** What went wrong, said where a page with no Effect says it. */
 const warn = <A>(what: string, why: A) => console.warn(`replay: ${what}`, why)
