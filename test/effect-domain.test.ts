@@ -488,7 +488,7 @@ describe('pinned: the Schemas say what the hand parsing said', () => {
       }
       Arr.forEach(Record.toEntries(EXPORTS), ([entry, names]) =>
         Arr.forEach(names, (named) => {
-          const [name = '', kind] = Str.split(named, ':')
+          const [name, kind] = Str.split(named, ':')
           assert.strictEqual(typeof Reflect.get(entries[entry as keyof typeof entries], name), kind, `${entry}: ${name}`)
         }),
       )
