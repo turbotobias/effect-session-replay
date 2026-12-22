@@ -144,9 +144,18 @@ export const kept_in = Option.liftThrowable((win: Window, key: string): string |
 /** Keep `text` there. Where the browser refuses, the next page starts a visit of its own: still recorded. */
 export const store_in = Option.liftThrowable((win: Window, key: string, text: string): void => win.sessionStorage.setItem(key, text))
 
-/** The time zone the browser resolves (`Asia/Bangkok`): none where it throws, or says no name. */
+/**
+ * The time zone the browser resolves (`Asia/Bangkok`): none where it throws, or says no name. Asked of
+ * `Temporal` first, where there is one: a tab's first `Intl.DateTimeFormat` is 30 ms of script in the
+ * bench's visit, nearly half of the marks recorder's, for the same name. `Intl` still says UTC, which
+ * it may call `+00:00`.
+ */
 export const time_zone = (): Option.Option<string> =>
-  Option.liftThrowable(() => Intl.DateTimeFormat().resolvedOptions().timeZone)().pipe(Option.filter(Predicate.isString))
+  Option.liftThrowable(() => Temporal.Now.timeZoneId())().pipe(
+    Option.filter((zone) => zone !== 'UTC'),
+    Option.orElse(Option.liftThrowable(() => Intl.DateTimeFormat().resolvedOptions().timeZone)),
+    Option.filter(Predicate.isString),
+  )
 
 /** The tab a recorder reads: the browser's, or a test's own. */
 export type TTab = {

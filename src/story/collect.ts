@@ -112,17 +112,20 @@ const method_of = (input: RequestInfo | URL, init: RequestInit | undefined): str
  * first words. Layout-free, unlike `innerText`: a tap forces no reflow.
  */
 export const spaced_text = (node: Node, left_out: string): string => {
-  const walk = (at: Node, text: string): string =>
-    Arr.reduce(at.childNodes, text, (said, child) =>
-      said.length >= WORDS_WALKED
-        ? said
-        : child.nodeType === TEXT_NODE
-          ? said + (child.nodeValue ?? '')
-          : is_element(child) && !child.matches(left_out)
-            ? `${walk(child, `${said} `)} `
-            : said,
-    )
-  return walk(node, '')
+  const said = { text: '' }
+  // The browser's own `forEach`: an array of each element's children is twice the script, for every tap.
+  const walk = (at: Node): void =>
+    at.childNodes.forEach((child) => {
+      if (said.text.length >= WORDS_WALKED) return
+      if (child.nodeType === TEXT_NODE) said.text += child.nodeValue ?? ''
+      else if (is_element(child) && !child.matches(left_out)) {
+        said.text += ' '
+        walk(child)
+        said.text += ' '
+      }
+    })
+  walk(node)
+  return said.text
 }
 
 /** How many characters of an element's words are read, at most. */

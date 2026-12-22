@@ -434,12 +434,31 @@ describe('what a tab says and keeps', () => {
     assert.isTrue(Option.isNone(store_in(refusing, 'k', 'v')))
   })
 
-  it('says its time zone, and none where the browser throws', () => {
-    assert.isTrue(Option.isSome(time_zone()))
-    const own = Intl.DateTimeFormat
-    Object.defineProperty(Intl, 'DateTimeFormat', { configurable: true, writable: true, value: () => assert.fail('no zone') })
+  it('says its time zone as `Intl` names it, with `Temporal` or without, and none where the browser throws', () => {
+    const own = { intl: Intl.DateTimeFormat, temporal: globalThis.Temporal }
+    const by_intl = (value: unknown) => Object.defineProperty(Intl, 'DateTimeFormat', { configurable: true, writable: true, value })
+    const by_temporal = (value: unknown) => Object.defineProperty(globalThis, 'Temporal', { configurable: true, writable: true, value })
+    const says = (zone: string) => ({ Now: { timeZoneId: () => zone } })
+    const resolves = (timeZone: string) => () => ({ resolvedOptions: () => ({ timeZone }) })
+    const throws = () => assert.fail('no zone')
+    assert.deepStrictEqual(time_zone(), Option.some(own.intl().resolvedOptions().timeZone))
+
+    by_temporal(says('Asia/Bangkok'))
+    by_intl(throws)
+    const quick = time_zone()
+    by_intl(resolves('+00:00'))
+    by_temporal(says('UTC'))
+    const at_utc = time_zone()
+    by_temporal(undefined)
+    const without = time_zone()
+    by_intl(throws)
     const none = time_zone()
-    Object.defineProperty(Intl, 'DateTimeFormat', { configurable: true, writable: true, value: own })
+    by_intl(own.intl)
+    by_temporal(own.temporal)
+
+    assert.deepStrictEqual(quick, Option.some('Asia/Bangkok'))
+    assert.deepStrictEqual(at_utc, Option.some('+00:00'))
+    assert.deepStrictEqual(without, Option.some('+00:00'))
     assert.isTrue(Option.isNone(none))
   })
 

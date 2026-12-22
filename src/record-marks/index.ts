@@ -504,33 +504,25 @@ export const start_marks = Effect.fn('replay.marks.start')(function* (options: T
   }
 
   /** Is it inside what the selector names? */
-  const inside = (target: Option.Option<Element>, selector: string) =>
-    Option.exists(target, (element) => Predicate.isNotNull(element.closest(selector)))
+  const inside = (element: Element, selector: string) => Predicate.isNotNull(element.closest(selector))
 
   // The product's chat, whose clicks come from inside its own root; links to other sites.
   const on_click = (event: MouseEvent) => {
-    const target = event.target instanceof Element ? Option.some(event.target) : Option.none<Element>()
+    const { target } = event
+    const at = { t: now(), x: Math.round(event.clientX), y: Math.round(event.clientY) }
+    if (!(target instanceof Element)) return push({ k: 'click', ...at, tag: '', text: '' })
     if (Option.exists(chat, ({ within }) => inside(target, within))) return mark_chat()
     // What names nothing says neither its words nor where its link goes.
-    const named = Option.filter(target, (element) => Predicate.isNull(element.closest(unnamed)))
-    push({
-      k: 'click',
-      t: now(),
-      x: Math.round(event.clientX),
-      y: Math.round(event.clientY),
-      tag: Option.match(target, { onNone: () => '', onSome: (element) => Str.toLowerCase(element.tagName).slice(0, 20) }),
-      text: Option.match(named, { onNone: () => '', onSome: clicked_text }),
-    })
-    const link = Option.flatMapNullishOr(named, (element) => element.closest('a[href]')).pipe(
-      Option.filter((element) => element instanceof HTMLAnchorElement),
-    )
-    if (Option.isNone(link) || link.value.origin === win.location.origin) return
-    const text = words(spaced_text(link.value, unnamed), 60)
+    const named = !inside(target, unnamed)
+    push({ k: 'click', ...at, tag: Str.toLowerCase(target.tagName).slice(0, 20), text: named ? clicked_text(target) : '' })
+    const link = target.closest('a[href]')
+    if (!named || !(link instanceof HTMLAnchorElement) || link.origin === win.location.origin) return
+    const text = words(spaced_text(link, unnamed), 60)
     push({
       k: 'link',
       t: now(),
-      href: link.value.href.slice(0, 300),
-      text: text === '' ? words(Option.getOrElse(label_of(link.value), () => ''), 60) : text,
+      href: link.href.slice(0, 300),
+      text: text === '' ? words(Option.getOrElse(label_of(link), () => ''), 60) : text,
     })
   }
   const element_of = (node: Node | null) => Option.fromNullishOr(node instanceof Element ? node : node?.parentElement)
@@ -540,7 +532,7 @@ export const start_marks = Effect.fn('replay.marks.start')(function* (options: T
     const active = doc.activeElement
     const field = active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement
     const text = Option.fromNullishOr(win.getSelection()).pipe(
-      Option.filter((said) => !field && !Arr.some([said.anchorNode, said.focusNode], (node) => inside(element_of(node), uncopied))),
+      Option.filter((said) => !field && !Arr.some([said.anchorNode, said.focusNode], (node) => Option.exists(element_of(node), (element) => inside(element, uncopied)))),
       Option.match({ onNone: () => '', onSome: (said) => words(String(said), 80) }),
     )
     push(text === '' ? { k: 'copy', t: now() } : { k: 'copy', t: now(), text })
