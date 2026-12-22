@@ -21,8 +21,10 @@ Put right:
 - **Server.** A sweep takes one visit at a time, so one the platform cuts short has made room (it listed every visit
   first). Two `routes()` in one router keep apart. A head that does not read is a typed 502. A failed write in Node no
   longer hangs. A disk that fails is no "not found".
-- **Recorders.** The marks recorder lost every click when `unnamed` was empty. A visit gets its id on a page that is
-  not https too.
+- **Privacy.** A tapped button or link around a masked part sent that part's words in its mark (the story's dead taps, in
+  all three recorders; the marks' clicks), and a link inside an `unnamed` part sent its address. Neither leaves the tab now.
+- **Recorders.** The Effect UI recorder lost what it gathered while a chunk was on its way when the page closed. The
+  marks recorder lost every click when `unnamed` was empty. A visit gets its id on a page that is not https too.
 - **Player.** A style written as properties was drawn as `[object Object]`. A recorded page's own security policy no
   longer blocks its styles. A field of files no longer leaves the page blank. A page that comes late while a visit is
   followed is not drawn over a newer one.
@@ -37,7 +39,8 @@ Behaviour a product may notice:
 - The conformance's marks suite also checks a browser marked "on" and a third machine.
 - `effect-session-replay/server` also exports `AT_ONCE`, `LIST_MOST` and `page_of`; the Vite plugin is TypeScript.
 
-The wire, the stored log and the buckets' layout are unchanged. @@COST@@
+The wire, the stored log and the buckets' layout are unchanged. Cost, gzipped: `record()` 24.4 kB at load (was 24.6),
++12.1 kB once recorded (12.5); `recording()` +5.8 kB (5.8); the viewer 37.5 kB (37.6); the Worker 123.1 kB (122.6).
 
 A product must: nothing.
 
