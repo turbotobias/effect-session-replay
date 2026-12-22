@@ -231,11 +231,11 @@ export const stored_head = (head: TReplayHead, visits: TReplayVisits): TReplayHe
 }
 
 /** One chunk of a tab's replay, checked and kept; the first of a visit is told. */
-export const chunk_endpoint = HttpApiBuilder.endpoint(
+export const chunk_endpoint = /* @__PURE__ */ HttpApiBuilder.endpoint(
   ReplayApi,
   'ingest',
   'chunk',
-  Effect.fn('replay.ingest.chunk', { kind: 'server' })(function* ({ params: { id, seq }, headers, payload }) {
+  /* @__PURE__ */ Effect.fn('replay.ingest.chunk', { kind: 'server' })(function* ({ params: { id, seq }, headers, payload }) {
     const head = headers[HEAD_HEADER]
     const came = payload.byteLength
     yield* Effect.annotateCurrentSpan({ 'replay.id': id, 'replay.seq': seq, 'replay.bytes': came })
@@ -283,11 +283,11 @@ export const chunk_endpoint = HttpApiBuilder.endpoint(
 )
 
 /** A tab deletes its own replay: the id is the key, the start names the head. */
-export const forget_endpoint = HttpApiBuilder.endpoint(
+export const forget_endpoint = /* @__PURE__ */ HttpApiBuilder.endpoint(
   ReplayApi,
   'ingest',
   'forget',
-  Effect.fn('replay.ingest.forget', { kind: 'server' })(function* ({ params: { id }, query }) {
+  /* @__PURE__ */ Effect.fn('replay.ingest.forget', { kind: 'server' })(function* ({ params: { id }, query }) {
     yield* Effect.annotateCurrentSpan({ 'replay.id': id })
     yield* admitted
     const replays = yield* Replays
@@ -303,11 +303,11 @@ export const forget_endpoint = HttpApiBuilder.endpoint(
  * The nightly probe reads its own visit back: whole, then it is gone. Only a visit a
  * `probe` browser sent is under `probe/`, so no reader's visit can be read here.
  */
-export const probe_endpoint = HttpApiBuilder.endpoint(
+export const probe_endpoint = /* @__PURE__ */ HttpApiBuilder.endpoint(
   ReplayApi,
   'ingest',
   'probe',
-  Effect.fn('replay.ingest.probe', { kind: 'server' })(function* ({ params: { id }, query }) {
+  /* @__PURE__ */ Effect.fn('replay.ingest.probe', { kind: 'server' })(function* ({ params: { id }, query }) {
     yield* Effect.annotateCurrentSpan({ 'replay.id': id })
     yield* admitted
     const replays = yield* Replays
@@ -320,11 +320,11 @@ export const probe_endpoint = HttpApiBuilder.endpoint(
 )
 
 /** How many replays the consoles' players found wanting in the last day: a count, for the probe. */
-export const health_endpoint = HttpApiBuilder.endpoint(
+export const health_endpoint = /* @__PURE__ */ HttpApiBuilder.endpoint(
   ReplayApi,
   'ingest',
   'health',
-  Effect.fn('replay.ingest.health', { kind: 'server' })(function* () {
+  /* @__PURE__ */ Effect.fn('replay.ingest.health', { kind: 'server' })(function* () {
     yield* admitted
     const since = (yield* Clock.currentTimeMillis) - HEALTH_MS
     const replays = yield* Replays
@@ -340,11 +340,11 @@ export const health_endpoint = HttpApiBuilder.endpoint(
  * What a console's player heard of a replay it drew (`../health`): kept once a replay, player
  * and problem, and said in the product's logs, its telemetry.
  */
-export const drawn_endpoint = HttpApiBuilder.endpoint(
+export const drawn_endpoint = /* @__PURE__ */ HttpApiBuilder.endpoint(
   ReplayApi,
   'watch',
   'drawn',
-  Effect.fn('replay.watch.drawn', { kind: 'server' })(function* ({ params, payload }) {
+  /* @__PURE__ */ Effect.fn('replay.watch.drawn', { kind: 'server' })(function* ({ params, payload }) {
     yield* Effect.annotateCurrentSpan({ 'replay.player': payload.player, 'replay.problem': payload.problem })
     const replays = yield* Replays
     yield* replays.drawn(params.name, payload).pipe(Effect.catchTag('ErrorReplays', missing))
@@ -355,11 +355,11 @@ export const drawn_endpoint = HttpApiBuilder.endpoint(
 )
 
 /** A page of the replays, newest first; `cursor` from the page before; `story` a filter, one that is not none. */
-export const list_endpoint = HttpApiBuilder.endpoint(
+export const list_endpoint = /* @__PURE__ */ HttpApiBuilder.endpoint(
   ReplayApi,
   'watch',
   'list',
-  Effect.fn('replay.watch.list', { kind: 'server' })(function* ({ query }) {
+  /* @__PURE__ */ Effect.fn('replay.watch.list', { kind: 'server' })(function* ({ query }) {
     const replays = yield* Replays
     return yield* replays
       .list(query.cursor ?? null, undefined, story_filter_of(query.story))
@@ -368,22 +368,22 @@ export const list_endpoint = HttpApiBuilder.endpoint(
 )
 
 /** One replay's row and the numbers of its chunks. */
-export const open_endpoint = HttpApiBuilder.endpoint(
+export const open_endpoint = /* @__PURE__ */ HttpApiBuilder.endpoint(
   ReplayApi,
   'watch',
   'open',
-  Effect.fn('replay.watch.open', { kind: 'server' })(function* ({ params }) {
+  /* @__PURE__ */ Effect.fn('replay.watch.open', { kind: 'server' })(function* ({ params }) {
     const replays = yield* Replays
     return yield* replays.open(params.name).pipe(Effect.catchTag('ErrorReplays', missing))
   }),
 )
 
 /** One chunk, gzipped as the tab sent it: a console unzips it, and may keep it, as it never changes. */
-export const watch_chunk_endpoint = HttpApiBuilder.endpoint(
+export const watch_chunk_endpoint = /* @__PURE__ */ HttpApiBuilder.endpoint(
   ReplayApi,
   'watch',
   'chunk',
-  Effect.fn('replay.watch.chunk', { kind: 'server' })(function* ({ params }) {
+  /* @__PURE__ */ Effect.fn('replay.watch.chunk', { kind: 'server' })(function* ({ params }) {
     const replays = yield* Replays
     const bytes = yield* replays.chunk(params.name, params.seq).pipe(Effect.catchTag('ErrorReplays', missing))
     return chunk_answer(bytes)
@@ -391,11 +391,11 @@ export const watch_chunk_endpoint = HttpApiBuilder.endpoint(
 )
 
 /** Delete a replay, chunks and head. */
-export const watch_forget_endpoint = HttpApiBuilder.endpoint(
+export const watch_forget_endpoint = /* @__PURE__ */ HttpApiBuilder.endpoint(
   ReplayApi,
   'watch',
   'forget',
-  Effect.fn('replay.watch.forget', { kind: 'server' })(function* ({ params }) {
+  /* @__PURE__ */ Effect.fn('replay.watch.forget', { kind: 'server' })(function* ({ params }) {
     const replays = yield* Replays
     yield* replays.forget(params.name).pipe(Effect.catchTag('ErrorReplays', missing))
     return { forgotten: true }
@@ -410,38 +410,41 @@ export const watch_forget_endpoint = HttpApiBuilder.endpoint(
  */
 
 /** `POST <ingest>/replay/:id/probe?started=`: the probe's visit, read back once. Public, as the door is. */
-export const probe_route = as_route(probe_endpoint)
+export const probe_route = /* @__PURE__ */ as_route(probe_endpoint)
 
 /** `GET <ingest>/replay/health`: how many replays the players found wanting lately. Public: a count. */
-export const health_route = as_route(health_endpoint)
+export const health_route = /* @__PURE__ */ as_route(health_endpoint)
 
 /** `POST <watch>/replays/:name/drawn`, behind the product's `ReplayWatcher`: what a console's player heard. */
-export const drawn_route = as_route(drawn_endpoint)
+export const drawn_route = /* @__PURE__ */ as_route(drawn_endpoint)
 
 /** `POST <ingest>/replay/:id/:seq`. */
-export const chunk_route = as_route(chunk_endpoint).pipe(Effect.provideServiceEffect(ReplayDoor, door))
+export const chunk_route = /* @__PURE__ */ chunk_endpoint.pipe(
+  as_route,
+  /* @__PURE__ */ Effect.provideServiceEffect(ReplayDoor, door),
+)
 
 /** `POST <ingest>/replay/:id/forget?started=`. */
-export const forget_route = as_route(forget_endpoint)
+export const forget_route = /* @__PURE__ */ as_route(forget_endpoint)
 
 /** `GET <watch>/replays?cursor=`. */
-export const list_route = as_route(list_endpoint)
+export const list_route = /* @__PURE__ */ as_route(list_endpoint)
 
 /** `GET <watch>/replays/:name`. */
-export const open_route = as_route(open_endpoint)
+export const open_route = /* @__PURE__ */ as_route(open_endpoint)
 
 /** `GET <watch>/replays/:name/:seq`. */
-export const watch_chunk_route = as_route(watch_chunk_endpoint)
+export const watch_chunk_route = /* @__PURE__ */ as_route(watch_chunk_endpoint)
 
 /** `POST <watch>/replays/:name/forget`. */
-export const watch_forget_route = as_route(watch_forget_endpoint)
+export const watch_forget_route = /* @__PURE__ */ as_route(watch_forget_endpoint)
 
 /**
  * `ReplayWatcher` for a product whose own sign-in already stands around the
  * `watch` routes (Pace's admin gate): whoever reaches the endpoint was let in
  * by it. Never provide it to a route its gate does not stand in front of.
  */
-export const watched_behind: Layer.Layer<ReplayWatcher> = Layer.succeed(
+export const watched_behind: Layer.Layer<ReplayWatcher> = /* @__PURE__ */ Layer.succeed(
   ReplayWatcher,
   ReplayWatcher.of((endpoint) => endpoint),
 )

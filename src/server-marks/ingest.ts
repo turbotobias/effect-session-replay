@@ -246,11 +246,11 @@ const window_of = (visit: TMarksAbout): { readonly width?: number; readonly heig
 })
 
 /** A visit's manifest: what the product keeps of it, and the chunks the bucket holds. */
-export const marks_manifest_endpoint = HttpApiBuilder.endpoint(
+export const marks_manifest_endpoint = /* @__PURE__ */ HttpApiBuilder.endpoint(
   MarksApi,
   'marks',
   'manifest',
-  Effect.fn('replay.marks_watch.manifest', { kind: 'server' })(function* ({ params }) {
+  /* @__PURE__ */ Effect.fn('replay.marks_watch.manifest', { kind: 'server' })(function* ({ params }) {
     yield* Effect.annotateCurrentSpan({ 'replay.id': params.id })
     const visits = yield* ReplayMarksVisits
     const store = yield* MarksStore
@@ -272,11 +272,11 @@ export const marks_manifest_endpoint = HttpApiBuilder.endpoint(
 )
 
 /** One chunk, gzipped as kept: a reader unzips it, and may keep it, as it never changes. */
-export const marks_watch_chunk_endpoint = HttpApiBuilder.endpoint(
+export const marks_watch_chunk_endpoint = /* @__PURE__ */ HttpApiBuilder.endpoint(
   MarksApi,
   'marks',
   'chunk',
-  Effect.fn('replay.marks_watch.chunk', { kind: 'server' })(function* ({ params }) {
+  /* @__PURE__ */ Effect.fn('replay.marks_watch.chunk', { kind: 'server' })(function* ({ params }) {
     const store = yield* MarksStore
     const bytes = yield* store.chunk(params.id, params.seq).pipe(Effect.catchTag('ErrorReplays', missing))
     return chunk_answer(bytes)
@@ -287,11 +287,11 @@ export const marks_watch_chunk_endpoint = HttpApiBuilder.endpoint(
  * What a console's player heard of a visit it drew (`../health`): kept once a visit, player and
  * problem, and said in the product's logs, its telemetry.
  */
-export const marks_drawn_endpoint = HttpApiBuilder.endpoint(
+export const marks_drawn_endpoint = /* @__PURE__ */ HttpApiBuilder.endpoint(
   MarksApi,
   'marks',
   'drawn',
-  Effect.fn('replay.marks_watch.drawn', { kind: 'server' })(function* ({ params, payload }) {
+  /* @__PURE__ */ Effect.fn('replay.marks_watch.drawn', { kind: 'server' })(function* ({ params, payload }) {
     yield* Effect.annotateCurrentSpan({ 'replay.player': payload.player, 'replay.problem': payload.problem })
     const store = yield* MarksStore
     yield* store.drawn(params.id, payload).pipe(Effect.catchTag('ErrorReplays', missing))
@@ -302,10 +302,10 @@ export const marks_drawn_endpoint = HttpApiBuilder.endpoint(
 )
 
 /** `GET <watch>/replays/:id`, behind the product's `ReplayWatcher`. */
-export const marks_manifest_route = as_route(marks_manifest_endpoint)
+export const marks_manifest_route = /* @__PURE__ */ as_route(marks_manifest_endpoint)
 
 /** `GET <watch>/replays/:id/chunks/:seq`, behind the product's `ReplayWatcher`. */
-export const marks_watch_chunk_route = as_route(marks_watch_chunk_endpoint)
+export const marks_watch_chunk_route = /* @__PURE__ */ as_route(marks_watch_chunk_endpoint)
 
 /** `POST <watch>/replays/:id/drawn`, behind the product's `ReplayWatcher`: what a console's player heard. */
-export const marks_drawn_route = as_route(marks_drawn_endpoint)
+export const marks_drawn_route = /* @__PURE__ */ as_route(marks_drawn_endpoint)

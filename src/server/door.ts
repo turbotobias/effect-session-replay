@@ -6,12 +6,12 @@
 import * as Arr from 'effect/Array'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
-import * as Num from 'effect/Number'
 import * as Option from 'effect/Option'
+import * as Predicate from 'effect/Predicate'
 import * as Schema from 'effect/Schema'
 import * as SchemaIssue from 'effect/SchemaIssue'
-import { HttpRouter, HttpServer, HttpServerError, HttpServerRequest, HttpServerResponse } from 'effect/http'
-import { HttpApiError } from 'effect/http-api'
+import { HttpRouter, HttpServer, type HttpServerError, HttpServerRequest, HttpServerResponse } from 'effect/http'
+import type { HttpApiError } from 'effect/http-api'
 
 import { ReplayNotFound, ReplayTooMany, ReplayUnavailable } from '../api'
 import { choice_in, type TRecordingChoice } from '../gate'
@@ -35,35 +35,31 @@ export const choice_of = (
 
 /** What the request says its body weighs, before it is read: none when it says nothing that is a number. */
 export const said_weight = (request: HttpServerRequest.HttpServerRequest): Option.Option<number> =>
-  Option.flatMap(Option.fromUndefinedOr(request.headers['content-length']), Num.parse)
+  Option.fromUndefinedOr(request.headers['content-length']).pipe(Option.map(Number), Option.filter(Number.isFinite))
 
 /* ── Turned away ─────────────────────────────────────────────────────────── */
 
 /** Why a request is turned away: words of ours, so nothing a visitor typed can reach a span. */
-export const Refusal = Schema.Literals([
+export type TRefusal =
   // the chunk itself
-  'head_heavy',
-  'started_ahead',
-  'said_heavy',
-  'came_heavy',
-  'empty',
-  'not_a_chunk',
-  'not_gzipped',
-  'cut_short',
-  'address',
-  'undecoded',
+  | 'head_heavy'
+  | 'started_ahead'
+  | 'said_heavy'
+  | 'came_heavy'
+  | 'empty'
+  | 'not_a_chunk'
+  | 'not_gzipped'
+  | 'cut_short'
+  | 'address'
+  | 'undecoded'
   // who sent it
-  'elsewhere',
-  'past_rate',
-  'visit_over',
-  'not_let_in',
-  // the store, by `ErrorReplays`' own reasons, and the product's visits
-  'not_found',
-  'head',
-  'store',
-  'visits',
-])
-export type TRefusal = typeof Refusal.Type
+  | 'elsewhere'
+  | 'past_rate'
+  | 'visit_over'
+  | 'not_let_in'
+  // the store, by its own reasons, and the product's visits
+  | ErrorReplays['reason']
+  | 'visits'
 
 /** What a refusal says beside its reason: numbers, and names of ours. */
 type TSaid = Readonly<Record<string, number | string>>
@@ -93,7 +89,7 @@ const issues_of = SchemaIssue.makeFormatterStandardSchemaV1()
  */
 export const fields_of = (error: Schema.SchemaError): string =>
   Arr.join(
-    Arr.dedupe(Arr.map(issues_of(error.issue).issues, ({ path }) => Arr.join(Arr.map(Arr.take(path ?? [], 2), String), '.'))),
+    new Set(Arr.map(issues_of(error.issue).issues, ({ path }) => Arr.join(Arr.map((path ?? []).slice(0, 2), String), '.'))),
     ',',
   )
 
@@ -159,15 +155,23 @@ export const chunk_answer = (bytes: ArrayBuffer): HttpServerResponse.HttpServerR
 
 /* ── Mounting ────────────────────────────────────────────────────────────── */
 
+// The platform's two errors, told by their tags: its own `is` would bring every error it has into a Worker (0.6 kB).
+// effect-allow(no-unknown): a defect is whatever was thrown; it is told apart here
+const is_undecoded = (defect: unknown): defect is HttpApiError.HttpApiSchemaError =>
+  Predicate.isTagged(defect, 'HttpApiSchemaError')
+// effect-allow(no-unknown): as above
+const is_unread = (defect: unknown): defect is HttpServerError.HttpServerError =>
+  Predicate.isTagged(defect, 'HttpServerError')
+
 /**
  * What the platform turns away before a handler runs, said as our own refusals are: a path, a query, a head or a report
  * that does not decode, and a body past the most, which it stops reading.
  */
 // effect-allow(no-unknown): a defect is whatever was thrown; it is told apart here
 const undecoded = (defect: unknown): Effect.Effect<void> => {
-  if (HttpApiError.HttpApiSchemaError.is(defect))
+  if (is_undecoded(defect))
     return turned_away(defect.name, 'undecoded', { 'replay.part': defect.kind, 'replay.fields': fields_of(defect.cause) })
-  if (HttpServerError.isHttpServerError(defect) && defect.reason._tag === 'RequestParseError')
+  if (is_unread(defect) && defect.reason._tag === 'RequestParseError')
     return turned_away(defect.reason._tag, defect.reason.reason === 'BodyTooLarge' ? 'came_heavy' : 'undecoded')
   return Effect.void
 }

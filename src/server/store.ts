@@ -40,7 +40,6 @@ import { memory_bucket } from '../testing/bucket'
 import {
   AT_ONCE,
   delete_all,
-  DELETE_MOST,
   keys_under,
   listed,
   objects_of,
@@ -287,14 +286,12 @@ const plain = (objects: TReplayObjects): Omit<Replays['Service'], 'probe' | 'dra
     const rows = rows_of(heads)
     const old = Arr.filter(rows, (row) => row.last < before)
     // Every chunk before any head: a sweep cut short leaves the heads, which the next one starts from.
-    const went = yield* Stream.fromIterable(Arr.getSomes(Arr.map(old, (row) => id_in(row.name)))).pipe(
-      Stream.mapEffect((id) => keys_under(objects, chunks_prefix(id)), { concurrency: AT_ONCE }),
-      Stream.flattenIterable,
-      Stream.grouped(DELETE_MOST),
-      Stream.mapEffect((keys) => Effect.as(objects.delete(keys), keys.length), { concurrency: AT_ONCE }),
-      Stream.runSum,
-      stored,
+    const ids = Arr.getSomes(Arr.map(old, (row) => id_in(row.name)))
+    const keys = yield* stored(
+      Effect.forEach(ids, (id) => keys_under(objects, chunks_prefix(id)), { concurrency: AT_ONCE }),
     )
+    const chunks = keys.flat()
+    yield* stored(delete_all(objects, chunks))
     yield* stored(
       delete_all(
         objects,
@@ -303,7 +300,7 @@ const plain = (objects: TReplayObjects): Omit<Replays['Service'], 'probe' | 'dra
     )
     yield* Effect.annotateCurrentSpan({
       'replay.swept': old.length,
-      'replay.chunks': went,
+      'replay.chunks': chunks.length,
       'replay.unread': heads.length - rows.length,
     })
     return old.length
