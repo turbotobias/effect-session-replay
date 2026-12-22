@@ -1,10 +1,10 @@
 // Built from src/ by scripts/build.mjs: edit the TypeScript, never this.
 
 // src/handler/index.ts
-import * as Effect9 from "effect/Effect";
+import * as Effect8 from "effect/Effect";
 import * as Layer8 from "effect/Layer";
-import * as Option11 from "effect/Option";
-import * as Predicate12 from "effect/Predicate";
+import * as Option9 from "effect/Option";
+import * as Predicate10 from "effect/Predicate";
 import * as Schema10 from "effect/Schema";
 import { HttpRouter as HttpRouter2, HttpServerRequest as HttpServerRequest3 } from "effect/http";
 
@@ -13,11 +13,11 @@ import * as Schema3 from "effect/Schema";
 import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiMiddleware, HttpApiSchema } from "effect/http-api";
 
 // src/domain/shape.ts
-import * as Arr3 from "effect/Array";
+import * as Arr from "effect/Array";
 import * as Num from "effect/Number";
-import * as Option3 from "effect/Option";
-import * as Predicate5 from "effect/Predicate";
-import * as Record3 from "effect/Record";
+import * as Option from "effect/Option";
+import * as Predicate4 from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Schema2 from "effect/Schema";
 import * as Str from "effect/String";
 
@@ -39,17 +39,7 @@ var PLAYER_NAME = /^[a-z][a-z0-9-]{0,23}$/;
 import * as Schema from "effect/Schema";
 
 // src/story/mark.ts
-import * as Arr from "effect/Array";
-import * as Option from "effect/Option";
-import * as Predicate3 from "effect/Predicate";
-import * as Record from "effect/Record";
-
-// src/domain/mask.ts
 import * as Predicate2 from "effect/Predicate";
-var EMAIL = /[^\s@<>()]+@[^\s@<>()]+\.[^\s@<>()]+/g;
-var EMAIL_FROM_START = new RegExp(`(^|[\\s@<>()])(${EMAIL.source})`, "g");
-
-// src/story/mark.ts
 var STEPS_KEPT = 12;
 var COUNT_MOST = 1e5;
 var LOAD_MOST = 6e5;
@@ -87,10 +77,7 @@ var StorySummary = Schema.Struct({
 });
 
 // src/domain/plain.ts
-import * as Arr2 from "effect/Array";
-import * as Option2 from "effect/Option";
-import * as Predicate4 from "effect/Predicate";
-import * as Record2 from "effect/Record";
+import * as Predicate3 from "effect/Predicate";
 var REPLAY_ID = /^[0-9a-f]{32}$/;
 var VISIT_GAP_MS = 30 * 60 * 1e3;
 var PAGES_NAMED = 12;
@@ -104,51 +91,13 @@ var FORMATS = [LOG_FORMAT, RRWEB_FORMAT];
 var BUILD_KEPT = 40;
 var HEAD_HEADER = "x-replay-head";
 var UTM_KEPT = 100;
-var UTM_KEYS = ["source", "medium", "campaign", "term", "content"];
 var TAG_NAME = /^[a-z][a-z0-9_]{0,23}$/;
 var TAG_KEPT = 120;
 var TAGS_MOST = 8;
-var host_of = Option2.liftThrowable((address) => new URL(address).host);
 var clip = (value, most) => {
   const cut = value.slice(0, most);
   return /[\uD800-\uDBFF]$/.test(cut) ? cut.slice(0, -1) : cut;
 };
-var DETAILS = [
-  "save_data",
-  "connection",
-  "memory",
-  "cores",
-  "touch_points",
-  "pixel_ratio",
-  "standalone",
-  "reduced_motion",
-  "dark",
-  "display",
-  "languages"
-];
-var without = (head, detail) => {
-  const less = { ...head };
-  delete less[detail];
-  return less;
-};
-var utm_kept = (head, keep) => {
-  const { utm, ...bare } = head;
-  const kept = Arr2.flatMap(UTM_KEYS.slice(0, keep), (key) => {
-    const value = utm?.[key];
-    return Predicate4.isUndefined(value) ? [] : [[key, value]];
-  });
-  return kept.length > 0 ? { ...bare, utm: Record2.fromEntries(kept) } : bare;
-};
-var tags_kept = (head, keep) => {
-  const { tags, ...bare } = head;
-  const kept = Record2.toEntries(tags ?? {}).slice(0, keep);
-  return kept.length > 0 ? { ...bare, tags: Record2.fromEntries(kept) } : bare;
-};
-var LET_GO = [
-  ...Arr2.map(DETAILS, (detail) => (head) => without(head, detail)),
-  ...Arr2.map(UTM_KEYS, (_, at) => (head) => utm_kept(head, UTM_KEYS.length - 1 - at)),
-  ...Array.from({ length: TAGS_MOST }, (_, at) => (head) => tags_kept(head, TAGS_MOST - 1 - at))
-];
 
 // src/domain/shape.ts
 var ReplayId = Schema2.String.check(Schema2.isPattern(REPLAY_ID)).pipe(
@@ -333,14 +282,14 @@ var END = 9999999999999;
 var replay_name = (started, id) => `${String(END - Num.clamp(Math.trunc(started), { minimum: 0, maximum: END })).padStart(13, "0")}-${id}`;
 var decode_id = Schema2.decodeUnknownOption(ReplayId);
 var decode_seq = Schema2.decodeUnknownOption(ChunkSeq);
-var id_of_name = (name) => Option3.fromNullishOr(REPLAY_NAME.exec(name)?.[2]).pipe(Option3.flatMap(decode_id), Option3.getOrNull);
+var id_of_name = (name) => Option.fromNullishOr(REPLAY_NAME.exec(name)?.[2]).pipe(Option.flatMap(decode_id), Option.getOrNull);
 var head_key = (name) => `heads/${name}`;
 var HEADS = "heads/";
 var chunks_prefix = (id) => `chunks/${id}/`;
 var chunk_key = (id, seq) => `${chunks_prefix(id)}${String(seq).padStart(5, "0")}`;
-var seq_of_key = (key) => Option3.fromNullishOr(/\/(\d{5})$/.exec(key)?.[1]).pipe(Option3.map(Number), Option3.flatMap(decode_seq), Option3.getOrNull);
-var named = (signs, agent) => Arr3.findFirst(signs, ([sign]) => sign.test(agent)).pipe(
-  Option3.match({ onNone: () => "Other", onSome: ([, name]) => name })
+var seq_of_key = (key) => Option.fromNullishOr(/\/(\d{5})$/.exec(key)?.[1]).pipe(Option.map(Number), Option.flatMap(decode_seq), Option.getOrNull);
+var named = (signs, agent) => Arr.findFirst(signs, ([sign]) => sign.test(agent)).pipe(
+  Option.match({ onNone: () => "Other", onSome: ([, name]) => name })
 );
 var BROWSER_SIGNS = [
   [/Edg\//, "Edge"],
@@ -541,58 +490,41 @@ var ReplayApi = class extends HttpApi.make("replay").add(IngestApi).add(WatchApi
 };
 
 // src/seams/index.ts
-import * as Context2 from "effect/Context";
-import * as Effect2 from "effect/Effect";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
-// src/domain/dom.ts
-import * as Arr4 from "effect/Array";
-import * as Predicate6 from "effect/Predicate";
-var DOM_INTERACTION = {
-  MouseUp: 0,
-  MouseDown: 1,
-  Click: 2,
-  ContextMenu: 3,
-  DblClick: 4,
-  Focus: 5,
-  Blur: 6,
-  TouchStart: 7,
-  TouchEnd: 9,
-  TouchCancel: 10
+// src/seams/defaults.ts
+var DEFAULT_ENDPOINT = "/api";
+var DEFAULT_COOKIE = "replay";
+var DOM_MASK = {
+  personal: "[data-replay-mask]",
+  blocked: "[data-replay-block]",
+  cut: (json) => json
 };
-var DOM_CLICK = DOM_INTERACTION.Click;
-
-// src/seams/marks.ts
-import * as Context from "effect/Context";
-import * as Data from "effect/Data";
-import * as Effect from "effect/Effect";
-var ErrorMarksVisits = class extends Data.TaggedError("ErrorMarksVisits") {
-};
-var ReplayMarksVisits = class extends Context.Service()("effect-session-replay/ReplayMarksVisits") {
-};
+var OWN_VISIT = { now: () => ({ _tag: "Own" }), heard: () => () => {
+} };
 
 // src/seams/index.ts
-var ReplayGate = class _ReplayGate extends Context2.Service()("effect-session-replay/ReplayGate") {
+var ReplayGate = class _ReplayGate extends Context.Service()("effect-session-replay/ReplayGate") {
   /** A gate by its cookie; every address admitted unless `admits` says otherwise (the browser never asks). */
-  static make = (gate) => _ReplayGate.of({ cookie: gate.cookie, admits: gate.admits ?? (() => Effect2.succeed(true)) });
+  static make = (gate) => _ReplayGate.of({ cookie: gate.cookie, admits: gate.admits ?? (() => Effect.succeed(true)) });
   static layer = (gate) => Layer.succeed(_ReplayGate, _ReplayGate.make(gate));
 };
-var ReplayIdentity = Context2.Reference(
+var ReplayIdentity = Context.Reference(
   "effect-session-replay/ReplayIdentity",
   { defaultValue: () => ({ told: () => {
   } }) }
 );
-var ReplayStorage = class _ReplayStorage extends Context2.Service()(
+var ReplayStorage = class _ReplayStorage extends Context.Service()(
   "effect-session-replay/ReplayStorage"
 ) {
   static layer = (bucket) => Layer.succeed(_ReplayStorage, bucket);
 };
-var ReplayTransport = class _ReplayTransport extends Context2.Service()("effect-session-replay/ReplayTransport") {
+var ReplayTransport = class _ReplayTransport extends Context.Service()("effect-session-replay/ReplayTransport") {
   static layer = (base) => Layer.succeed(_ReplayTransport, { base });
 };
-var DEFAULT_ENDPOINT = "/api";
-var DEFAULT_COOKIE = "replay";
-var ReplayPages = class _ReplayPages extends Context2.Service()("effect-session-replay/ReplayPages") {
+var ReplayPages = class _ReplayPages extends Context.Service()("effect-session-replay/ReplayPages") {
   static make = (pages) => _ReplayPages.of({
     private: pages.private,
     here: pages.here ?? (() => location.pathname),
@@ -610,42 +542,36 @@ var WORDS_EN = {
   pause: "Pause",
   play_again: "Play again"
 };
-var ReplayWords = Context2.Reference("effect-session-replay/ReplayWords", {
+var ReplayWords = Context.Reference("effect-session-replay/ReplayWords", {
   defaultValue: () => WORDS_EN
 });
-var ReplayEvents = Context2.Reference("effect-session-replay/ReplayEvents", { defaultValue: () => ({ begun: () => Effect2.void }) });
-var ReplayShare = Context2.Reference("effect-session-replay/ReplayShare", {
-  defaultValue: () => ({ now: () => ({ _tag: "Own" }), heard: () => () => {
-  } })
+var ReplayEvents = Context.Reference("effect-session-replay/ReplayEvents", { defaultValue: () => ({ begun: () => Effect.void }) });
+var ReplayShare = Context.Reference("effect-session-replay/ReplayShare", {
+  defaultValue: () => OWN_VISIT
 });
-var DOM_MASK = {
-  personal: "[data-replay-mask]",
-  blocked: "[data-replay-block]",
-  cut: (json) => json
-};
-var ReplayMask = Context2.Reference("effect-session-replay/ReplayMask", {
+var ReplayMask = Context.Reference("effect-session-replay/ReplayMask", {
   defaultValue: () => DOM_MASK
 });
-var ReplayTags = Context2.Reference(
+var ReplayTags = Context.Reference(
   "effect-session-replay/ReplayTags",
   { defaultValue: () => ({ now: () => ({}) }) }
 );
-var ReplayVisits = Context2.Reference("effect-session-replay/ReplayVisits", {
+var ReplayVisits = Context.Reference("effect-session-replay/ReplayVisits", {
   defaultValue: () => replay_visits({})
 });
 var replay_visits = (given) => ({
-  coming: given.coming ?? (() => Effect2.succeed("keep")),
-  kept: given.kept ?? (() => Effect2.void),
+  coming: given.coming ?? (() => Effect.succeed("keep")),
+  kept: given.kept ?? (() => Effect.void),
   stored: given.stored ?? ((tags) => tags),
-  forgotten: given.forgotten ?? (() => Effect2.void)
+  forgotten: given.forgotten ?? (() => Effect.void)
 });
 
 // src/server/door.ts
-import * as Arr5 from "effect/Array";
-import * as Effect3 from "effect/Effect";
+import * as Arr2 from "effect/Array";
+import * as Effect2 from "effect/Effect";
 import * as Layer2 from "effect/Layer";
-import * as Option4 from "effect/Option";
-import * as Predicate7 from "effect/Predicate";
+import * as Option2 from "effect/Option";
+import * as Predicate5 from "effect/Predicate";
 import * as Schema4 from "effect/Schema";
 import * as SchemaIssue from "effect/SchemaIssue";
 import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http";
@@ -661,24 +587,24 @@ var choice_in = (cookie, name) => cookie.split(";").flatMap((part) => {
 // src/server/door.ts
 var BYTES = "application/octet-stream";
 var address_of = (request) => request.headers["cf-connecting-ip"] ?? "unknown";
-var choice_of = (request, cookie) => Option4.fromNullOr(choice_in(request.headers["cookie"] ?? "", cookie));
-var said_weight = (request) => Option4.fromUndefinedOr(request.headers["content-length"]).pipe(Option4.map(Number), Option4.filter(Number.isFinite));
-var turned_away = Effect3.fnUntraced(function* (answer, why, sizes = {}) {
+var choice_of = (request, cookie) => Option2.fromNullOr(choice_in(request.headers["cookie"] ?? "", cookie));
+var said_weight = (request) => Option2.fromUndefinedOr(request.headers["content-length"]).pipe(Option2.map(Number), Option2.filter(Number.isFinite));
+var turned_away = Effect2.fnUntraced(function* (answer, why, sizes = {}) {
   const said = { "replay.refused": answer, "replay.why": why, ...sizes };
-  yield* Effect3.annotateCurrentSpan(said);
-  yield* Effect3.logDebug("replay request refused").pipe(Effect3.annotateLogs(said));
+  yield* Effect2.annotateCurrentSpan(said);
+  yield* Effect2.logDebug("replay request refused").pipe(Effect2.annotateLogs(said));
 });
-var refused = Effect3.fnUntraced(function* (error, why, sizes) {
+var refused = Effect2.fnUntraced(function* (error, why, sizes) {
   yield* turned_away(error._tag, why, sizes);
-  return yield* Effect3.fail(error);
+  return yield* Effect2.fail(error);
 });
 var issues_of = SchemaIssue.makeFormatterStandardSchemaV1();
-var fields_of = (error) => Arr5.join(
-  new Set(Arr5.map(issues_of(error.issue).issues, ({ path }) => Arr5.join(Arr5.map((path ?? []).slice(0, 2), String), "."))),
+var fields_of = (error) => Arr2.join(
+  new Set(Arr2.map(issues_of(error.issue).issues, ({ path }) => Arr2.join(Arr2.map((path ?? []).slice(0, 2), String), "."))),
   ","
 );
 var weighed = (bytes2, most) => ({ "replay.bytes": bytes2, "replay.most": most });
-var admitted = Effect3.gen(function* () {
+var admitted = Effect2.gen(function* () {
   const request = yield* HttpServerRequest.HttpServerRequest;
   const gate = yield* ReplayGate;
   const admits = yield* gate.admits(address_of(request));
@@ -693,41 +619,41 @@ var ErrorGzip = class extends Schema4.TaggedError()("ErrorGzip", {
 };
 var is_gzip = (bytes2) => bytes2[0] === 31 && bytes2[1] === 139;
 var alone = (bytes2) => bytes2.buffer instanceof ArrayBuffer && bytes2.buffer.byteLength === bytes2.byteLength ? bytes2.buffer : bytes2.slice().buffer;
-var gzip = Effect3.fn("replay.chunk.gzip")(function* (payload) {
+var gzip = Effect2.fn("replay.chunk.gzip")(function* (payload) {
   const came_gzipped = is_gzip(payload);
-  yield* Effect3.annotateCurrentSpan({ "replay.bytes": payload.byteLength, "replay.came_gzipped": came_gzipped });
+  yield* Effect2.annotateCurrentSpan({ "replay.bytes": payload.byteLength, "replay.came_gzipped": came_gzipped });
   const bytes2 = alone(payload);
   if (came_gzipped) return bytes2;
-  return yield* Effect3.tryPromise({
+  return yield* Effect2.tryPromise({
     try: () => new Response(new Blob([bytes2]).stream().pipeThrough(new CompressionStream("gzip"))).arrayBuffer(),
     catch: (cause) => ErrorGzip.make({ bytes: payload.byteLength, cause })
-  }).pipe(Effect3.tapError((error) => Effect3.logWarning("replay chunk could not be gzipped", error.cause)));
+  }).pipe(Effect2.tapError((error) => Effect2.logWarning("replay chunk could not be gzipped", error.cause)));
 });
 var chunk_answer = (bytes2) => HttpServerResponse.uint8Array(new Uint8Array(bytes2), {
   contentType: BYTES,
   headers: { "cache-control": "private, max-age=86400, immutable" }
 });
-var is_undecoded = (defect) => Predicate7.isTagged(defect, "HttpApiSchemaError");
-var is_unread = (defect) => Predicate7.isTagged(defect, "HttpServerError");
+var is_undecoded = (defect) => Predicate5.isTagged(defect, "HttpApiSchemaError");
+var is_unread = (defect) => Predicate5.isTagged(defect, "HttpServerError");
 var undecoded = (defect) => {
   if (is_undecoded(defect))
     return turned_away(defect.name, "undecoded", { "replay.part": defect.kind, "replay.fields": fields_of(defect.cause) });
   if (is_unread(defect) && defect.reason._tag === "RequestParseError")
     return turned_away(defect.reason._tag, defect.reason.reason === "BodyTooLarge" ? "came_heavy" : "undecoded");
-  return Effect3.void;
+  return Effect2.void;
 };
-var mounted = (method, path, endpoint) => endpoint.pipe(Effect3.map((answer) => HttpRouter.route(method, path, Effect3.tapDefect(answer, undecoded))));
+var mounted = (method, path, endpoint) => endpoint.pipe(Effect2.map((answer) => HttpRouter.route(method, path, Effect2.tapDefect(answer, undecoded))));
 var over_seams = (routes2, seams) => routes2.pipe(HttpRouter.provideRequest(seams), Layer2.provide([seams, HttpServer.layerServices]));
 
 // src/server/ingest.ts
-import * as Arr11 from "effect/Array";
+import * as Arr8 from "effect/Array";
 import * as ByteSize from "effect/ByteSize";
 import * as Clock2 from "effect/Clock";
-import * as Effect8 from "effect/Effect";
+import * as Effect7 from "effect/Effect";
 import * as Layer7 from "effect/Layer";
-import * as Option10 from "effect/Option";
-import * as Predicate11 from "effect/Predicate";
-import * as Record8 from "effect/Record";
+import * as Option8 from "effect/Option";
+import * as Predicate9 from "effect/Predicate";
+import * as Record6 from "effect/Record";
 import * as Schema9 from "effect/Schema";
 import * as Str3 from "effect/String";
 import * as Struct8 from "effect/Struct";
@@ -735,14 +661,14 @@ import { HttpIncomingMessage, HttpServerRequest as HttpServerRequest2, HttpServe
 import { HttpApiBuilder } from "effect/http-api";
 
 // src/story/model.ts
-import * as Arr6 from "effect/Array";
-import * as Option5 from "effect/Option";
+import * as Arr3 from "effect/Array";
+import * as Option3 from "effect/Option";
 import * as Order from "effect/Order";
-import * as Record5 from "effect/Record";
+import * as Record3 from "effect/Record";
 import * as Str2 from "effect/String";
 
 // src/say/index.ts
-import * as Predicate8 from "effect/Predicate";
+import * as Predicate6 from "effect/Predicate";
 var STEP_NAME = /^[a-z][a-z0-9-]{0,39}$/;
 
 // src/story/model.ts
@@ -754,33 +680,33 @@ var PLAIN = {
   rage: { _tag: "Rage" },
   dead: { _tag: "Dead" }
 };
-var story_filter_of = (said) => Option5.fromNullishOr(said).pipe(
-  Option5.flatMap((word) => Option5.orElse(Record5.get(PLAIN, word), () => step_filter(word))),
-  Option5.getOrUndefined
+var story_filter_of = (said) => Option3.fromNullishOr(said).pipe(
+  Option3.flatMap((word) => Option3.orElse(Record3.get(PLAIN, word), () => step_filter(word))),
+  Option3.getOrUndefined
 );
 var step_filter = (word) => {
   const [way, step = "", ...rest] = Str2.split(word, ":");
-  if (rest.length > 0 || !STEP_NAME.test(step)) return Option5.none();
-  return way === "reached" ? Option5.some({ _tag: "Reached", step }) : way === "left" ? Option5.some({ _tag: "LeftAt", step }) : Option5.none();
+  if (rest.length > 0 || !STEP_NAME.test(step)) return Option3.none();
+  return way === "reached" ? Option3.some({ _tag: "Reached", step }) : way === "left" ? Option3.some({ _tag: "LeftAt", step }) : Option3.none();
 };
-var story_filter_said = (filter14) => {
-  switch (filter14._tag) {
+var story_filter_said = (filter10) => {
+  switch (filter10._tag) {
     case "Reached":
-      return `reached:${filter14.step}`;
+      return `reached:${filter10.step}`;
     case "LeftAt":
-      return `left:${filter14.step}`;
+      return `left:${filter10.step}`;
     case "Problem":
     case "Error":
     case "Failed":
     case "Slow":
     case "Rage":
     case "Dead":
-      return Str2.toLowerCase(filter14._tag);
+      return Str2.toLowerCase(filter10._tag);
   }
 };
-var story_matches = (summary, filter14) => Option5.exists(Option5.fromUndefinedOr(summary), (said) => summary_matches(said, filter14));
-var summary_matches = (summary, filter14) => {
-  switch (filter14._tag) {
+var story_matches = (summary, filter10) => Option3.exists(Option3.fromUndefinedOr(summary), (said) => summary_matches(said, filter10));
+var summary_matches = (summary, filter10) => {
+  switch (filter10._tag) {
     case "Problem":
       return problems_of(summary) > 0;
     case "Error":
@@ -794,35 +720,35 @@ var summary_matches = (summary, filter14) => {
     case "Dead":
       return summary.dead > 0;
     case "Reached":
-      return summary.steps.includes(filter14.step);
+      return summary.steps.includes(filter10.step);
     case "LeftAt":
-      return Option5.contains(Arr6.last(summary.steps), filter14.step);
+      return Option3.contains(Arr3.last(summary.steps), filter10.step);
   }
 };
-var problems_of = (summary) => Option5.match(Option5.fromUndefinedOr(summary), {
+var problems_of = (summary) => Option3.match(Option3.fromUndefinedOr(summary), {
   onNone: () => 0,
   onSome: (said) => said.errors + said.failed + said.slow + said.rage + said.dead
 });
 
 // src/server/health.ts
-import * as Arr8 from "effect/Array";
+import * as Arr5 from "effect/Array";
 import * as Clock from "effect/Clock";
-import * as Effect5 from "effect/Effect";
+import * as Effect4 from "effect/Effect";
 import * as Layer4 from "effect/Layer";
-import * as Option7 from "effect/Option";
+import * as Option5 from "effect/Option";
 import * as Schema6 from "effect/Schema";
 import * as Stream2 from "effect/Stream";
 import { Base64 } from "effect/encoding";
 
 // src/server/bucket.ts
-import * as Arr7 from "effect/Array";
-import * as Context3 from "effect/Context";
-import * as Effect4 from "effect/Effect";
+import * as Arr4 from "effect/Array";
+import * as Context2 from "effect/Context";
+import * as Effect3 from "effect/Effect";
 import * as Layer3 from "effect/Layer";
 import * as ManagedRuntime from "effect/ManagedRuntime";
-import * as Option6 from "effect/Option";
+import * as Option4 from "effect/Option";
 import * as Order2 from "effect/Order";
-import * as Predicate9 from "effect/Predicate";
+import * as Predicate7 from "effect/Predicate";
 import * as Schema5 from "effect/Schema";
 import * as Stream from "effect/Stream";
 var BucketCall = Schema5.Literals(["put", "get", "read", "list", "delete"]);
@@ -848,7 +774,7 @@ var BucketPage = Schema5.Struct({
   truncated: Schema5.Boolean,
   cursor: Schema5.optionalKey(Schema5.String)
 });
-var ReplayObjects = class _ReplayObjects extends Context3.Service()(
+var ReplayObjects = class _ReplayObjects extends Context2.Service()(
   "effect-session-replay/ReplayObjects"
 ) {
   /** Over the product's bucket (`ReplayStorage`). */
@@ -859,53 +785,53 @@ var ReplayObjects = class _ReplayObjects extends Context3.Service()(
   /** Over a bucket in hand. */
   static layerFrom = (bucket) => Layer3.succeed(_ReplayObjects, objects_of(bucket));
 };
-var called = (call, key, attempt, attributes = {}) => Effect4.tryPromise({ try: attempt, catch: (cause) => ErrorBucket.make({ call, key, cause }) }).pipe(
-  Effect4.withSpan(`replay.bucket.${call}`, { kind: "client", attributes: { "replay.key": key, ...attributes } })
+var called = (call, key, attempt, attributes = {}) => Effect3.tryPromise({ try: attempt, catch: (cause) => ErrorBucket.make({ call, key, cause }) }).pipe(
+  Effect3.withSpan(`replay.bucket.${call}`, { kind: "client", attributes: { "replay.key": key, ...attributes } })
 );
 var r2_listing = (listing) => ({
   prefix: listing.prefix,
-  ...Option6.match(Option6.fromUndefinedOr(listing.limit), { onNone: () => ({}), onSome: (limit) => ({ limit }) }),
-  ...Option6.match(Option6.fromUndefinedOr(listing.cursor), { onNone: () => ({}), onSome: (cursor) => ({ cursor }) }),
-  ...Option6.match(Option6.fromUndefinedOr(listing.include), {
+  ...Option4.match(Option4.fromUndefinedOr(listing.limit), { onNone: () => ({}), onSome: (limit) => ({ limit }) }),
+  ...Option4.match(Option4.fromUndefinedOr(listing.cursor), { onNone: () => ({}), onSome: (cursor) => ({ cursor }) }),
+  ...Option4.match(Option4.fromUndefinedOr(listing.include), {
     onNone: () => ({}),
     onSome: (include) => ({ include: [...include] })
   })
 });
 function objects_of(bucket) {
   return {
-    put: (key, body, meta) => Effect4.asVoid(
+    put: (key, body, meta) => Effect3.asVoid(
       called(
         "put",
         key,
-        () => bucket.put(key, body, Predicate9.isUndefined(meta) ? void 0 : { customMetadata: { ...meta } })
+        () => bucket.put(key, body, Predicate7.isUndefined(meta) ? void 0 : { customMetadata: { ...meta } })
       )
     ),
     get: (key) => called("get", key, () => bucket.get(key)).pipe(
-      Effect4.flatMap(
-        (found2) => Option6.match(Option6.fromNullishOr(found2), {
-          onNone: () => Effect4.succeedNone,
-          onSome: (object) => Effect4.asSome(called("read", key, () => object.arrayBuffer()))
+      Effect3.flatMap(
+        (found2) => Option4.match(Option4.fromNullishOr(found2), {
+          onNone: () => Effect3.succeedNone,
+          onSome: (object) => Effect3.asSome(called("read", key, () => object.arrayBuffer()))
         })
       )
     ),
     list: (listing) => called("list", listing.prefix, () => bucket.list(r2_listing(listing))),
     // No key asks nothing of the bucket.
-    delete: (keys4) => Arr7.isReadonlyArrayNonEmpty(keys4) ? called("delete", keys4[0], () => bucket.delete([...keys4]), { "replay.keys": keys4.length }) : Effect4.void
+    delete: (keys3) => Arr4.isReadonlyArrayNonEmpty(keys3) ? called("delete", keys3[0], () => bucket.delete([...keys3]), { "replay.keys": keys3.length }) : Effect3.void
   };
 }
 var objects_under = (objects, prefix) => ({
   put: (key, body, meta) => objects.put(prefix + key, body, meta),
   get: (key) => objects.get(prefix + key),
-  delete: (keys4) => objects.delete(Arr7.map(keys4, (key) => prefix + key)),
-  list: (listing) => Effect4.map(objects.list({ ...listing, prefix: prefix + listing.prefix }), (page) => ({
+  delete: (keys3) => objects.delete(Arr4.map(keys3, (key) => prefix + key)),
+  list: (listing) => Effect3.map(objects.list({ ...listing, prefix: prefix + listing.prefix }), (page) => ({
     ...page,
-    objects: Arr7.map(page.objects, (object) => ({ ...object, key: object.key.slice(prefix.length) }))
+    objects: Arr4.map(page.objects, (object) => ({ ...object, key: object.key.slice(prefix.length) }))
   }))
 });
-var next_of = (page) => page.truncated ? Option6.fromUndefinedOr(page.cursor) : Option6.none();
+var next_of = (page) => page.truncated ? Option4.fromUndefinedOr(page.cursor) : Option4.none();
 var listed = (objects, listing) => Stream.paginate(
-  Option6.none(),
-  (at) => objects.list({ ...listing, ...Option6.match(at, { onNone: () => ({}), onSome: (cursor) => ({ cursor }) }) }).pipe(Effect4.map((page) => [page.objects, Option6.map(next_of(page), Option6.some)]))
+  Option4.none(),
+  (at) => objects.list({ ...listing, ...Option4.match(at, { onNone: () => ({}), onSome: (cursor) => ({ cursor }) }) }).pipe(Effect3.map((page) => [page.objects, Option4.map(next_of(page), Option4.some)]))
 );
 var keys_under = (objects, prefix) => listed(objects, { prefix }).pipe(
   Stream.map((object) => object.key),
@@ -914,9 +840,9 @@ var keys_under = (objects, prefix) => listed(objects, { prefix }).pipe(
 var DELETE_MOST = 1e3;
 var LIST_MOST = 1e3;
 var AT_ONCE = 6;
-var delete_all = Effect4.fn("replay.bucket.delete_all")(function* (objects, keys4) {
-  yield* Effect4.annotateCurrentSpan({ "replay.keys": keys4.length });
-  yield* Effect4.forEach(Arr7.chunksOf(keys4, DELETE_MOST), (some4) => objects.delete(some4), {
+var delete_all = Effect3.fn("replay.bucket.delete_all")(function* (objects, keys3) {
+  yield* Effect3.annotateCurrentSpan({ "replay.keys": keys3.length });
+  yield* Effect3.forEach(Arr4.chunksOf(keys3, DELETE_MOST), (some3) => objects.delete(some3), {
     concurrency: AT_ONCE,
     discard: true
   });
@@ -924,13 +850,13 @@ var delete_all = Effect4.fn("replay.bucket.delete_all")(function* (objects, keys
 var decode_offset = Schema5.decodeEffect(
   Schema5.FiniteFromString.check(Schema5.isInt(), Schema5.isGreaterThanOrEqualTo(0))
 );
-var page_of = Effect4.fnUntraced(function* (keys4, listing, most) {
-  const from = yield* Option6.match(Option6.fromUndefinedOr(listing.cursor), {
-    onNone: () => Effect4.succeed(0),
-    onSome: (cursor) => Effect4.mapError(decode_offset(cursor), (cause) => ErrorBucket.make({ call: "list", key: listing.prefix, cause }))
+var page_of = Effect3.fnUntraced(function* (keys3, listing, most) {
+  const from = yield* Option4.match(Option4.fromUndefinedOr(listing.cursor), {
+    onNone: () => Effect3.succeed(0),
+    onSome: (cursor) => Effect3.mapError(decode_offset(cursor), (cause) => ErrorBucket.make({ call: "list", key: listing.prefix, cause }))
   });
-  const under = Arr7.sort(
-    Arr7.filter(keys4, (key) => key.startsWith(listing.prefix)),
+  const under = Arr4.sort(
+    Arr4.filter(keys3, (key) => key.startsWith(listing.prefix)),
     Order2.String
   );
   const taken = under.slice(from, from + most);
@@ -941,16 +867,16 @@ var bucket_over = (run) => ({
   put: (key, body, options) => run((objects) => objects.put(key, body, options?.customMetadata)),
   get: (key) => run(
     (objects) => objects.get(key).pipe(
-      Effect4.map(
-        Option6.match({
+      Effect3.map(
+        Option4.match({
           onNone: () => null,
-          onSome: (bytes2) => ({ arrayBuffer: () => run(() => Effect4.succeed(bytes2)) })
+          onSome: (bytes2) => ({ arrayBuffer: () => run(() => Effect3.succeed(bytes2)) })
         })
       )
     )
   ),
   list: (options) => run((objects) => objects.list(options)),
-  delete: (keys4) => run((objects) => objects.delete(Predicate9.isString(keys4) ? [keys4] : keys4))
+  delete: (keys3) => run((objects) => objects.delete(Predicate7.isString(keys3) ? [keys3] : keys3))
 });
 var bucket_of_layer = (layer) => {
   const runtime = ManagedRuntime.make(layer);
@@ -964,69 +890,69 @@ var HEALTH_MS = 26 * 60 * 60 * 1e3;
 var drawn_key = (visit, report) => `${DRAWN}${visit}/${report.player}/${report.problem}`;
 var DrawnMeta = Schema6.Struct({ at: Schema6.FiniteFromString });
 var decode_meta = Schema6.decodeUnknownOption(DrawnMeta);
-var heard_at = (object) => Option7.map(decode_meta(object.customMetadata), (meta) => meta.at);
-var keep_drawn = Effect5.fn("replay.drawn.keep")(function* (objects, visit, report) {
+var heard_at = (object) => Option5.map(decode_meta(object.customMetadata), (meta) => meta.at);
+var keep_drawn = Effect4.fn("replay.drawn.keep")(function* (objects, visit, report) {
   const at = yield* Clock.currentTimeMillis;
-  yield* Effect5.annotateCurrentSpan({ "replay.player": report.player, "replay.problem": report.problem });
+  yield* Effect4.annotateCurrentSpan({ "replay.player": report.player, "replay.problem": report.problem });
   yield* objects.put(drawn_key(visit, report), null, { at: String(at) });
 });
 var drawn_kept = (objects) => listed(objects, { prefix: DRAWN, include: ["customMetadata"] });
-var count_drawn = Effect5.fn("replay.drawn.count")(function* (objects, since) {
+var count_drawn = Effect4.fn("replay.drawn.count")(function* (objects, since) {
   const reports = yield* Stream2.runCollect(drawn_kept(objects));
-  const times = Arr8.getSomes(Arr8.map(reports, heard_at));
-  const heard = Arr8.filter(times, (at) => at >= since).length;
-  yield* Effect5.annotateCurrentSpan({ "replay.undrawn": heard, "replay.unread": reports.length - times.length });
+  const times = Arr5.getSomes(Arr5.map(reports, heard_at));
+  const heard = Arr5.filter(times, (at) => at >= since).length;
+  yield* Effect4.annotateCurrentSpan({ "replay.undrawn": heard, "replay.unread": reports.length - times.length });
   return heard;
 });
-var sweep_drawn = Effect5.fn("replay.drawn.sweep")(function* (objects, before) {
+var sweep_drawn = Effect4.fn("replay.drawn.sweep")(function* (objects, before) {
   const old = yield* drawn_kept(objects).pipe(
-    Stream2.filter((object) => !Option7.exists(heard_at(object), (at) => at >= before)),
+    Stream2.filter((object) => !Option5.exists(heard_at(object), (at) => at >= before)),
     Stream2.map((object) => object.key),
     Stream2.runCollect
   );
   yield* delete_all(objects, old);
-  yield* Effect5.annotateCurrentSpan({ "replay.swept": old.length });
+  yield* Effect4.annotateCurrentSpan({ "replay.swept": old.length });
   return old.length;
 });
 
 // src/server/store.ts
-import * as Arr10 from "effect/Array";
-import * as Context4 from "effect/Context";
-import * as Effect7 from "effect/Effect";
+import * as Arr7 from "effect/Array";
+import * as Context3 from "effect/Context";
+import * as Effect6 from "effect/Effect";
 import * as Layer6 from "effect/Layer";
 import * as Num2 from "effect/Number";
-import * as Option9 from "effect/Option";
+import * as Option7 from "effect/Option";
 import * as Schema8 from "effect/Schema";
 import * as Stream3 from "effect/Stream";
 
 // src/testing/bucket.ts
-import * as Arr9 from "effect/Array";
-import * as Effect6 from "effect/Effect";
+import * as Arr6 from "effect/Array";
+import * as Effect5 from "effect/Effect";
 import * as Layer5 from "effect/Layer";
-import * as Option8 from "effect/Option";
-import * as Predicate10 from "effect/Predicate";
-import * as Record7 from "effect/Record";
+import * as Option6 from "effect/Option";
+import * as Predicate8 from "effect/Predicate";
+import * as Record5 from "effect/Record";
 import * as Schema7 from "effect/Schema";
 var Kept = Schema7.Struct({
   body: Schema7.NullOr(Schema7.instanceOf(ArrayBuffer)),
   meta: Schema7.optionalKey(BucketMeta)
 });
 var memory_objects = (objects, page = 2) => ({
-  put: (key, body, meta) => Effect6.sync(() => {
-    objects[key] = Predicate10.isUndefined(meta) ? { body } : { body, meta };
+  put: (key, body, meta) => Effect5.sync(() => {
+    objects[key] = Predicate8.isUndefined(meta) ? { body } : { body, meta };
   }),
-  get: (key) => Effect6.sync(() => Option8.fromNullishOr(objects[key]?.body)),
-  list: (listing) => Effect6.suspend(() => page_of(Record7.keys(objects), listing, Math.min(listing.limit ?? LIST_MOST, page))).pipe(
-    Effect6.map(({ taken, rest }) => ({
-      objects: Arr9.map(taken, (key) => ({
+  get: (key) => Effect5.sync(() => Option6.fromNullishOr(objects[key]?.body)),
+  list: (listing) => Effect5.suspend(() => page_of(Record5.keys(objects), listing, Math.min(listing.limit ?? LIST_MOST, page))).pipe(
+    Effect5.map(({ taken, rest }) => ({
+      objects: Arr6.map(taken, (key) => ({
         key,
         customMetadata: listing.include?.includes("customMetadata") === true ? objects[key]?.meta : void 0
       })),
       ...rest
     }))
   ),
-  delete: (keys4) => Effect6.sync(() => {
-    Arr9.forEach(keys4, (key) => {
+  delete: (keys3) => Effect5.sync(() => {
+    Arr6.forEach(keys3, (key) => {
       delete objects[key];
     });
   })
@@ -1047,22 +973,22 @@ var LIST_PAGE = 50;
 var SCAN_MOST = 1e3;
 var decode_head = Schema8.decodeUnknownOption(HeadStored);
 var encode_head = Schema8.encodeEffect(HeadStored);
-var id_in = (name) => Option9.fromNullOr(id_of_name(name));
+var id_in = (name) => Option7.fromNullOr(id_of_name(name));
 var row_of = (key, metadata) => {
   const name = key.slice(HEADS.length);
-  return Option9.flatMap(
+  return Option7.flatMap(
     id_in(name),
-    () => Option9.map(decode_head(metadata?.["head"]), (head) => ({ name, ...head }))
+    () => Option7.map(decode_head(metadata?.["head"]), (head) => ({ name, ...head }))
   );
 };
-var unanswered = Effect7.fnUntraced(function* (error) {
-  yield* Effect7.logWarning("replay bucket did not answer", error.cause).pipe(
-    Effect7.annotateLogs({ "replay.call": error.call, "replay.key": error.key })
+var unanswered = Effect6.fnUntraced(function* (error) {
+  yield* Effect6.logWarning("replay bucket did not answer", error.cause).pipe(
+    Effect6.annotateLogs({ "replay.call": error.call, "replay.key": error.key })
   );
   return yield* ErrorReplays.make({ reason: "store", key: error.key, cause: error });
 });
-var stored = (effect4) => Effect7.catchTag(effect4, "ErrorBucket", unanswered);
-var Replays = class _Replays extends Context4.Service()("effect-session-replay/Replays") {
+var stored = (effect4) => Effect6.catchTag(effect4, "ErrorBucket", unanswered);
+var Replays = class _Replays extends Context3.Service()("effect-session-replay/Replays") {
   /** Over the product's bucket (`ReplayStorage`). */
   static layer = Layer6.effect(
     _Replays,
@@ -1073,89 +999,89 @@ var Replays = class _Replays extends Context4.Service()("effect-session-replay/R
   /** Over a bucket in memory — what the tests write and read. */
   static layerTest = (objects = memory_bucket()) => _Replays.layerFrom(objects);
 };
-var found = (kept, key) => Effect7.fromOption(kept, () => ErrorReplays.make({ reason: "not_found", key }));
+var found = (kept, key) => Effect6.fromOption(kept, () => ErrorReplays.make({ reason: "not_found", key }));
 var named2 = (name) => found(id_in(name), name);
-var rows_of = (heads) => Arr10.getSomes(Arr10.map(heads, (head) => row_of(head.key, head.customMetadata)));
-var from_cursor = (at) => Option9.match(at, { onNone: () => ({}), onSome: (cursor) => ({ cursor }) });
-var heads_from = Effect7.fnUntraced(function* (objects, at, kept, read, size, keeps) {
+var rows_of = (heads) => Arr7.getSomes(Arr7.map(heads, (head) => row_of(head.key, head.customMetadata)));
+var from_cursor = (at) => Option7.match(at, { onNone: () => ({}), onSome: (cursor) => ({ cursor }) });
+var heads_from = Effect6.fnUntraced(function* (objects, at, kept, read, size, keeps) {
   const page = yield* objects.list({
     prefix: HEADS,
     limit: size - kept.length,
     include: ["customMetadata"],
     ...from_cursor(at)
   });
-  const rows = [...kept, ...Arr10.filter(rows_of(page.objects), keeps)];
-  const next = page.truncated ? Option9.fromUndefinedOr(page.cursor) : Option9.none();
+  const rows = [...kept, ...Arr7.filter(rows_of(page.objects), keeps)];
+  const next = page.truncated ? Option7.fromUndefinedOr(page.cursor) : Option7.none();
   const now_read = read + page.objects.length;
-  return Option9.isSome(next) && rows.length < size && now_read < SCAN_MOST ? yield* heads_from(objects, next, rows, now_read, size, keeps) : { replays: rows, cursor: Option9.getOrNull(next) };
+  return Option7.isSome(next) && rows.length < size && now_read < SCAN_MOST ? yield* heads_from(objects, next, rows, now_read, size, keeps) : { replays: rows, cursor: Option7.getOrNull(next) };
 });
-var gone = Effect7.fnUntraced(function* (objects, id, name) {
-  const keys4 = yield* stored(keys_under(objects, chunks_prefix(id)));
-  yield* stored(delete_all(objects, keys4));
+var gone = Effect6.fnUntraced(function* (objects, id, name) {
+  const keys3 = yield* stored(keys_under(objects, chunks_prefix(id)));
+  yield* stored(delete_all(objects, keys3));
   yield* stored(objects.delete([head_key(name)]));
-  return keys4.length;
+  return keys3.length;
 });
 var plain = (objects) => ({
-  put: Effect7.fn("replay.store.put")(function* ({ name, seq, body, head }) {
+  put: Effect6.fn("replay.store.put")(function* ({ name, seq, body, head }) {
     const id = yield* named2(name);
-    yield* Effect7.annotateCurrentSpan({ "replay.id": id, "replay.seq": seq, "replay.bytes": body.byteLength });
+    yield* Effect6.annotateCurrentSpan({ "replay.id": id, "replay.seq": seq, "replay.bytes": body.byteLength });
     const said = yield* encode_head(head).pipe(
-      Effect7.mapError((cause) => ErrorReplays.make({ reason: "head", key: head_key(name), cause }))
+      Effect6.mapError((cause) => ErrorReplays.make({ reason: "head", key: head_key(name), cause }))
     );
     yield* stored(objects.put(chunk_key(id, seq), body));
     yield* stored(objects.put(head_key(name), null, { head: said }));
   }),
-  list: Effect7.fn("replay.store.list")(function* (cursor, size = LIST_PAGE, filter14) {
-    const asked2 = Option9.fromUndefinedOr(filter14);
-    if (Option9.isSome(asked2)) yield* Effect7.annotateCurrentSpan({ "replay.filter": story_filter_said(asked2.value) });
-    const keeps = (row) => Option9.match(asked2, { onNone: () => true, onSome: (said) => story_matches(row.story, said) });
-    const page = yield* stored(heads_from(objects, Option9.fromNullOr(cursor), [], 0, size, keeps));
-    yield* Effect7.annotateCurrentSpan({ "replay.rows": page.replays.length });
+  list: Effect6.fn("replay.store.list")(function* (cursor, size = LIST_PAGE, filter10) {
+    const asked2 = Option7.fromUndefinedOr(filter10);
+    if (Option7.isSome(asked2)) yield* Effect6.annotateCurrentSpan({ "replay.filter": story_filter_said(asked2.value) });
+    const keeps = (row) => Option7.match(asked2, { onNone: () => true, onSome: (said) => story_matches(row.story, said) });
+    const page = yield* stored(heads_from(objects, Option7.fromNullOr(cursor), [], 0, size, keeps));
+    yield* Effect6.annotateCurrentSpan({ "replay.rows": page.replays.length });
     return page;
   }),
-  open: Effect7.fn("replay.store.open")(function* (name) {
+  open: Effect6.fn("replay.store.open")(function* (name) {
     const id = yield* named2(name);
     const key = head_key(name);
-    const [heads, keys4] = yield* Effect7.all(
+    const [heads, keys3] = yield* Effect6.all(
       [
         stored(objects.list({ prefix: key, limit: 1, include: ["customMetadata"] })),
         stored(keys_under(objects, chunks_prefix(id)))
       ],
       { concurrency: 2 }
     );
-    const head = Arr10.findFirst(heads.objects, (object) => object.key === key);
+    const head = Arr7.findFirst(heads.objects, (object) => object.key === key);
     const replay = yield* found(
-      Option9.flatMap(head, (object) => row_of(object.key, object.customMetadata)),
+      Option7.flatMap(head, (object) => row_of(object.key, object.customMetadata)),
       key
     );
-    const chunks = Arr10.getSomes(Arr10.map(keys4, (at) => Option9.fromNullOr(seq_of_key(at))));
-    yield* Effect7.annotateCurrentSpan({ "replay.id": id, "replay.chunks": chunks.length });
+    const chunks = Arr7.getSomes(Arr7.map(keys3, (at) => Option7.fromNullOr(seq_of_key(at))));
+    yield* Effect6.annotateCurrentSpan({ "replay.id": id, "replay.chunks": chunks.length });
     return { replay, chunks };
   }),
-  chunk: Effect7.fn("replay.store.chunk")(function* (name, seq) {
+  chunk: Effect6.fn("replay.store.chunk")(function* (name, seq) {
     const id = yield* named2(name);
-    yield* Effect7.annotateCurrentSpan({ "replay.id": id, "replay.seq": seq });
+    yield* Effect6.annotateCurrentSpan({ "replay.id": id, "replay.seq": seq });
     const key = chunk_key(id, seq);
     const kept = yield* stored(objects.get(key));
     const bytes2 = yield* found(kept, key);
-    yield* Effect7.annotateCurrentSpan({ "replay.bytes": bytes2.byteLength });
+    yield* Effect6.annotateCurrentSpan({ "replay.bytes": bytes2.byteLength });
     return bytes2;
   }),
-  forget: Effect7.fn("replay.store.forget")(function* (name) {
+  forget: Effect6.fn("replay.store.forget")(function* (name) {
     const id = yield* named2(name);
     const chunks = yield* gone(objects, id, name);
-    yield* Effect7.annotateCurrentSpan({ "replay.id": id, "replay.chunks": chunks });
+    yield* Effect6.annotateCurrentSpan({ "replay.id": id, "replay.chunks": chunks });
   }),
-  sweep: Effect7.fn("replay.store.sweep")(function* (before) {
+  sweep: Effect6.fn("replay.store.sweep")(function* (before) {
     const heads = yield* listed(objects, { prefix: HEADS, include: ["customMetadata"] }).pipe(Stream3.runCollect, stored);
     const rows = rows_of(heads);
-    const old = Arr10.filter(rows, (row) => row.last < before);
-    const chunks = yield* Effect7.forEach(
-      Arr10.getSomes(Arr10.map(old, (row) => Option9.map(id_in(row.name), (id) => ({ id, name: row.name })))),
+    const old = Arr7.filter(rows, (row) => row.last < before);
+    const chunks = yield* Effect6.forEach(
+      Arr7.getSomes(Arr7.map(old, (row) => Option7.map(id_in(row.name), (id) => ({ id, name: row.name })))),
       ({ id, name }) => gone(objects, id, name),
       { concurrency: AT_ONCE }
     );
-    yield* Effect7.annotateCurrentSpan({
+    yield* Effect6.annotateCurrentSpan({
       "replay.swept": old.length,
       "replay.chunks": Num2.sumAll(chunks),
       "replay.unread": heads.length - rows.length
@@ -1169,7 +1095,7 @@ var make2 = (objects) => {
   return {
     ...readers,
     // Retention covers the probe's leftovers (a probe that died before it read back) and the reports.
-    sweep: Effect7.fnUntraced(function* (before) {
+    sweep: Effect6.fnUntraced(function* (before) {
       const went = yield* readers.sweep(before);
       const probed = yield* probes.sweep(before);
       const heard = yield* stored(sweep_drawn(objects, before));
@@ -1177,15 +1103,15 @@ var make2 = (objects) => {
     }),
     probe: {
       put: probes.put,
-      take: Effect7.fn("replay.probe.take")(function* (name) {
+      take: Effect6.fn("replay.probe.take")(function* (name) {
         const opened = yield* probes.open(name);
-        const chunks = yield* Effect7.forEach(opened.chunks, (seq) => probes.chunk(name, seq), { concurrency: AT_ONCE });
+        const chunks = yield* Effect6.forEach(opened.chunks, (seq) => probes.chunk(name, seq), { concurrency: AT_ONCE });
         yield* probes.forget(name);
-        yield* Effect7.annotateCurrentSpan({ "replay.chunks": chunks.length });
+        yield* Effect6.annotateCurrentSpan({ "replay.chunks": chunks.length });
         return { replay: opened.replay, chunks };
       })
     },
-    drawn: (name, report) => Effect7.andThen(named2(name), stored(keep_drawn(objects, name, report))),
+    drawn: (name, report) => Effect6.andThen(named2(name), stored(keep_drawn(objects, name, report))),
     undrawn: (since) => stored(count_drawn(objects, since))
   };
 };
@@ -1194,9 +1120,9 @@ var make2 = (objects) => {
 var AHEAD_MS = 24 * 60 * 60 * 1e3;
 var WHERE_KEPT = 80;
 var NETWORK_KEPT = 100;
-var SaidText = Schema9.optionalKey(Schema9.String.pipe(Schema9.catchDecoding(() => Effect8.succeedNone)));
+var SaidText = Schema9.optionalKey(Schema9.String.pipe(Schema9.catchDecoding(() => Effect7.succeedNone)));
 var SaidCount = (minimum, maximum) => Schema9.optionalKey(
-  Schema9.Int.check(Schema9.isBetween({ minimum, maximum })).pipe(Schema9.catchDecoding(() => Effect8.succeedNone))
+  Schema9.Int.check(Schema9.isBetween({ minimum, maximum })).pipe(Schema9.catchDecoding(() => Effect7.succeedNone))
 );
 var CfSaid = Schema9.Struct({
   country: SaidText,
@@ -1211,8 +1137,8 @@ var CfSaid = Schema9.Struct({
 var decode_cf = Schema9.decodeUnknownOption(CfSaid);
 var CF_FIELDS = Struct8.keys(CfSaid.fields);
 var trimmed = (value, most) => clip(Str3.trim(value ?? ""), most);
-var when = (value, make3) => Option10.match(value, { onNone: () => ({}), onSome: make3 });
-var filled = (text) => Option10.liftPredicate(text, (said) => said !== "");
+var when = (value, make3) => Option8.match(value, { onNone: () => ({}), onSome: make3 });
+var filled = (text) => Option8.liftPredicate(text, (said) => said !== "");
 var where_said = (cloudflare, agent) => {
   const city = trimmed(cloudflare.city, WHERE_KEPT);
   const region = trimmed(cloudflare.region, WHERE_KEPT);
@@ -1227,46 +1153,46 @@ var where_said = (cloudflare, agent) => {
     ...when(filled(city), (found2) => ({ city: found2 })),
     ...robot_network(cloudflare.asn) ? { bot: true } : {},
     ...when(filled(region), (found2) => ({ region: found2 })),
-    ...when(Option10.liftPredicate(continent, (text) => /^[A-Z]{2}$/.test(text)), (found2) => ({ continent: found2 })),
+    ...when(Option8.liftPredicate(continent, (text) => /^[A-Z]{2}$/.test(text)), (found2) => ({ continent: found2 })),
     ...when(filled(network), (found2) => ({ network: found2 })),
-    ...when(Option10.fromUndefinedOr(cloudflare.asn), (found2) => ({ asn: found2 })),
-    ...when(Option10.liftPredicate(colo, (text) => /^[A-Z]{3,4}$/.test(text)), (found2) => ({ colo: found2 })),
-    ...when(Option10.filter(Option10.fromUndefinedOr(cloudflare.clientTcpRtt), (ms) => ms > 0), (found2) => ({ rtt_ms: found2 }))
+    ...when(Option8.fromUndefinedOr(cloudflare.asn), (found2) => ({ asn: found2 })),
+    ...when(Option8.liftPredicate(colo, (text) => /^[A-Z]{3,4}$/.test(text)), (found2) => ({ colo: found2 })),
+    ...when(Option8.filter(Option8.fromUndefinedOr(cloudflare.clientTcpRtt), (ms) => ms > 0), (found2) => ({ rtt_ms: found2 }))
   };
 };
-var cf_of = (request) => Predicate11.hasProperty(request.source, "cf") ? Option10.getOrElse(decode_cf(request.source.cf), () => ({})) : {};
+var cf_of = (request) => Predicate9.hasProperty(request.source, "cf") ? Option8.getOrElse(decode_cf(request.source.cf), () => ({})) : {};
 var cf_unread = (request, read) => {
-  const cf = Predicate11.hasProperty(request.source, "cf") ? request.source.cf : void 0;
-  return Arr11.filter(
+  const cf = Predicate9.hasProperty(request.source, "cf") ? request.source.cf : void 0;
+  return Arr8.filter(
     CF_FIELDS,
-    (field) => Predicate11.hasProperty(cf, field) && Predicate11.isNotNullish(cf[field]) && Predicate11.isUndefined(read[field])
+    (field) => Predicate9.hasProperty(cf, field) && Predicate9.isNotNullish(cf[field]) && Predicate9.isUndefined(read[field])
   );
 };
-var door = Effect8.map(
+var door = Effect7.map(
   ReplayGate,
   (gate) => ReplayDoor.of(
-    Effect8.fn("replay.door.check")(function* (endpoint) {
+    Effect7.fn("replay.door.check")(function* (endpoint) {
       const request = yield* HttpServerRequest2.HttpServerRequest;
-      if (Option10.contains(choice_of(request, gate.cookie), "off")) return HttpServerResponse2.empty({ status: 204 });
+      if (Option8.contains(choice_of(request, gate.cookie), "off")) return HttpServerResponse2.empty({ status: 204 });
       const head_chars = Str3.length(request.headers[HEAD_HEADER] ?? "");
       if (head_chars > MAX_HEAD_CHARS) {
         const sizes = { "replay.head_chars": head_chars, "replay.most": MAX_HEAD_CHARS };
         return yield* refused(ReplayRefused.make({ reason: "head" }), "head_heavy", sizes);
       }
       const said = said_weight(request);
-      if (Option10.isSome(said) && said.value > MAX_CHUNK_BYTES)
+      if (Option8.isSome(said) && said.value > MAX_CHUNK_BYTES)
         return yield* refused(ReplayTooLarge.make(), "said_heavy", weighed(said.value, MAX_CHUNK_BYTES));
       const as_bytes = request.headers["content-type"] === BYTES ? request : request.modify({ headers: { ...request.headers, "content-type": BYTES } });
       return yield* endpoint.pipe(
-        Effect8.provideService(HttpServerRequest2.HttpServerRequest, as_bytes),
-        Effect8.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(MAX_CHUNK_BYTES))
+        Effect7.provideService(HttpServerRequest2.HttpServerRequest, as_bytes),
+        Effect7.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(MAX_CHUNK_BYTES))
       );
     })
   )
 );
 var ReplayDoorLive = Layer7.effect(ReplayDoor, door);
-var gzipped = Effect8.fnUntraced(function* (payload) {
-  return yield* Effect8.catchTag(
+var gzipped = Effect7.fnUntraced(function* (payload) {
+  return yield* Effect7.catchTag(
     gzip(payload),
     "ErrorGzip",
     ({ bytes: bytes2 }) => refused(ReplayRefused.make({ reason: "unreadable" }), "not_gzipped", { "replay.bytes": bytes2 })
@@ -1274,20 +1200,20 @@ var gzipped = Effect8.fnUntraced(function* (payload) {
 });
 var stored_head = (head, visits) => {
   const { tags, ...bare } = head;
-  return Option10.fromUndefinedOr(tags).pipe(
-    Option10.map(visits.stored),
-    Option10.filter((kept) => !Record8.isEmptyReadonlyRecord(kept)),
-    Option10.match({ onNone: () => bare, onSome: (kept) => ({ ...bare, tags: kept }) })
+  return Option8.fromUndefinedOr(tags).pipe(
+    Option8.map(visits.stored),
+    Option8.filter((kept) => !Record6.isEmptyReadonlyRecord(kept)),
+    Option8.match({ onNone: () => bare, onSome: (kept) => ({ ...bare, tags: kept }) })
   );
 };
 var chunk_endpoint = /* @__PURE__ */ HttpApiBuilder.endpoint(
   ReplayApi,
   "ingest",
   "chunk",
-  /* @__PURE__ */ Effect8.fn("replay.ingest.chunk", { kind: "server" })(function* ({ params: { id, seq }, headers, payload }) {
+  /* @__PURE__ */ Effect7.fn("replay.ingest.chunk", { kind: "server" })(function* ({ params: { id, seq }, headers, payload }) {
     const head = headers[HEAD_HEADER];
     const came = payload.byteLength;
-    yield* Effect8.annotateCurrentSpan({ "replay.id": id, "replay.seq": seq, "replay.bytes": came });
+    yield* Effect7.annotateCurrentSpan({ "replay.id": id, "replay.seq": seq, "replay.bytes": came });
     const ahead = head.started - (yield* Clock2.currentTimeMillis);
     if (ahead > AHEAD_MS)
       return yield* refused(ReplayRefused.make({ reason: "ahead" }), "started_ahead", { "replay.ahead_ms": ahead });
@@ -1299,24 +1225,24 @@ var chunk_endpoint = /* @__PURE__ */ HttpApiBuilder.endpoint(
     const agent = request.headers["user-agent"] ?? "";
     const cloudflare = cf_of(request);
     const unread = cf_unread(request, cloudflare);
-    if (unread.length > 0) yield* Effect8.annotateCurrentSpan({ "replay.cf_unread": Arr11.join(unread, ",") });
+    if (unread.length > 0) yield* Effect7.annotateCurrentSpan({ "replay.cf_unread": Arr8.join(unread, ",") });
     const where = where_said(cloudflare, agent);
     const name = replay_name(head.started, id);
     const body = yield* gzipped(payload);
     const replays = yield* Replays;
     const gate = yield* ReplayGate;
-    if (Option10.contains(choice_of(request, gate.cookie), "probe")) {
-      yield* Effect8.annotateCurrentSpan({ "replay.probe": true });
-      return yield* replays.probe.put({ name, seq, body, head: { ...head, chunks: seq + 1, ...where } }).pipe(Effect8.catchTag("ErrorReplays", unavailable));
+    if (Option8.contains(choice_of(request, gate.cookie), "probe")) {
+      yield* Effect7.annotateCurrentSpan({ "replay.probe": true });
+      return yield* replays.probe.put({ name, seq, body, head: { ...head, chunks: seq + 1, ...where } }).pipe(Effect7.catchTag("ErrorReplays", unavailable));
     }
     const visits = yield* ReplayVisits;
     const chunk = { id, name, seq, head, where, agent, bytes: body.byteLength };
     const verdict = yield* visits.coming(chunk);
     if (verdict === "over") return yield* refused(ReplayOver.make(), "visit_over");
-    yield* replays.put({ name, seq, body, head: { ...stored_head(head, visits), chunks: seq + 1, ...where } }).pipe(Effect8.catchTag("ErrorReplays", unavailable));
+    yield* replays.put({ name, seq, body, head: { ...stored_head(head, visits), chunks: seq + 1, ...where } }).pipe(Effect7.catchTag("ErrorReplays", unavailable));
     yield* visits.kept(chunk);
     if (seq === 0) {
-      yield* Effect8.logDebug("replay visit begun").pipe(Effect8.annotateLogs({ "replay.name": name }));
+      yield* Effect7.logDebug("replay visit begun").pipe(Effect7.annotateLogs({ "replay.name": name }));
       const events = yield* ReplayEvents;
       yield* events.begun({ name, head, where });
     }
@@ -1326,12 +1252,12 @@ var forget_endpoint = /* @__PURE__ */ HttpApiBuilder.endpoint(
   ReplayApi,
   "ingest",
   "forget",
-  /* @__PURE__ */ Effect8.fn("replay.ingest.forget", { kind: "server" })(function* ({ params: { id }, query }) {
-    yield* Effect8.annotateCurrentSpan({ "replay.id": id });
+  /* @__PURE__ */ Effect7.fn("replay.ingest.forget", { kind: "server" })(function* ({ params: { id }, query }) {
+    yield* Effect7.annotateCurrentSpan({ "replay.id": id });
     yield* admitted;
     const replays = yield* Replays;
     const name = replay_name(query.started, id);
-    yield* replays.forget(name).pipe(Effect8.catchTag("ErrorReplays", unavailable));
+    yield* replays.forget(name).pipe(Effect7.catchTag("ErrorReplays", unavailable));
     const visits = yield* ReplayVisits;
     yield* visits.forgotten({ id, name });
   })
@@ -1340,12 +1266,12 @@ var drawn_endpoint = /* @__PURE__ */ HttpApiBuilder.endpoint(
   ReplayApi,
   "watch",
   "drawn",
-  /* @__PURE__ */ Effect8.fn("replay.watch.drawn", { kind: "server" })(function* ({ params, payload }) {
-    yield* Effect8.annotateCurrentSpan({ "replay.player": payload.player, "replay.problem": payload.problem });
+  /* @__PURE__ */ Effect7.fn("replay.watch.drawn", { kind: "server" })(function* ({ params, payload }) {
+    yield* Effect7.annotateCurrentSpan({ "replay.player": payload.player, "replay.problem": payload.problem });
     const replays = yield* Replays;
-    yield* replays.drawn(params.name, payload).pipe(Effect8.catchTag("ErrorReplays", missing));
-    yield* Effect8.logWarning("replay undrawn").pipe(
-      Effect8.annotateLogs({ "replay.player": payload.player, "replay.problem": payload.problem })
+    yield* replays.drawn(params.name, payload).pipe(Effect7.catchTag("ErrorReplays", missing));
+    yield* Effect7.logWarning("replay undrawn").pipe(
+      Effect7.annotateLogs({ "replay.player": payload.player, "replay.problem": payload.problem })
     );
   })
 );
@@ -1353,27 +1279,27 @@ var list_endpoint = /* @__PURE__ */ HttpApiBuilder.endpoint(
   ReplayApi,
   "watch",
   "list",
-  /* @__PURE__ */ Effect8.fn("replay.watch.list", { kind: "server" })(function* ({ query }) {
+  /* @__PURE__ */ Effect7.fn("replay.watch.list", { kind: "server" })(function* ({ query }) {
     const replays = yield* Replays;
-    return yield* replays.list(query.cursor ?? null, void 0, story_filter_of(query.story)).pipe(Effect8.catchTag("ErrorReplays", unavailable));
+    return yield* replays.list(query.cursor ?? null, void 0, story_filter_of(query.story)).pipe(Effect7.catchTag("ErrorReplays", unavailable));
   })
 );
 var open_endpoint = /* @__PURE__ */ HttpApiBuilder.endpoint(
   ReplayApi,
   "watch",
   "open",
-  /* @__PURE__ */ Effect8.fn("replay.watch.open", { kind: "server" })(function* ({ params }) {
+  /* @__PURE__ */ Effect7.fn("replay.watch.open", { kind: "server" })(function* ({ params }) {
     const replays = yield* Replays;
-    return yield* replays.open(params.name).pipe(Effect8.catchTag("ErrorReplays", missing));
+    return yield* replays.open(params.name).pipe(Effect7.catchTag("ErrorReplays", missing));
   })
 );
 var watch_chunk_endpoint = /* @__PURE__ */ HttpApiBuilder.endpoint(
   ReplayApi,
   "watch",
   "chunk",
-  /* @__PURE__ */ Effect8.fn("replay.watch.chunk", { kind: "server" })(function* ({ params }) {
+  /* @__PURE__ */ Effect7.fn("replay.watch.chunk", { kind: "server" })(function* ({ params }) {
     const replays = yield* Replays;
-    const bytes2 = yield* replays.chunk(params.name, params.seq).pipe(Effect8.catchTag("ErrorReplays", missing));
+    const bytes2 = yield* replays.chunk(params.name, params.seq).pipe(Effect7.catchTag("ErrorReplays", missing));
     return chunk_answer(bytes2);
   })
 );
@@ -1381,9 +1307,9 @@ var watch_forget_endpoint = /* @__PURE__ */ HttpApiBuilder.endpoint(
   ReplayApi,
   "watch",
   "forget",
-  /* @__PURE__ */ Effect8.fn("replay.watch.forget", { kind: "server" })(function* ({ params }) {
+  /* @__PURE__ */ Effect7.fn("replay.watch.forget", { kind: "server" })(function* ({ params }) {
     const replays = yield* Replays;
-    yield* replays.forget(params.name).pipe(Effect8.catchTag("ErrorReplays", missing));
+    yield* replays.forget(params.name).pipe(Effect7.catchTag("ErrorReplays", missing));
     return { forgotten: true };
   })
 );
@@ -1398,22 +1324,22 @@ var ErrorAsked = class extends Schema10.TaggedError()("ErrorAsked", {
   cause: Schema10.Defect()
 }) {
 };
-var asked = Effect9.fn("replay.handler.ask")(
+var asked = Effect8.fn("replay.handler.ask")(
   function* (question, ask) {
     const failed = (cause) => ErrorAsked.make({ question, cause });
-    const answer = yield* Effect9.try({
+    const answer = yield* Effect8.try({
       try: () => {
         const said = ask();
-        return Predicate12.isPromiseLike(said) ? Effect9.tryPromise({ try: () => said, catch: failed }) : Effect9.succeed(said);
+        return Predicate10.isPromiseLike(said) ? Effect8.tryPromise({ try: () => said, catch: failed }) : Effect8.succeed(said);
       },
       catch: failed
     });
     return yield* answer;
   },
-  Effect9.catchTag(
+  Effect8.catchTag(
     "ErrorAsked",
-    (error) => Effect9.logWarning(`replay: the product's ${error.question} failed, so it is a no`, error.cause).pipe(
-      Effect9.as(false)
+    (error) => Effect8.logWarning(`replay: the product's ${error.question} failed, so it is a no`, error.cause).pipe(
+      Effect8.as(false)
     )
   )
 );
@@ -1421,10 +1347,10 @@ var web_request = (request) => request.source instanceof Request ? request.sourc
 var watcher = (watch) => Layer8.succeed(
   ReplayWatcher,
   ReplayWatcher.of(
-    Effect9.fn("replay.watcher.check")(function* (endpoint) {
+    Effect8.fn("replay.watcher.check")(function* (endpoint) {
       const request = yield* HttpServerRequest3.HttpServerRequest;
-      const allowed = yield* Option11.match(Option11.fromUndefinedOr(watch), {
-        onNone: () => Effect9.succeed(false),
+      const allowed = yield* Option9.match(Option9.fromUndefinedOr(watch), {
+        onNone: () => Effect8.succeed(false),
         onSome: (ask) => asked("watch", () => ask(web_request(request)))
       });
       if (!allowed) return yield* refused(ReplayForbidden.make(), "not_let_in");
@@ -1436,7 +1362,7 @@ var routes = (options) => {
   const base = options.endpoint ?? DEFAULT_ENDPOINT;
   const gate = ReplayGate.layer({
     cookie: options.cookie ?? DEFAULT_COOKIE,
-    ...Option11.match(Option11.fromUndefinedOr(options.admits), {
+    ...Option9.match(Option9.fromUndefinedOr(options.admits), {
       onNone: () => ({}),
       onSome: (admits) => ({ admits: (address) => asked("admits", () => admits(address)) })
     })
@@ -1446,7 +1372,7 @@ var routes = (options) => {
     Layer8.merge(watcher(options.watch))
   );
   const served2 = HttpRouter2.addAll(
-    Effect9.all(
+    Effect8.all(
       [
         mounted("POST", `${base}/replay/:id/forget`, forget_endpoint),
         mounted("POST", `${base}/replay/:id/:seq([0-9]+)`, chunk_endpoint),
@@ -1462,17 +1388,17 @@ var routes = (options) => {
   return over_seams(served2, seams);
 };
 var is_replay_path = (path, base = DEFAULT_ENDPOINT) => path.startsWith(`${base}/replay/`) || path === `${base}/admin/replays` || path.startsWith(`${base}/admin/replays/`);
-var served = Effect9.fn("replay.handler.fetch", { kind: "server" })(function* (app, request) {
-  yield* Effect9.annotateCurrentSpan({ "http.method": request.method });
-  const context2 = yield* Effect9.context();
-  return yield* Effect9.promise(() => app.handler(request, context2));
+var served = Effect8.fn("replay.handler.fetch", { kind: "server" })(function* (app, request) {
+  yield* Effect8.annotateCurrentSpan({ "http.method": request.method });
+  const context2 = yield* Effect8.context();
+  return yield* Effect8.promise(() => app.handler(request, context2));
 });
 var handler = (options) => {
   const base = options.endpoint ?? DEFAULT_ENDPOINT;
   const app = HttpRouter2.toWebHandler(routes(options), { disableLogger: true });
   return (request) => (
     // effect-allow(no-run): the fetch handler is the edge the platform calls in at, one run a request; the router's layer is built once
-    Effect9.runPromise(is_replay_path(new URL(request.url).pathname, base) ? served(app, request) : Effect9.undefined)
+    Effect8.runPromise(is_replay_path(new URL(request.url).pathname, base) ? served(app, request) : Effect8.undefined)
   );
 };
 

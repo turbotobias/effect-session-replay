@@ -24,7 +24,8 @@
  * it, 13.8 kB more for the viewer, `scripts/cost.mjs --payload`), so the wire
  * is read by Predicate guards (`./wire.ts`), and its shapes are types.
  */
-// effect-allow-file(no-loop, no-let, no-nullish-compare): the player's work per node it draws, per rule of a sheet and per frame (docs/effect-rules.md, "Hot paths"): plain loops, inside the Effect that builds it
+// effect-allow-file(no-loop, no-let, no-nullish-compare, no-try): the player's work per event and per frame (docs/effect-rules.md, "Hot paths"): plain loops, inside the Effect that builds it
+// @effect-diagnostics preferEffectArray:off the same
 import * as Clock from 'effect/Clock'
 import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
@@ -330,13 +331,9 @@ const player_of = (
 
   /* ── What is told ──────────────────────────────────────────────────────── */
 
-  /** What listeners have not heard yet: events, and which of them drew a picture or set the window's size. */
-  const news = {
-    events: new Array<TDomEvent>(),
-    picture: undefined as TDomEvent | undefined,
-    size: undefined as TDomEvent | undefined,
-    /** The one being told: what a frame that fails is said of. */
-    telling: undefined as TDomEvent | undefined,
+  /** What listeners have not heard yet: events, and which of them drew a picture or set the window's size; and the one being told. */
+  const news: { events: Array<TDomEvent>; picture?: TDomEvent | undefined; size?: TDomEvent | undefined; telling?: TDomEvent | undefined } = {
+    events: [],
   }
   const news_of = ({ event, nth }: TAction) => {
     if (nth === 0 && heard.cast.size > 0) news.events.push(event)
@@ -377,19 +374,19 @@ const player_of = (
 
   /* ── The pointer ───────────────────────────────────────────────────────── */
 
-  const pointer = {
+  const pointer: {
     /** Where the trail's points were, and when. */
-    points: new Array<TSpot & { readonly at: number }>(),
+    points: Array<TSpot & { readonly at: number }>
     /** Where it is, and as it is drawn. */
-    at: null as TPointer | null,
-    drawn: null as TPointer | null,
+    at: TPointer | null
+    drawn: TPointer | null
     /** What it was last over; a finger's stays so wherever it goes. */
-    over: null as TPointer | null,
+    over: TPointer | null
     /** It may be over something else since: found as the browser finds it, under it. */
-    stale: false,
+    stale: boolean
     /** A click to show. */
-    clicked: false,
-  }
+    clicked: boolean
+  } = { points: [], at: null, drawn: null, over: null, stale: false, clicked: false }
   /** An action seen by the pointer: it moved, or what is under it did. */
   const point = (action: TAction) => {
     if (SHIFTING.has(action.source) || action.event.type === DOM_EVENT.FullSnapshot) {

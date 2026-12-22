@@ -2,6 +2,7 @@
  * What `scripts/fuzz.mjs` puts in its page, built once over each checkout it compares: the DOM
  * recorder over the sample's seams, what it sent read back, and the player.
  */
+// @effect-diagnostics globalJson:off asyncFunction:off preferEffectArray:off a page's own code, called by a script from outside it
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as ManagedRuntime from 'effect/ManagedRuntime'

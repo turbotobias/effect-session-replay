@@ -192,7 +192,7 @@ const profiled = async (cdp, during) => {
   const own = new Map()
   const step = new Map(profile.nodes.map((node) => [node.id, node]))
   profile.samples.forEach((id, at) => {
-    const { functionName, url, lineNumber } = step.get(id).callFrame
+    const { functionName, lineNumber } = step.get(id).callFrame
     const name = `${functionName || '(anonymous)'}:${lineNumber + 1}`
     own.set(name, (own.get(name) ?? 0) + profile.timeDeltas[at] / 1000)
   })

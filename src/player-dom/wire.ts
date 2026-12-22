@@ -32,4 +32,4 @@ export const one_of = <T extends number>(set: Readonly<Record<string, T>>) => {
 }
 const is_node_kind = /* @__PURE__ */ one_of(DOM_NODE)
 /** A node of the wire this player can build: its id, and a kind it knows. */
-export const is_node = (value: TWire): value is TDomNode => number(field(value, 'id')) !== undefined && is_node_kind(field(value, 'type'))
+export const is_node = (value: TWire): value is TDomNode => Predicate.isNotUndefined(number(field(value, 'id'))) && is_node_kind(field(value, 'type'))

@@ -425,6 +425,6 @@ export const gather_story = (options: TStoryCollect): (() => void) => {
   return () => {
     // Closing, nothing more is marked: the first thing done.
     state.stopped = true
-    for (const take_off of undo.toReversed()) take_off()
+    undo.toReversed().forEach((take_off) => take_off())
   }
 }

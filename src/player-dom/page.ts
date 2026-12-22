@@ -9,7 +9,7 @@
  *
  * The frame is laid out by nothing here but the last thing a flush does: where each part is scrolled.
  */
-// effect-allow-file(no-loop, no-let, no-nullish-compare, no-try): the player's work per node it draws and per change of a visit (docs/effect-rules.md, "Hot paths"): plain loops, called from the Effect that builds the player
+// effect-allow-file(no-loop, no-let, no-nullish-compare, no-try, no-in, prefer-schema): the player's work per node it draws and per change of a visit (docs/effect-rules.md, "Hot paths"): plain loops, called from the Effect that builds the player
 // @effect-diagnostics preferEffectArray:off preferEffectRecord:off preferEffectString:off the same
 import * as Predicate from 'effect/Predicate'
 

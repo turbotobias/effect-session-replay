@@ -15,7 +15,7 @@
  * - **A big page is sent in slices**: its first {@link FIRST_NODES} nodes at once, the rest a few
  *   milliseconds at a time, as additions of the same moment. The page is never held for all of it.
  */
-// effect-allow-file(no-loop, no-let, no-nullish-compare, no-listener, no-try): runs once per DOM node and per change of a visitor's page, and carries no Effect: 9 kB and 100 ms of a phone's start less (scripts/stress.mjs, scripts/cost.mjs; docs/effect-rules.md, hot paths)
+// effect-allow-file(no-loop, no-let, no-nullish-compare, no-listener, no-try, no-in): runs once per DOM node and per change of a visitor's page, and carries no Effect: 9 kB and 100 ms of a phone's start less (scripts/stress.mjs, scripts/cost.mjs; docs/effect-rules.md, hot paths)
 // @effect-diagnostics preferEffectArray:off preferEffectRecord:off preferEffectString:off globalTimers:off the same: no Effect in a visitor's page
 import {
   DOM_EVENT,
@@ -913,7 +913,10 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
   const sheet_id = (sheet: CSSStyleSheet | null): number | undefined => {
     const owner = sheet?.ownerNode ?? null
     // A sheet of no element: one a script made, and may have adopted.
-    if (owner === null) return void adopted_touched()
+    if (owner === null) {
+      adopted_touched()
+      return undefined
+    }
     if (ids.get(owner) === undefined || unsent(owner)) return undefined
     caught_up()
     return ids.get(owner)

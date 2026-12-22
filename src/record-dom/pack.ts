@@ -34,7 +34,7 @@ export const packer = (worker: boolean): ((text: string) => Promise<ArrayBuffer>
   let one: Worker | null = null
   let rests: ReturnType<typeof setTimeout> | undefined
   /** Its chunks go through one by one, so an answer is always the one waited for. */
-  let turn: Promise<unknown> = Promise.resolve()
+  let turn: Promise<ArrayBuffer | void> = Promise.resolve()
 
   const end = () => {
     clearTimeout(rests)

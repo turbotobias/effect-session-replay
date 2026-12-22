@@ -12,7 +12,7 @@
  *
  * @see ./watch.ts — the page watched
  */
-// effect-allow-file(no-loop, no-let, no-nullish-compare, no-listener, no-try, no-promise): a visitor's page loads it with no Effect: 12 kB less than with it (scripts/cost.mjs --payload; docs/effect-rules.md, hot paths)
+// effect-allow-file(no-loop, no-let, no-nullish-compare, no-listener, no-try, no-promise, prefer-schema): a visitor's page loads it with no Effect: 12 kB less than with it (scripts/cost.mjs --payload; docs/effect-rules.md, hot paths)
 // @effect-diagnostics preferEffectArray:off preferEffectRecord:off preferEffectString:off asyncFunction:off newPromise:off the same
 import * as Predicate from 'effect/Predicate'
 

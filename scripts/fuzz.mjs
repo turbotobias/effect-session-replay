@@ -378,7 +378,7 @@ const in_page = () => {
         })
         .filter(([name, value]) => !(name === 'class' && value === '') && !(name === 'style' && value === ''))
         .map(([name, value]) => `${name}=${value}`)
-        .sort()
+        .sort((a, b) => a.localeCompare(b))
       const states = []
       if (tag === 'input' && ['checkbox', 'radio'].includes(node.type)) states.push(node.checked ? 'ticked' : 'unticked')
       else if (tag === 'input' && node.type !== 'button') states.push(`${node.value.length} long`)
@@ -563,7 +563,7 @@ await Promise.all(
 await browser.close()
 
 let failed = false
-for (const [what, { right, wrong }] of [...tally].sort()) {
+for (const [what, { right, wrong }] of [...tally].sort(([a], [b]) => a.localeCompare(b))) {
   console.log(`${wrong.length === 0 ? '✓' : '✗'} ${what}: ${right} right, ${wrong.length} wrong`)
   if (wrong.length === 0 || (BASE !== null && !what.startsWith('here records, here') && !what.startsWith('here records: '))) continue
   failed = true

@@ -12,6 +12,7 @@
  * run in a guest's tab, which carries no Schema, so what they read of the wire is checked here by
  * `Predicate`, field by field.
  */
+// @effect-diagnostics preferEffectArray:off a visitor's page reads its marks with this and carries no effect/Array (scripts/cost.mjs --payload; docs/effect-rules.md, hot paths)
 import * as Predicate from 'effect/Predicate'
 
 import type { DomAttribute, DomEvent, DomOffset, DomWords } from './shape'
@@ -194,12 +195,12 @@ export const left_out = (): TLeftOut => {
   /** A node and all it holds, as it came: each left-out part in it, a panel. */
   const learn = (node: TWire): void => {
     if (is_left_out(node)) keep_id(panels, node)
-    for (const child of list_of(node, 'childNodes')) learn(child)
+    list_of(node, 'childNodes').forEach(learn)
   }
   /** A node added into a left-out part, and all it holds: never sent, never drawn. */
   const bury = (node: TWire): void => {
     keep_id(inside, node)
-    for (const child of list_of(node, 'childNodes')) bury(child)
+    list_of(node, 'childNodes').forEach(bury)
   }
   /** A change of nodes, with those of a left-out part taken out. */
   const changed = <E extends TDomEvent>(event: E): E | undefined => {
