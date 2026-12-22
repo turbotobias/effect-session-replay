@@ -25,6 +25,8 @@ import * as Arr from 'effect/Array'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 
+import { Whole } from './fields'
+
 /** The format of what the marks recorder writes: in its first event, each chunk's address and each chunk kept. */
 export const MARKS_FORMAT = 'tt1'
 
@@ -44,9 +46,9 @@ export const MAX_MS = 4 * 60 * 60 * 1000
 /** How many chunks a visit may send: 400 is over half an hour, at one every 5 seconds. */
 export const MARKS_MAX_CHUNKS = 400
 
-const Ms = Schema.Number.check(Schema.isInt(), Schema.isBetween({ minimum: 0, maximum: MAX_MS }))
-const Px = Schema.Number.check(Schema.isInt(), Schema.isBetween({ minimum: -1_000_000, maximum: 1_000_000 }))
-const Size = Schema.Number.check(Schema.isInt(), Schema.isBetween({ minimum: 0, maximum: 1_000_000 }))
+const Ms = Whole(0, MAX_MS)
+const Px = Whole(-1_000_000, 1_000_000)
+const Size = Whole(0, 1_000_000)
 
 /** Text of at most `max` characters. */
 export const Text = (max: number) => Schema.String.check(Schema.isMaxLength(max))
@@ -100,7 +102,7 @@ export const MarkEvent = Schema.Union([
     k: Schema.Literal('depth'),
     t: Ms,
     path: Text(300),
-    pct: Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 100 })),
+    pct: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 100 })),
   }),
   Schema.Struct({ k: Schema.Literal('error'), t: Ms, what: Text(300), where: Text(200) }),
   Schema.Struct({
@@ -108,7 +110,7 @@ export const MarkEvent = Schema.Union([
     t: Ms,
     method: Text(10),
     path: Text(200),
-    status: Schema.Number.check(Schema.isInt(), Schema.isBetween({ minimum: 0, maximum: 999 })),
+    status: Whole(0, 999),
     ms: Size,
   }),
   Schema.Struct({ k: Schema.Literal('dead'), t: Ms, x: Px, y: Px, tag: Text(20), text: Text(60) }),

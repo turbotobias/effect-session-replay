@@ -7,6 +7,9 @@
  * the site did.
  */
 import { describe, expect, it } from '@effect/vitest'
+import * as Arr from 'effect/Array'
+import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 
 import {
@@ -42,6 +45,13 @@ const visit: ReadonlyArray<TMarkEvent> = [
   { k: 'key', t: 32_000 },
 ]
 
+/** A tally's state written to the tab and read back, as from one page to the next. */
+const kept_in_the_tab = (tally: ReturnType<typeof new_tally>) => {
+  const kept = Schema.fromJsonString(MarksTallyState)
+  // Written as it stands, by a Schema that checks nothing: what reads it is the next page.
+  return Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.Unknown))(tally.state()).pipe(Effect.flatMap(Schema.decodeEffect(kept)))
+}
+
 describe('the tally of a recording', () => {
   it('counts clicks, frustration, activity, the chat and each page', () => {
     const tally = new_tally()
@@ -61,7 +71,7 @@ describe('the tally of a recording', () => {
     ])
     // from the first move to the scroll; the key, half a minute later, starts a new stretch of its own
     expect(summary.active_ms).toBe(900)
-    expect(tally.moments().map((moment) => moment.kind)).toEqual([
+    expect(Arr.map(tally.moments(), (moment) => moment.kind)).toEqual([
       'rage',
       'link',
       'chat',
@@ -73,21 +83,35 @@ describe('the tally of a recording', () => {
     expect(tally.pages()[0]).toEqual({ path: '/', at: 0, ms: 31_000, depth: 54 })
   })
 
-  it('carries on from page to page through its state, as the recorder keeps it in the tab', () => {
-    const whole = new_tally()
-    for (const event of visit) whole.add(event)
+  it.effect('carries on from page to page through its state, as the recorder keeps it in the tab', () =>
+    Effect.gen(function* () {
+      const whole = new_tally()
+      for (const event of visit) whole.add(event)
 
-    const first = new_tally()
-    const split = visit.findIndex((event) => event.k === 'page' && event.path === '/en/me')
-    for (const event of visit.slice(0, split)) first.add(event)
-    const kept = JSON.stringify(first.state())
-    const state = Schema.decodeUnknownSync(Schema.fromJsonString(MarksTallyState))(kept)
-    const second = new_tally(state)
-    for (const event of visit.slice(split)) second.add(event)
+      const first = new_tally()
+      const split = Option.getOrThrow(Arr.findFirstIndex(visit, (event) => event.k === 'page' && event.path === '/en/me'))
+      for (const event of visit.slice(0, split)) first.add(event)
+      const state = yield* kept_in_the_tab(first)
+      const second = new_tally(state)
+      for (const event of visit.slice(split)) second.add(event)
 
-    expect(second.summary()).toEqual(whole.summary())
-    expect(second.moments()).toEqual(whole.moments())
-  })
+      expect(second.summary()).toEqual(whole.summary())
+      expect(second.moments()).toEqual(whole.moments())
+    }),
+  )
+
+  it.effect('keeps its state readable after a long burst of clicks, counted as one', () =>
+    Effect.gen(function* () {
+      const tally = new_tally()
+      for (const event of visit.slice(0, 2)) tally.add(event)
+      for (const at of Arr.range(1, 14)) tally.add({ k: 'click', t: at * 50, x: 100, y: 100, tag: 'button', text: '+' })
+      const state = yield* kept_in_the_tab(tally)
+      const next = new_tally(state)
+      next.add({ k: 'click', t: 750, x: 100, y: 100, tag: 'button', text: '+' })
+      expect(next.summary().clicks).toBe(15)
+      expect(next.summary().rage).toBe(1)
+    }),
+  )
 
   it('reads a chunk leniently: an event it doesn’t know is left out, not the chunk', () => {
     const events = events_of([
@@ -140,8 +164,8 @@ describe('a chunk coming in', () => {
       lang: 'nb',
       w: '390',
       h: '844',
-      s: JSON.stringify({ clicks: 2, input: 'touch', pages: [['/', 4200]] }),
-      e: JSON.stringify({ time_zone: 'Europe/Oslo', screen: [390, 844], dark: true }),
+      s: '{"clicks":2,"input":"touch","pages":[["/",4200]]}',
+      e: '{"time_zone":"Europe/Oslo","screen":[390,844],"dark":true}',
     })
     expect(chunk._tag).toBe('Some')
     if (chunk._tag !== 'Some') return
@@ -169,8 +193,8 @@ describe('a chunk coming in', () => {
       ...base,
       f: 'rrweb',
       w: 'wide',
-      s: JSON.stringify({ clicks: -4, depth: 400 }),
-      e: JSON.stringify({ dark: 'yes', cores: 8 }),
+      s: '{"clicks":-4,"depth":400}',
+      e: '{"dark":"yes","cores":8}',
     })
     expect(chunk._tag).toBe('Some')
     if (chunk._tag !== 'Some') return

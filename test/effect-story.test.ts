@@ -6,8 +6,10 @@
  */
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import { afterAll, assert, beforeAll, describe, it } from '@effect/vitest'
+import * as Arr from 'effect/Array'
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
+import * as Order from 'effect/Order'
 import * as Schema from 'effect/Schema'
 
 import { MarkEvent, PageMark, ClickMark, events_of, type TMarkEvent } from '../src/marks/format'
@@ -47,7 +49,7 @@ describe('collecting_story', () => {
   it.effect('collects while its Scope is open, and the Scope’s end takes every listener off and gives fetch back', () =>
     Effect.gen(function* () {
       const marks: Array<TStoryMark> = []
-      const answer = async () => new Response('no', { status: 500 })
+      const answer = () => Promise.resolve(new Response('no', { status: 500 }))
       window.fetch = answer
       yield* Effect.scoped(
         Effect.gen(function* () {
@@ -68,7 +70,7 @@ describe('collecting_story', () => {
       assert.strictEqual(window.fetch, answer)
       window.dispatchEvent(new ErrorEvent('error', { message: 'after', filename: 'https://sample.test/app.js', lineno: 1, colno: 1 }))
       assert.deepStrictEqual(
-        marks.map((mark) => mark.k),
+        Arr.map(marks, (mark) => mark.k),
         ['error', 'request'],
       )
       assert.deepInclude(marks, { k: 'request', at: T, method: 'POST', path: '/api/pay', status: 500, ms: 0 })
@@ -86,13 +88,13 @@ describe('say', () => {
     }
     const stop = hear_early(tab)
     assert.lengthOf(heard, 2)
-    heard.forEach((then) => then({ message: 'boom', filename: 'https://sample.test/app.js', lineno: 1, colno: 2 } as never))
+    Arr.forEach(heard, (then) => then({ message: 'boom', filename: 'https://sample.test/app.js', lineno: 1, colno: 2 } as never))
     stop()
     assert.lengthOf(heard, 0)
     const said: Array<TSaid> = []
     const done = listen_said((one) => void said.push(one))
     done()
-    assert.isTrue(said.some((one) => one.k === 'error' && one.where === '/app.js:1:2'))
+    assert.isTrue(Arr.some(said, (one) => one.k === 'error' && one.where === '/app.js:1:2'))
     assert.strictEqual(hear_early(undefined)(), undefined)
   })
 
@@ -141,17 +143,17 @@ describe('the marks’ Schemas', () => {
     assert.isTrue(Schema.is(PageMark)(events[1]))
     assert.isTrue(Schema.is(ClickMark)(events[2]))
     assert.isFalse(Schema.is(ClickMark)(events[1]))
-    assert.isTrue(events.every(Schema.is(MarkEvent)))
+    assert.isTrue(Arr.every(events, Schema.is(MarkEvent)))
     assert.deepStrictEqual(events_of('not a chunk'), [])
     assert.deepStrictEqual(events_of([...events.slice(2, 3), { k: 'odd', t: 1 }, 7]), events.slice(2, 3))
   })
 
   it('counts into a state each part of which is its Schema’s', () => {
     const tally = new_tally()
-    events.forEach(tally.add)
+    Arr.forEach(events, tally.add)
     assert.isTrue(Schema.is(MarksTallyState)(tally.state()))
-    assert.isTrue(tally.pages().every(Schema.is(MarksPage)))
-    assert.isTrue(tally.moments().every(Schema.is(MarksMoment)))
+    assert.isTrue(Arr.every(tally.pages(), Schema.is(MarksPage)))
+    assert.isTrue(Arr.every(tally.moments(), Schema.is(MarksMoment)))
     assert.isTrue(Schema.is(MarksSummary)(tally.summary()))
     assert.strictEqual(tally.summary().rage, 1)
     // Counted on from its own state, it says the same.
@@ -181,7 +183,7 @@ describe('the marks’ Schemas', () => {
     const stage = stage_of(visit.events)
     assert.isTrue(Schema.is(MarksStage)(stage))
     const times = [0, 100, 100, 300, 900]
-    const linear = (t: number) => times.findLastIndex((at) => at <= t)
+    const linear = (t: number) => Option.getOrElse(Arr.findLastIndex(times, (at) => at <= t), () => -1)
     for (const t of [-1, 0, 50, 100, 200, 300, 899, 900, 5_000]) assert.strictEqual(last_at(times, t), linear(t), `at ${t}`)
     assert.strictEqual(last_at([], 10), -1)
     const frame = frame_at(stage, 90, 120)
@@ -198,12 +200,12 @@ describe('the marks’ Schemas', () => {
     assert.strictEqual(marks_problem(stage_of([])), 'no-marks')
     assert.strictEqual(marks_problem(stage_of([{ k: 'scroll', t: 1, x: 0, y: 0 }])), 'unplaced')
     assert.deepStrictEqual(
-      summary_pages({ ...visit.summary, pages: [['/', 4_000], ['/pay', 1_000]] }).map(({ path, at, ms }) => [path, at, ms]),
+      Arr.map(summary_pages({ ...visit.summary, pages: [['/', 4_000], ['/pay', 1_000]] }), ({ path, at, ms }) => [path, at, ms]),
       [['/', 0, 4_000], ['/pay', 4_000, 1_000]],
     )
     assert.deepStrictEqual(summary_pages(null), [])
     assert.deepStrictEqual(
-      story_of_marks(visit.events).map((moment) => moment.mark.k),
+      Arr.map(story_of_marks(visit.events), (moment) => moment.mark.k),
       ['rage'],
     )
     assert.isTrue(Schema.is(MarksLineItem)({ type: 'page', at: 0, page: visit.pages[0] }))
@@ -218,19 +220,17 @@ describe('the log player’s Schemas', () => {
     const span = span_of(VISIT_LOG)
     assert.isBelow(span.start, span.end)
     const parts = parts_of(VISIT_LOG)
-    assert.isTrue(parts.every(Schema.is(Part)))
-    assert.strictEqual(new Set(parts.map((part) => part.path)).size, parts.length)
-    assert.deepStrictEqual(
-      parts.map((part) => part.at),
-      parts.map((part) => part.at).toSorted((a, b) => a - b),
-    )
+    assert.isTrue(Arr.every(parts, Schema.is(Part)))
+    assert.strictEqual(new Set(Arr.map(parts, (part) => part.path)).size, parts.length)
+    const at = Arr.map(parts, (part) => part.at)
+    assert.deepStrictEqual(at, Arr.sort(at, Order.Number))
     const first = parts[0]
     assert.isDefined(first)
     const state = state_at(VISIT_LOG, first?.path ?? '', span.end)
     assert.isTrue(Schema.is(PartState)(state))
     assert.isNull(state_at(VISIT_LOG, '/Nowhere', span.end))
     assert.isNull(state_at(VISIT_LOG, first?.path ?? '', span.start - 1))
-    assert.isTrue(moments_of(VISIT_LOG).every((moment) => Schema.is(MomentKind)(moment.kind)))
+    assert.isTrue(Arr.every(moments_of(VISIT_LOG), (moment) => Schema.is(MomentKind)(moment.kind)))
     assert.isTrue(Schema.is(Stage)(stage_at(VISIT_LOG, span.end)))
     assert.strictEqual(stage_at(visit_log_of([]), 0).width, 1280)
     assert.lengthOf(VISIT_CHUNKS, 2)
