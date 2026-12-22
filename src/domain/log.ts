@@ -1,5 +1,5 @@
 /**
- * A replay's chunk as Effect UI's message log records it (Pace's D598): what
+ * A replay's chunk as Effect UI's message log records it: what
  * the recorder sends (`../record`), the Worker keeps as sent, and a console's
  * player reads (`../player`).
  *
@@ -21,6 +21,7 @@
 import * as Arr from 'effect/Array'
 import * as Option from 'effect/Option'
 import * as Predicate from 'effect/Predicate'
+import * as Record from 'effect/Record'
 import * as Schema from 'effect/Schema'
 
 import { LOG_FORMAT } from './shape'
@@ -43,7 +44,7 @@ const Px = Schema.Int
  * - `Viewport` — the window's inner size, as the visit starts and after it changes;
  * - `Visibility` — the tab hidden or in sight again;
  * - `Page` — the page the tab is on, as the router moves it;
- * - `Story` — a mark of the visit's story (v0.4.0, `effect-session-replay/story`): an error, a request
+ * - `Story` — a mark of the visit's story (`effect-session-replay/story`): an error, a request
  *   failed or slow, a rage or dead tap, the page's load, the product's step.
  *
  * A member a player does not know is left out, never the chunk (`log_chunk_of`).
@@ -91,15 +92,14 @@ const decode_shell = Schema.decodeUnknownOption(LogChunkShell)
 const decode_side = Schema.decodeUnknownOption(Side)
 
 /**
- * A chunk read as a player reads it (v0.4.0): the chunk, its side samples one by one, so one a
- * newer recorder sent that this player does not know is left out, never the chunk. None for what
- * is not a chunk.
+ * A chunk read as a player reads it: its side samples one by one, so one a newer recorder sent
+ * that this player does not know is left out, never the chunk. None for what is not a chunk.
  */
 // effect-allow(no-unknown): the input LogChunk decodes, whatever a fetched chunk's JSON held
 export const log_chunk_of = (value: unknown): Option.Option<TLogChunk> =>
   Option.map(decode_shell(value), (shell) => ({
     ...shell,
-    side: shell.side.flatMap((item) => Option.toArray(decode_side(item))),
+    side: Arr.getSomes(Arr.map(shell.side, (item) => decode_side(item))),
   }))
 
 /**
@@ -108,15 +108,9 @@ export const log_chunk_of = (value: unknown): Option.Option<TLogChunk> =>
  */
 type TFrame = TLogChunk['frames'][number]
 
-/** A frame's field, whatever the frame is: nothing of what is not an object. */
-const field_of = <A>(frame: A, key: string) => (Predicate.isObject(frame) ? frame[key] : undefined)
-
-/** `{ "~same": true }`: an update's props, sent as the ones its instance already had (`./trim.ts`). */
-const is_same = <A>(value: A): boolean => {
-  if (!Predicate.isObject(value)) return false
-  const keys = Object.keys(value)
-  return keys.length === 1 && keys[0] === '~same'
-}
+/** Is this a mark the recorder put in a value's place: an object with that one key (`{ "~same": true }`, `./trim.ts`). */
+const is_mark = (value: TFrame, key: '~same' | '~redacted'): boolean =>
+  Predicate.isObject(value) && Record.size(value) === 1 && Record.has(value, key)
 
 /**
  * The frames with every `~same` put back as the props its instance last had,
@@ -127,23 +121,14 @@ const is_same = <A>(value: A): boolean => {
 export const filled = (frames: TLogChunk['frames']): TLogChunk['frames'] => {
   /** Each instance's last props, by its number. */
   const last = new Map<number, TFrame>()
-  return frames.map((frame) => {
-    const instance = field_of(frame, 'instance')
-    if (!Predicate.isNumber(instance) || !Predicate.isObject(frame)) return frame
-    if (frame['_tag'] === 'Unmounted') {
-      last.delete(instance)
-      return frame
-    }
-    const props = frame['props']
-    if (Predicate.isUndefined(props)) return frame
-    if (!is_same(props)) {
-      last.set(instance, props)
-      return frame
-    }
-    return Option.match(Option.fromUndefinedOr(last.get(instance)), {
-      onNone: () => frame,
-      onSome: (had) => ({ ...frame, props: had }),
-    })
+  return Arr.map(frames, (frame) => {
+    if (!Predicate.isObject(frame)) return frame
+    const { _tag, instance, props } = frame
+    if (!Predicate.isNumber(instance)) return frame
+    if (_tag === 'Unmounted') last.delete(instance)
+    else if (is_mark(props, '~same')) return last.has(instance) ? { ...frame, props: last.get(instance) } : frame
+    else if (Predicate.isNotUndefined(props)) last.set(instance, props)
+    return frame
   })
 }
 
@@ -158,9 +143,7 @@ export const STAND_IN = '•••'
  * reads it, and the player keeps the state it had (`../player`).
  */
 export const stand_ins = (value: TFrame): TFrame => {
-  if (Arr.isArray(value)) return value.map(stand_ins)
+  if (Arr.isArray(value)) return Arr.map(value, stand_ins)
   if (!Predicate.isObject(value)) return value
-  const keys = Object.keys(value)
-  if (keys.length === 1 && keys[0] === '~redacted') return STAND_IN
-  return Object.fromEntries(keys.map((key) => [key, stand_ins(value[key])]))
+  return is_mark(value, '~redacted') ? STAND_IN : Record.map(value, stand_ins)
 }

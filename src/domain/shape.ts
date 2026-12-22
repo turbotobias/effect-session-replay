@@ -4,9 +4,7 @@
  *
  * A replay is one tab's visit: what the page's parts held and what the reader
  * did in it, recorded in the tab and kept in the product's own bucket — no
- * third party sees any of it. Pace's D400 began it (rrweb, 2026-10-27) and
- * its D598 made it Effect UI's message log (2026-12-05); this is that, made
- * the core's. A `Dnnn` below is Pace's decision of record, where a rule began.
+ * third party sees any of it.
  *
  * ## The two halves in the bucket
  *
@@ -29,10 +27,12 @@
  * @see ../record — the tab's half
  */
 import * as Arr from 'effect/Array'
+import * as Num from 'effect/Number'
 import * as Option from 'effect/Option'
 import * as Predicate from 'effect/Predicate'
 import * as Record from 'effect/Record'
 import * as Schema from 'effect/Schema'
+import * as Str from 'effect/String'
 
 import type { TDomNode } from './dom'
 import { REPLAY_PROBLEMS } from './drawn'
@@ -91,13 +91,13 @@ export type TUtm = typeof Utm.Type
 
 const Language = Schema.String.check(Schema.isMaxLength(LANGUAGE_MOST), Schema.isPattern(LANGUAGE))
 
-/** How many of the languages a browser asks for a head keeps, first first (D440). */
+/** How many of the languages a browser asks for a head keeps, first first. */
 export const LANGUAGES_KEPT = 5
 
 /**
  * The ad click ids a landing link can carry — Google's, Meta's, Microsoft's,
  * TikTok's, LinkedIn's, X's. A head keeps the NAME of the first one present,
- * never its value: the value is an id the ad network made for this click (D440).
+ * never its value: the value is an id the ad network made for this click.
  */
 export const AD_CLICKS = [
   'gclid',
@@ -139,19 +139,17 @@ const Connection = Schema.String.check(Schema.isPattern(/^[a-z0-9-]{1,10}$/))
  * What the tab knows of its visit, sent whole with every chunk.
  *
  * `pages` are paths, never with their query; `referrer` is the host the visit
- * came from, empty for none or our own. `language`, `time_zone` and `utm` are
- * read once, as a visit starts (D433): the browser's first language, its time
- * zone, and the campaign tags of the link it landed by. A head from before
- * 2026-10-29 has none of the three, and a visit without them says none.
+ * came from, empty for none or our own. What the browser says of itself is
+ * read once, as a visit starts, each only when it says it and it is what its
+ * name says (`visitor_of`): its languages, its time zone, the campaign tags of
+ * the link it landed by, the screen, its pixel ratio and touch points, whether
+ * it asks for dark mode and less motion, opened from the home screen, its
+ * cores and memory, the connection it thinks it has and whether it asks to
+ * save data — and the name of an ad click id in the landing link, never the
+ * id. `reduced_motion`, `standalone` and `save_data` are kept only when true.
  *
- * From 2026-10-30 (D440) the start reads more of the browser, each only when
- * it says it and it is what its name says: every language it asks for, the
- * screen, its pixel ratio and touch points, whether it asks for dark mode and
- * less motion, opened from the home screen, its cores and memory, the
- * connection it thinks it has and whether it asks to save data — and the name
- * of an ad click id in the landing link, never the id. `reduced_motion`,
- * `standalone` and `save_data` are kept only when true. A head from before has
- * none of them.
+ * Every optional key came after the first heads were kept: a head from before
+ * has none of them.
  */
 export const ReplayHead = Schema.Struct({
   started: Moment,
@@ -185,31 +183,30 @@ export const ReplayHead = Schema.Struct({
   save_data: Schema.optionalKey(Schema.Boolean),
   ad: Schema.optionalKey(Schema.Literals(AD_CLICKS)),
   /**
-   * The format the chunks are in — Effect UI's message log, or rrweb's events
-   * (from effect-session-replay v0.2.0) — and the build that recorded them, which the
-   * player compares with its own. A head without them is a product's older
-   * recorder's (Pace's rrweb, before 2026-12-05): rrweb too.
+   * The format the chunks are in — Effect UI's message log, or rrweb's events —
+   * and the build that recorded them, which the player compares with its own. A
+   * head without them is an older recorder's: rrweb too.
    */
   format: Schema.optionalKey(ReplayFormat),
   build: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(BUILD_KEPT))),
   /**
-   * The product's own words for whose visit it is (`ReplayTags`, v0.2.0): at
+   * The product's own words for whose visit it is (`ReplayTags`): at
    * most eight, each a short name and a value. The Worker tells them to the
    * product's `ReplayVisits`, and keeps on the head only those it says to.
    */
   tags: Schema.optionalKey(Tags),
   /**
-   * What the visit's story says so far (v0.4.0, `effect-session-replay/story`): its errors, requests failed
+   * What the visit's story says so far (`effect-session-replay/story`): its errors, requests failed
    * and slow, rage and dead taps, its slowest load and the product's steps reached. What a list
-   * filters by. A head from before has none.
+   * filters by.
    */
   story: Schema.optionalKey(StorySummary),
 })
 export type TReplayHead = typeof ReplayHead.Type
 
 /**
- * What a visit's start says of the browser, each only when it is one: the
- * three a head keeps from D433, its details and the ad click's name (D440).
+ * What a visit's start says of the browser, each only when it is one: its
+ * language, time zone and campaign tags, its details and the ad click's name.
  */
 export type TVisitor = Pick<TReplayHead, 'language' | 'time_zone' | 'utm' | 'ad' | TDetail>
 
@@ -217,30 +214,31 @@ export type TVisitor = Pick<TReplayHead, 'language' | 'time_zone' | 'utm' | 'ad'
 const kept = <K extends string, A>(key: K, value: Option.Option<A>): { readonly [P in K]?: A } =>
   Option.match(value, { onNone: () => ({}), onSome: (one) => Record.singleton(key, one) })
 
+/** What a landing link's query says under `key`, trimmed: none for a key it does not have, or with nothing after it. */
+const said_in = (query: URLSearchParams, key: string): Option.Option<string> =>
+  Option.fromNullOr(query.get(key)).pipe(Option.map(Str.trim), Option.filter(Str.isNonEmpty))
+
 /** The `utm_*` tags of a landing link's query (`?utm_source=x`), trimmed and cut: none, nothing. */
 export const utm_of = (search: string): TUtm | undefined => {
   const query = new URLSearchParams(search)
-  const tag = (key: (typeof UTM_KEYS)[number]) =>
-    Option.liftPredicate(clip((query.get(`utm_${key}`) ?? '').trim(), UTM_KEPT), (value) => value !== '')
-  const none: TUtm = {}
-  const tags = Arr.reduce(UTM_KEYS, none, (said, key): TUtm => ({ ...said, ...kept(key, tag(key)) }))
-  return Object.keys(tags).length === 0 ? undefined : tags
+  const tags = Record.fromEntries(Arr.map(UTM_KEYS, (key) => [key, said_in(query, `utm_${key}`)] as const))
+  const kept = Record.map(Record.getSomes(tags), (value) => clip(value, UTM_KEPT))
+  return Record.isEmptyRecord(kept) ? undefined : kept
 }
 
 /**
  * The name of the first ad click id the landing link's query carries
- * (`?gclid=…` → `gclid`), in `AD_CLICKS`' order: never its value (D440).
+ * (`?gclid=…` → `gclid`), in `AD_CLICKS`' order: never its value.
  */
 export const ad_of = (search: string): (typeof AD_CLICKS)[number] | undefined => {
   const query = new URLSearchParams(search)
-  return AD_CLICKS.find((name) => (query.get(name) ?? '').trim() !== '')
+  return Option.getOrUndefined(Arr.findFirst(AD_CLICKS, (name) => Option.isSome(said_in(query, name))))
 }
 
 /**
- * What the browser says of itself as a visit starts, as it says it. Past the
- * first three (D433) each is checked by `visitor_of` before a head keeps it:
- * a browser's `navigator` is not always what its types say (D440), so each is
- * decoded, never trusted.
+ * What the browser says of itself as a visit starts, as it says it. A
+ * browser's `navigator` is not always what its types say, so each is decoded
+ * by `visitor_of` before a head keeps it, never trusted.
  */
 export const BrowserSaid = Schema.Struct({
   /** `navigator.language`. */
@@ -275,7 +273,6 @@ export const BrowserSaid = Schema.Struct({
 export type TBrowserSaid = typeof BrowserSaid.Type
 
 const is_language = Schema.is(Language)
-const decode_languages = Schema.decodeUnknownOption(Schema.Array(Schema.Unknown))
 const decode_display = Schema.decodeUnknownOption(Display)
 const decode_touch_points = Schema.decodeUnknownOption(TouchPoints)
 const decode_cores = Schema.decodeUnknownOption(Cores)
@@ -290,7 +287,7 @@ const decode_true = Schema.decodeUnknownOption(Schema.Literal(true))
  * head the tab makes always decodes at the Worker.
  */
 export const visitor_of = (said: TBrowserSaid): TVisitor => {
-  const listed = Option.getOrElse(decode_languages(said.languages), () => [])
+  const listed = Arr.isArray(said.languages) ? said.languages : []
   const languages = Arr.take(Arr.filter(listed, is_language), LANGUAGES_KEPT)
   return {
     ...kept('language', Option.liftPredicate(said.language, is_language)),
@@ -305,7 +302,7 @@ export const visitor_of = (said: TBrowserSaid): TVisitor => {
     ...kept(
       'pixel_ratio',
       Option.liftPredicate(said.pixel_ratio, Predicate.isNumber).pipe(
-        Option.map((ratio) => Math.round(ratio * 100) / 100),
+        Option.map(Num.round(2)),
         Option.filter(Schema.is(PixelRatio)),
       ),
     ),
@@ -326,7 +323,7 @@ export const visitor_of = (said: TBrowserSaid): TVisitor => {
  * (396982) and Google's two others (19527, 36040). PageSpeed Insights loads a
  * page from them as plain Chrome — no `Lighthouse` in its agent, no
  * `navigator.webdriver` — so its visits are recorded like any reader's, and
- * marked a robot's (`bot`) for the product to tell apart (Pace's D419).
+ * marked a robot's (`bot`) for the product to tell apart.
  */
 const ROBOT_ASNS = [15169, 396982, 19527, 36040] as const
 export const ROBOT_NETWORKS: ReadonlyArray<number> = ROBOT_ASNS
@@ -344,15 +341,15 @@ export const ReplayWhere = Schema.Struct({
   /**
    * The system under the browser (`os_of`), the town Cloudflare reads the
    * address to be in, and whether the visit came from a known robot's
-   * network (`robot_network`). Pace kept them from 2026-10-29; a head from
-   * before has none of the three.
+   * network (`robot_network`). An older head has none of these, nor of the
+   * keys below.
    */
   os: Schema.optionalKey(Schema.String),
   city: Schema.optionalKey(Schema.String),
   bot: Schema.optionalKey(Schema.Boolean),
   /**
-   * More of what Cloudflare reads off the address, from 2026-10-30 (D440),
-   * each only when it said it: the region (*California*, *Bangkok*), the
+   * More of what Cloudflare reads off the address, each only when it said it:
+   * the region (*California*, *Bangkok*), the
    * continent (`EU`), who runs the network (`asOrganization`) and its number,
    * the data centre that answered (`OSL`) and the round trip to it in ms
    * (`clientTcpRtt`). Never the postal code or the coordinates.
@@ -398,7 +395,7 @@ const END = 9_999_999_999_999
 
 /** A replay's name, from when it started and its id. */
 export const replay_name = (started: number, id: string): string =>
-  `${String(END - Math.min(Math.max(0, Math.trunc(started)), END)).padStart(13, '0')}-${id}`
+  `${String(END - Num.clamp(Math.trunc(started), { minimum: 0, maximum: END })).padStart(13, '0')}-${id}`
 
 const decode_id = Schema.decodeUnknownOption(ReplayId)
 const decode_seq = Schema.decodeUnknownOption(ChunkSeq)
@@ -487,22 +484,22 @@ export const device_of = (agent: string): TReplayWhere['device'] =>
 
 /**
  * One of rrweb's events, as the core reads it: its kind, its moment, its data (each reader checks
- * the fields it reads). What `is_dom_event` lets through in a guest's tab, it decodes: a kind that
- * is a number, a moment that is a finite one (and a `delay`, when there is one, a number).
+ * the fields it reads). What `is_dom_event` lets through in a guest's tab, it decodes: a kind and
+ * a moment that are finite numbers (and a `delay`, when there is one).
  */
 export const DomEvent = Schema.Struct({
-  type: Schema.Number,
+  type: Schema.Finite,
   timestamp: Schema.Finite,
   data: Schema.optionalKey(Schema.Unknown),
   /** Set by rrweb's own player as it plays, never recorded. */
-  delay: Schema.optionalKey(Schema.Number),
+  delay: Schema.optionalKey(Schema.Finite),
 })
 
 /** A DOM recording's events, as a chunk's JSON says them. */
-export const DomEventsJson = Schema.fromJsonString(Schema.Array(DomEvent))
+export const DomEventsJson = DomEvent.pipe(Schema.Array, Schema.fromJsonString)
 
 /** An attribute's value as a serialised node carries it: rrweb wrote some as numbers or `true`. */
-export const DomAttribute = Schema.Union([Schema.String, Schema.Number, Schema.Boolean, Schema.Null])
+export const DomAttribute = Schema.Union([Schema.String, Schema.Finite, Schema.Boolean, Schema.Null])
 
 /** A serialised node's children: every node it holds, in order. */
 const DomChildren = Schema.Array(Schema.suspend((): Schema.Codec<TDomNode> => DomNode))
@@ -511,20 +508,20 @@ const DomChildren = Schema.Array(Schema.suspend((): Schema.Codec<TDomNode> => Do
 export const DomNode: Schema.Codec<TDomNode> = Schema.Union([
   Schema.Struct({
     type: Schema.Literal(0),
-    id: Schema.Number,
+    id: Schema.Finite,
     childNodes: DomChildren,
     compatMode: Schema.optionalKey(Schema.String),
   }),
   Schema.Struct({
     type: Schema.Literal(1),
-    id: Schema.Number,
+    id: Schema.Finite,
     name: Schema.String,
     publicId: Schema.String,
     systemId: Schema.String,
   }),
   Schema.Struct({
     type: Schema.Literal(2),
-    id: Schema.Number,
+    id: Schema.Finite,
     tagName: Schema.String,
     attributes: Schema.Record(Schema.String, DomAttribute),
     childNodes: DomChildren,
@@ -533,15 +530,15 @@ export const DomNode: Schema.Codec<TDomNode> = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal(3),
-    id: Schema.Number,
+    id: Schema.Finite,
     textContent: Schema.String,
     isStyle: Schema.optionalKey(Schema.Literal(true)),
   }),
-  Schema.Struct({ type: Schema.Literals([4, 5]), id: Schema.Number, textContent: Schema.String }),
+  Schema.Struct({ type: Schema.Literals([4, 5]), id: Schema.Finite, textContent: Schema.String }),
 ])
 
 /** Where a still page was scrolled to as its picture was taken. */
-export const DomOffset = Schema.Struct({ left: Schema.Number, top: Schema.Number })
+export const DomOffset = Schema.Struct({ left: Schema.Finite, top: Schema.Finite })
 
 /** What a DOM player draws in words: the panel where a part was left out. */
 export const DomWords = Schema.Struct({ hidden: Schema.String })
@@ -554,7 +551,7 @@ export const DrawnReport = Schema.Struct({ player: Schema.String, problem: Schem
 /** As much of a drawn document as the checks read: a browser's `Document`, or a test's. */
 export const DrawnDocument = Schema.Struct({
   documentElement: Schema.Unknown,
-  body: Schema.NullOr(Schema.Struct({ childElementCount: Schema.Number })),
+  body: Schema.NullOr(Schema.Struct({ childElementCount: Count })),
 })
 
 /* ── What a product's page says of whose visit it is (`./plain.ts`'s `tags_of` checks it) ── */

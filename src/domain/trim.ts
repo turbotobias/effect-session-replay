@@ -1,14 +1,13 @@
 /**
  * What the session replay's recorder leaves out of an entry before it is
- * encoded (Pace's D598), and what it says in its place.
+ * encoded, and what it says in its place.
  *
  * Effect UI's log hands over every value as the runtime holds it: an `update`
  * carries the props it saw and the query results it read, whether or not they
- * moved. Most are small. A few are whole lists — the atlas's map and filters
- * are given every race on it as props, 29 MB of JSON at production's size,
- * and the map updates a dozen times as it settles: 380 MB in the first ten
- * seconds, measured, before this. Encoding that would hold the reader's tab
- * for seconds, so what is left out is left out before the encoder sees it:
+ * moved. Most are small. A few are whole lists: a map given every race as
+ * props was 380 MB of JSON in a visit's first ten seconds (measured, Pace).
+ * Encoding that would hold the reader's tab for seconds, so what is left out
+ * is left out before the encoder sees it:
  *
  * - an `update`'s props, when they are the very value the instance was last
  *   given (`Mounted`, `PropsChanged`): sent as {@link SAME};
@@ -31,8 +30,8 @@
  * @see ../player — what a player makes of the marks
  */
 import * as Arr from 'effect/Array'
-import * as Option from 'effect/Option'
 import * as Predicate from 'effect/Predicate'
+import * as Record from 'effect/Record'
 import * as Schema from 'effect/Schema'
 
 /**
@@ -45,7 +44,7 @@ export const MAX_VALUE_BYTES = 200_000
 export const SameMark = Schema.Struct({ '~same': Schema.Literal(true) })
 
 /** What a value too large to send is sent as: `{ "~truncated": n }`, the size it had reached, in bytes of JSON. */
-export const TruncatedMark = Schema.Struct({ '~truncated': Schema.Number })
+export const TruncatedMark = Schema.Struct({ '~truncated': Schema.Finite })
 
 /** What an `update`'s props are sent as when they are the props the instance already had. */
 export const SAME = { '~same': true } as const satisfies typeof SameMark.Type
@@ -59,7 +58,7 @@ export const truncated = (bytes: number): typeof TruncatedMark.Type => ({ '~trun
  */
 const Trimmable = Schema.Struct({
   _tag: Schema.String,
-  instance: Schema.optional(Schema.Number),
+  instance: Schema.optional(Schema.Finite),
   props: Schema.optionalKey(Schema.Unknown),
   model: Schema.optionalKey(Schema.Unknown),
   message: Schema.optionalKey(Schema.Unknown),
@@ -100,7 +99,7 @@ export const size_past = (value: TValue, most: number): number | null => {
     } else if (Predicate.isObject(next)) {
       total += 2
       // effect-allow(no-loop): stops inside an object as soon as the budget is passed, not after it
-      for (const key of Object.keys(next)) {
+      for (const key of Record.keys(next)) {
         total += key.length + 4
         if (total > most) return total
         stack.push(next[key])
@@ -167,10 +166,8 @@ export const trimmed = <E extends TTrimmable>(
     if (!given && Predicate.isNotUndefined(instance) && held.props[instance] === entry.props)
       return [{ ...entry, props: undefined }, { props: SAME }]
     if (Predicate.isNotUndefined(instance)) held.props[instance] = entry.props
-    return Option.match(Option.fromNullOr(size_past(entry.props, most)), {
-      onNone: (): TTrimmed<E> => [entry, {}],
-      onSome: (past): TTrimmed<E> => [{ ...entry, props: undefined }, { props: truncated(past) }],
-    })
+    const past = size_past(entry.props, most)
+    return Predicate.isNull(past) ? [entry, {}] : [{ ...entry, props: undefined }, { props: truncated(past) }]
   })()
 
   // An instance's results are sent again only when they are a new value; a mount always has them.
@@ -182,26 +179,22 @@ export const trimmed = <E extends TTrimmable>(
     return props
   })()
 
-  const large = Arr.reduce(TOO_LARGE, queries, ([out, marks], field): TTrimmed<E> => {
-    const value = out[field]
-    if (Predicate.isUndefined(value)) return [out, marks]
-    return Option.match(Option.fromNullOr(size_past(value, most)), {
-      onNone: (): TTrimmed<E> => [out, marks],
-      onSome: (past): TTrimmed<E> => [{ ...out, [field]: undefined }, { ...marks, [field]: truncated(past) }],
-    })
+  const large = Arr.reduce(TOO_LARGE, queries, (said, field): TTrimmed<E> => {
+    const [out, marks] = said
+    const past = Predicate.isUndefined(out[field]) ? null : size_past(out[field], most)
+    return Predicate.isNull(past) ? said : [{ ...out, [field]: undefined }, { ...marks, [field]: truncated(past) }]
   })
 
   // A mount's args, as the `update` it sent says them: the map's are every race it draws.
   const source = entry.source
   if (!Predicate.isObject(source) || source['_tag'] !== 'Mount') return large
+  const past = size_past(source['args'], most)
+  if (Predicate.isNull(past)) return large
   const [out, marks] = large
-  return Option.match(Option.fromNullOr(size_past(source['args'], most)), {
-    onNone: (): TTrimmed<E> => large,
-    onSome: (past): TTrimmed<E> => [
-      { ...out, source: { ...source, args: undefined } },
-      { ...marks, source_args: truncated(past) },
-    ],
-  })
+  return [
+    { ...out, source: { ...source, args: undefined } },
+    { ...marks, source_args: truncated(past) },
+  ]
 }
 
 /** The fields a mark stands in for, but a mount's args. */
@@ -209,7 +202,6 @@ const MARKED = ['props', ...TOO_LARGE] as const
 
 /** The encoded frame with what `trimmed` left out said as its marks. */
 export const marked = <F extends { readonly _tag: string }>(frame: F, marks: TMarks): F => {
-  // Read, not wrapped in an Option: this runs for every frame the recorder sends with a mark.
   const out = Arr.reduce(MARKED, frame, (said, field): F => {
     const mark = marks[field]
     return Predicate.isUndefined(mark) ? said : { ...said, [field]: mark }
@@ -221,4 +213,4 @@ export const marked = <F extends { readonly _tag: string }>(frame: F, marks: TMa
 }
 
 /** Did `trimmed` leave anything out of the entry. */
-export const any_marks = (marks: TMarks): boolean => Object.keys(marks).length > 0
+export const any_marks = (marks: TMarks): boolean => !Record.isEmptyReadonlyRecord<string, TMarks[keyof TMarks]>(marks)
