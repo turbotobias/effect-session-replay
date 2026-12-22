@@ -12,7 +12,8 @@ leveraging Effect"; the README and the repository's description "simpler and mor
   and `effect-lint` for what it has no rule for. Both are at zero; what stays outside says why on its line
   (docs/effect-rules.md).
 - **The recorders are close to v0.8.4's speed again**, which v0.9.0 had lost (`scripts/bench.mjs`'s visit, a CPU 4× slower,
-  medians). DOM: 35.8 ms of script against 34.1 (11 visits each), and 3.4 ms more to start (40 each); it was 31 ms over.
+  medians). DOM: 1.7 to 6.3 ms more script over two sets of visits (34.1 to 35.8 in the larger, 11 each), and 3.4 ms
+  more to start (40 each); it was 31 ms over.
   Marks: 10 ms over (64.7 against 54.6, 9 each) before its last cuts, and not measured again since. Those took out a
   tab's first `Intl.DateTimeFormat`, 31 ms of script that v0.8.4 had too: the time zone's name is asked of `Temporal`,
   0.6 ms, where there is one.
