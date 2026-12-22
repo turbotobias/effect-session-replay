@@ -107,26 +107,30 @@ const method_of = (input: RequestInfo | URL, init: RequestInit | undefined): str
 /**
  * An element's words as they read: each child element's apart. `textContent` runs them together, so a
  * button of `<b>Yearly</b><span>2 months free</span>` said "Yearly2 months free"; this says "Yearly 2 months
- * free" (spaces are squeezed by whoever keeps it). Walks no further than `most` characters, so a big
- * tappable card costs no more than its first words. Layout-free, unlike `innerText`: a tap forces no reflow.
+ * free" (spaces are squeezed by whoever keeps it), without the words of any part `left_out` selects.
+ * Walks no further than {@link WORDS_WALKED} characters, so a big tappable card costs no more than its
+ * first words. Layout-free, unlike `innerText`: a tap forces no reflow.
  */
-export const spaced_text = (node: Node, most = 200): string => {
+export const spaced_text = (node: Node, left_out: string): string => {
   const walk = (at: Node, text: string): string =>
     Arr.reduce(at.childNodes, text, (said, child) =>
-      said.length >= most
+      said.length >= WORDS_WALKED
         ? said
         : child.nodeType === TEXT_NODE
           ? said + (child.nodeValue ?? '')
-          : child.nodeType === ELEMENT_NODE
+          : is_element(child) && !child.matches(left_out)
             ? `${walk(child, `${said} `)} `
             : said,
     )
   return walk(node, '')
 }
 
+/** How many characters of an element's words are read, at most. */
+const WORDS_WALKED = 200
 /** Node types by number, so this reads the same in a tab and in a test's window. */
 const TEXT_NODE = 3
 const ELEMENT_NODE = 1
+const is_element = (node: Node): node is Element => node.nodeType === ELEMENT_NODE
 
 /** A listener on the tab, while the collector's Scope is open: added now, taken off as it closes. */
 function listening<K extends keyof WindowEventMap>(
@@ -301,7 +305,7 @@ export const collecting_story = Effect.fn('replay.story.collect')(function* (opt
   /** Did the page change since the burst began? What is changed but not yet told counts too. */
   const burst_changed = () => lately.reacted || Option.exists(lately.burst, (one) => one.takeRecords().length > 0)
   const tapped_words = (target: Element, control: Element): string =>
-    Predicate.isNotNull(target.closest(unnamed)) ? '' : words_kept(control.getAttribute('aria-label') || spaced_text(control), 40)
+    Predicate.isNotNull(target.closest(unnamed)) ? '' : words_kept(control.getAttribute('aria-label') || spaced_text(control, unnamed), 40)
   const looks_tappable = (target: Element): Option.Option<Element> =>
     Option.orElse(Option.fromNullishOr(target.closest(TAPPABLE)), () =>
       Option.liftPredicate(target, (one) => win.getComputedStyle(one).cursor === 'pointer'),

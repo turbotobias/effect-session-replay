@@ -286,7 +286,7 @@ describe('the collector', () => {
   it.live('marks rage on one spot, and a tap on what looks tappable that changed nothing, once a burst', () =>
     Effect.gen(function* () {
       document.body.innerHTML = `
-        <button id="dead"><b>Pay</b><span>now</span></button>
+        <button id="dead"><b>Pay</b><span>now</span> <i data-replay-mask>Kari Nordmann</i></button>
         <button id="live">Next</button>
         <p id="text">Words</p>
         <div data-replay-mask><button id="mine">Kari Nordmann</button></div>`
@@ -355,9 +355,9 @@ describe('the collector', () => {
     document.body.innerHTML = '<button id="plan"><b>Yearly</b><span>2 months free</span></button>'
     const plan = document.getElementById('plan') ?? assert.fail('plan')
     assert.strictEqual(plan.textContent, 'Yearly2 months free')
-    assert.strictEqual(Str.trim(spaced_text(plan).replace(/\s+/g, ' ')), 'Yearly 2 months free')
+    assert.strictEqual(Str.trim(spaced_text(plan, 'input').replace(/\s+/g, ' ')), 'Yearly 2 months free')
     document.body.innerHTML = `<div id="card">${'<p>word</p>'.repeat(500)}</div>`
-    assert.ok(spaced_text(document.getElementById('card') ?? assert.fail('card'), 40).length < 60)
+    assert.isTrue(spaced_text(document.getElementById('card') ?? assert.fail('card'), 'input').length < 220)
   })
 })
 

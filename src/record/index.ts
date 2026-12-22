@@ -353,6 +353,8 @@ export const start_recording = Effect.fn('replay.log.start')(function* (options:
     /** Nothing more is sent, what was gathered included: the owner's tab, or sending gave up. */
     dropped: false,
     forget_after: false,
+    /** The page is going, and what it gathered last waits for the send in flight. */
+    last_waits: false,
     /** The page last named beside the log. */
     path: Option.none<string>(),
     /** The entries the runtime gave, not yet encoded: they are, in the browser's moments to spare. */
@@ -448,11 +450,15 @@ export const start_recording = Effect.fn('replay.log.start')(function* (options:
     if (state.done) return
     state.done = true
     encode_all()
-    run(flush(false))
+    run(flush(true))
   }
 
   const flush = Effect.fn('replay.log.flush')(function* (leaving: boolean) {
-    if (state.sending || state.dropped || (state.frames.length === 0 && state.side.length === 0)) return
+    if (state.sending) {
+      state.last_waits ||= leaving
+      return
+    }
+    if (state.dropped || (state.frames.length === 0 && state.side.length === 0)) return
     state.sending = true
     const sent_frames = state.frames
     const sent_side = state.side
@@ -510,6 +516,10 @@ export const start_recording = Effect.fn('replay.log.start')(function* (options:
     if (state.forget_after) {
       state.forget_after = false
       if (state.visit.seq > 0) yield* forget(base, state.visit)
+    }
+    if (state.last_waits) {
+      state.last_waits = false
+      run(flush(true))
     }
   })
 

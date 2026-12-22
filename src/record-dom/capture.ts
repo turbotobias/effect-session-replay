@@ -839,7 +839,7 @@ const watch = (options: TCaptureOptions, later: TLater) => {
 
   return {
     /** What the page's events go to, as {@link capture} hears them. */
-    heard: { pressed, on_pointer_move, on_touch_move, on_input, on_scroll, on_toggle, on_load, on_resize },
+    heard: { send_moves, pressed, on_pointer_move, on_touch_move, on_input, on_scroll, on_toggle, on_load, on_resize },
     stop: () => {
       if (stopped) return
       stopped = true
@@ -873,6 +873,9 @@ export const capture = Effect.fnUntraced(function* (options: TCaptureOptions) {
   )
   const { heard } = watched
   yield* hearing((listen) => {
+    // Where the pointer was, before the recorder's own listeners send a page going away its last chunk.
+    listen(window, 'pagehide', heard.send_moves, { capture: true })
+    listen(document, 'visibilitychange', heard.send_moves, { capture: true })
     const at_once = { capture: true, passive: true } as const
     for (const [name, type, touch] of PRESSES) listen(document, name, (event) => heard.pressed(event, type, touch), at_once)
     listen(document, 'pointermove', heard.on_pointer_move, at_once)

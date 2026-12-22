@@ -497,11 +497,10 @@ export const start_marks = Effect.fn('replay.marks.start')(function* (options: T
   /** and its chat, where a reader's own words are shown outside any field. */
   const chat_within = Option.match(chat, { onNone: () => '', onSome: ({ within }) => within })
 
-  /** A few words of what was clicked, never of what names nothing. */
+  /** A few words of what was clicked, those of what names nothing inside it left out. */
   const clicked_text = (target: Element): string => {
-    if (Predicate.isNotNull(target.closest(unnamed))) return ''
     const control = target.closest('a, button, [role="button"], label, summary') ?? target
-    return words(Option.getOrElse(label_of(control), () => spaced_text(control)), 60)
+    return words(Option.getOrElse(label_of(control), () => spaced_text(control, unnamed)), 60)
   }
 
   /** Is it inside what the selector names? */
@@ -512,19 +511,21 @@ export const start_marks = Effect.fn('replay.marks.start')(function* (options: T
   const on_click = (event: MouseEvent) => {
     const target = event.target instanceof Element ? Option.some(event.target) : Option.none<Element>()
     if (Option.exists(chat, ({ within }) => inside(target, within))) return mark_chat()
+    // What names nothing says neither its words nor where its link goes.
+    const named = Option.filter(target, (element) => Predicate.isNull(element.closest(unnamed)))
     push({
       k: 'click',
       t: now(),
       x: Math.round(event.clientX),
       y: Math.round(event.clientY),
       tag: Option.match(target, { onNone: () => '', onSome: (element) => Str.toLowerCase(element.tagName).slice(0, 20) }),
-      text: Option.match(target, { onNone: () => '', onSome: clicked_text }),
+      text: Option.match(named, { onNone: () => '', onSome: clicked_text }),
     })
-    const link = Option.flatMapNullishOr(target, (element) => element.closest('a[href]')).pipe(
+    const link = Option.flatMapNullishOr(named, (element) => element.closest('a[href]')).pipe(
       Option.filter((element) => element instanceof HTMLAnchorElement),
     )
     if (Option.isNone(link) || link.value.origin === win.location.origin) return
-    const text = words(spaced_text(link.value), 60)
+    const text = words(spaced_text(link.value, unnamed), 60)
     push({
       k: 'link',
       t: now(),
@@ -572,6 +573,7 @@ export const start_marks = Effect.fn('replay.marks.start')(function* (options: T
   const stop = () => {
     if (!state.recording) return
     mark_depth()
+    settle_pointer()
     state.recording = false
     state.visit = { ...state.visit, stopped: true }
     // What was gathered goes; nothing after.

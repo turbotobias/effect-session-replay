@@ -226,6 +226,47 @@ describe('the marks recorder', () => {
     }).pipe(Effect.provide(fake.layer))
   })
 
+  it.effect('says where the pointer came to rest before it stops', () => {
+    const fake = fake_worker()
+    return Effect.gen(function* () {
+      const { state, tab, beacons } = tab_of()
+      const recording = yield* start_marks({ tab }).pipe(Effect.provide(seams({ value: false })))
+      const moved = (x: number) => window.dispatchEvent(new PointerEvent('pointermove', { pointerType: 'mouse', clientX: x, clientY: 5 }))
+      // How far down they got is said once, and settles the pointer: said here, before it moves.
+      window.dispatchEvent(new Event('pagehide'))
+      moved(10)
+      state.now += 20
+      moved(20)
+      state.now += 900
+      recording.stop()
+      yield* until(() => beacons.length > 1)
+      const { events } = yield* read(beacons[1])
+      assert.deepStrictEqual(Arr.flatMap(events, (event) => (event.k === 'move' ? [event.x] : [])), [10, 20])
+    }).pipe(Effect.provide(fake.layer))
+  })
+
+  it.effect('says neither the words nor the link of what names nothing, clicked or inside what was', () => {
+    const fake = fake_worker()
+    return Effect.gen(function* () {
+      document.body.innerHTML = `<p data-replay-block><a id="theirs" href="https://kari.example/kari-nordmann">Kari Nordmann</a></p>
+        <a id="ours" href="https://maps.example/oslo">Map for <span data-replay-block>Kari</span></a>
+        <button id="call">Call <b data-replay-block>Kari</b> back</button>`
+      const { tab } = tab_of()
+      const recording = yield* start_marks({ tab }).pipe(Effect.provide(seams({ value: false })))
+      for (const id of ['theirs', 'ours', 'call']) click(document.getElementById(id) ?? assert.fail(id), 30, 40)
+      recording.flush(false)
+      yield* until(() => fake.sent.length > 0)
+      const { events, text } = yield* read(fake.sent[0])
+      assert.notInclude(text, 'Kari')
+      assert.notInclude(text, 'kari')
+      assert.deepStrictEqual(
+        Arr.flatMap(events, (event) => (event.k === 'click' ? [event.text] : event.k === 'link' ? [event.href, event.text] : [])),
+        ['', 'Map for', 'https://maps.example/oslo', 'Map for', 'Call back'],
+      )
+      recording.stop()
+    }).pipe(Effect.provide(fake.layer))
+  })
+
   it.effect('keeps a click where the product marks nothing: an empty selector is no selector', () => {
     const fake = fake_worker()
     return Effect.gen(function* () {

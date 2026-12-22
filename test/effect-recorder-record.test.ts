@@ -132,6 +132,24 @@ describe('the recorder, on Effect’s clock', () => {
   })
 })
 
+describe('a page going while a chunk is on its way', () => {
+  it.effect('sends what it gathered since once that one has landed', () => {
+    const fake = worker()
+    return Effect.gen(function* () {
+      const { tab } = tab_of()
+      const scope = yield* Scope.make()
+      const recording = yield* start_recording({ tab }).pipe(Effect.provide(seams), Scope.provide(scope))
+      yield* Effect.forkScoped(recording.flush(false), { startImmediately: true })
+      assert.strictEqual(fake.count(), 0, 'still being gzipped')
+      window.dispatchEvent(new PointerEvent('pointerdown', { clientX: 7, clientY: 8 }))
+      yield* Scope.close(scope, Exit.void)
+      yield* until(() => fake.count() > 1)
+      const texts = yield* Effect.forEach(fake.sent, (each) => gunzip(each.body), { concurrency: 1 })
+      assert.deepStrictEqual(Arr.map(texts, (text) => text.includes('"Press"')), [false, true])
+    }).pipe(Effect.scoped, Effect.provide(fake.layer))
+  })
+})
+
 describe('what did not reach the Worker', () => {
   it.effect('says which chunk it refused, keeps what it held, and sends it again', () => {
     const answers = { status: 503 }

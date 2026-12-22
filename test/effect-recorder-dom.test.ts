@@ -518,6 +518,23 @@ describe('the DOM recorder, on Effect’s clock', () => {
     }).pipe(Effect.scoped),
   )
 
+  it.effect('says where the pointer was in a closing page’s last chunk', () =>
+    Effect.gen(function* () {
+      document.body.innerHTML = '<p>The menu</p>'
+      const { sent, start } = recorder()
+      yield* start
+      window.dispatchEvent(new Event('keydown'))
+      yield* until_sent(sent, 1)
+      pointer('pointermove', 10)
+      pointer('pointermove', 20)
+      window.dispatchEvent(new Event('pagehide'))
+      assert.lengthOf(sent, 2, 'before its half second is up')
+      const last = yield* decode_events(String(sent[1]?.init.body))
+      const places = Arr.flatMap(last, ({ data }) => (Schema.is(DomIncremental)(data) && data.source === DOM_SOURCE.MouseMove ? data.positions : []))
+      assert.deepStrictEqual(Arr.map(places, (place) => place.x), [10, 20])
+    }).pipe(Effect.scoped),
+  )
+
   it.effect('sends what is left as its Scope closes, and starts nothing after', () =>
     Effect.gen(function* () {
       document.body.innerHTML = '<p>The menu</p>'
