@@ -16,13 +16,12 @@
  * Browser only, and no Schema. `collecting_story` is the Effect: every listener, the wrapped `fetch`,
  * `share` and `print`, and the observers are taken off as its Scope closes. What happens on a tap
  * or an answer is plain code in the page's own callbacks, on the tab's own timers (`win.setTimeout`,
- * which a test's window brings its own of). `collect_story` runs it for a recorder with no Scope.
+ * which a test's window brings its own of).
  *
  * @see ./mark.ts — the marks and their summary
  */
 import * as Arr from 'effect/Array'
 import * as Effect from 'effect/Effect'
-import * as Exit from 'effect/Exit'
 import * as Option from 'effect/Option'
 import * as Predicate from 'effect/Predicate'
 import * as Scope from 'effect/Scope'
@@ -92,12 +91,6 @@ export type TStoryCollect = {
    * or the same error a fourth time, one is only counted.
    */
   readonly emit: (mark: TStoryMark, kept: boolean) => void
-}
-
-/** A page's story being collected. */
-export type TStoryCollector = {
-  /** Stop: listeners off, `fetch` given back when nobody wrapped it since. */
-  readonly stop: () => void
 }
 
 const url_of = Option.liftThrowable((address: string, base: string) => new URL(address, base))
@@ -452,17 +445,3 @@ export const collecting_story = Effect.fn('replay.story.collect')(function* (opt
     }),
   )
 })
-
-/**
- * Collect this page's story until `stop`: {@link collecting_story}, for a recorder with no Scope
- * of its own to run it in.
- */
-export const collect_story = (options: TStoryCollect): TStoryCollector => {
-  const scope = Scope.makeUnsafe()
-  // effect-allow(no-run): the edge — a recorder with no Scope starts its page's story here; everything it sets up is synchronous
-  Effect.runSync(collecting_story(options).pipe(Scope.provide(scope)))
-  return {
-    // effect-allow(no-run): the edge — `stop` is the plain function a recorder calls; every finalizer is synchronous
-    stop: () => Effect.runSync(Scope.close(scope, Exit.void)),
-  }
-}

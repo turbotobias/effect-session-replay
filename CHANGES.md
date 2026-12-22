@@ -3,6 +3,44 @@
 Every change to the core gets a line here (DESIGN.md, "Rules for anyone changing the core"). The log only grows: a console on a newer
 core reads a visit an older one recorded. `adopt.mjs` prints what lies between a product's pin and the new one.
 
+## v0.10.0 — 2026-12-22 · Checked by Effect's own checker, every failure said, and the recorders faster again
+
+The owner: "take a deep pass on this entire project and make sure it's all optimized appropriately for using and
+leveraging Effect"; the README and the repository's description "simpler and more dense and concise".
+
+- **Effect's own checker runs in `pnpm check`** (`@effect/tsgo`, over tsrs), with the house rules as its severities
+  and `effect-lint` for what it has no rule for. Both are at zero; what stays outside says why on its line
+  (docs/effect-rules.md).
+- **The recorders are most of the way back to v0.8.4's speed**, which v0.9.0 had lost: @@SPEED@@
+- **Every failure is said, with what explains it**: which chunk, how large and why (`ErrorReplayChunk`); what the viewer
+  asked and what came back (`ErrorReplayViewer`); why a request was refused, on its span; a chunk not sent, a page not
+  recorded, a change not drawn, in the console. A failed conformance check says what it asked, expected and got.
+- **The README** is 173 lines (was 304), the full comparison in docs/compare.md.
+
+Put right:
+- **Server.** A sweep takes one visit at a time, so one the platform cuts short has made room (it listed every visit
+  first). Two `routes()` in one router keep apart. A head that does not read is a typed 502. A failed write in Node no
+  longer hangs. A disk that fails is no "not found".
+- **Recorders.** The marks recorder lost every click when `unnamed` was empty. A visit gets its id on a page that is
+  not https too.
+- **Player.** A style written as properties was drawn as `[object Object]`. A recorded page's own security policy no
+  longer blocks its styles. A field of files no longer leaves the page blank. A page that comes late while a visit is
+  followed is not drawn over a newer one.
+- **Viewer.** What could not be read is said on the page. A chunk that is gone is asked for once. Following a visit
+  with nothing yet, an older list answering late, and a refused `follow()` work.
+- **Masking emails** takes time in proportion to the text (it was quadratic); it masks the same ones.
+
+Behaviour a product may notice:
+- Spans are named `replay.*`; the closing page's own span is part of `replay.dom.send`.
+- A marks body cut short is a 400 (was 413). A cursor or a SQL body that is not one fails.
+- `chunk_events` fails on text that is no JSON list, where it gave none.
+- The conformance's marks suite also checks a browser marked "on" and a third machine.
+- `effect-session-replay/server` also exports `AT_ONCE`, `LIST_MOST` and `page_of`; the Vite plugin is TypeScript.
+
+The wire, the stored log and the buckets' layout are unchanged. @@COST@@
+
+A product must: nothing.
+
 ## v0.9.0 — 2026-12-10 · The whole core the Effect way
 
 The owner: "a serious pass on the entire code base … so much stuff that should use effect that does not

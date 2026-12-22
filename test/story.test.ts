@@ -9,10 +9,12 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import { afterAll, afterEach, assert, beforeAll, describe, it } from '@effect/vitest'
 import * as Arr from 'effect/Array'
 import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
 import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
 import * as Record from 'effect/Record'
 import * as Schema from 'effect/Schema'
+import * as Scope from 'effect/Scope'
 import * as Str from 'effect/String'
 import * as TestClock from 'effect/testing/TestClock'
 import { HttpClient, HttpClientResponse } from 'effect/http'
@@ -25,7 +27,7 @@ import { fitted, is_phone, shell_side, story_of_dom } from '../src/player-dom'
 import { start_recording, type TTabWindow } from '../src/record'
 import { start_marks, type TMarksTab } from '../src/record-marks'
 import { listen_said, say_problem, say_step } from '../src/say'
-import { NO_ANSWER_WAIT_MS, collect_story, spaced_text } from '../src/story/collect'
+import { NO_ANSWER_WAIT_MS, collecting_story, spaced_text } from '../src/story/collect'
 import { Replays } from '../src/server'
 import {
   STORY_NONE,
@@ -185,12 +187,13 @@ describe('a mark and a summary', () => {
 /* ── The collector ───────────────────────────────────────────────────────── */
 
 /** A collector over happy-dom's tab, every tap a person's, its `fetch` the test's. */
-const collecting = (answer: (path: string) => Promise<Response>) => {
+const collecting = Effect.fnUntraced(function* (answer: (path: string) => Promise<Response>) {
+  const scope = yield* Scope.make()
   const marks: Array<{ readonly mark: TStoryMark; readonly kept: boolean }> = []
   const clock = { now: AT }
   window.fetch = (input: RequestInfo | URL) =>
     answer(new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, location.href).pathname)
-  const collector = collect_story({
+  yield* collecting_story({
     win: window,
     now: () => clock.now,
     path: () => location.pathname,
@@ -198,9 +201,9 @@ const collecting = (answer: (path: string) => Promise<Response>) => {
     unnamed: '[data-replay-mask]',
     trusted: () => true,
     emit: (mark, kept) => void marks.push({ mark, kept }),
-  })
-  return { marks, clock, collector, kinds: () => Arr.map(Arr.filter(marks, (each) => each.kept), (each) => each.mark.k) }
-}
+  }).pipe(Scope.provide(scope))
+  return { marks, clock, stop: Scope.close(scope, Exit.void), kinds: () => Arr.map(Arr.filter(marks, (each) => each.kept), (each) => each.mark.k) }
+})
 
 /** The routes that always answer. */
 const fine = () => Promise.resolve(new Response('ok'))
@@ -217,7 +220,7 @@ describe('the collector', () => {
     Effect.gen(function* () {
       say_step('opened')
       say_step('Not a step')
-      const { marks, collector } = collecting(fine)
+      const { marks, stop } = yield* collecting(fine)
       say_step('deposit-asked')
       say_problem('payment form did not load for kari@example.test')
       window.dispatchEvent(new ErrorEvent('error', { message: 'TypeError: a is undefined', filename: 'https://sample.test/assets/app-1a2b.js?v=3', lineno: 10, colno: 4 }))
@@ -231,7 +234,7 @@ describe('the collector', () => {
       window.dispatchEvent(
         new ErrorEvent('error', { message: 'ResizeObserver loop completed with undelivered notifications.', filename: 'https://sample.test/assets/app-1a2b.js', lineno: 0, colno: 0 }),
       )
-      collector.stop()
+      yield* stop
       say_step('booked')
       const said = Arr.map(marks, ({ mark }) => mark)
       assert.deepStrictEqual(
@@ -251,7 +254,7 @@ describe('the collector', () => {
 
   it.live('marks a request to our site that failed, went unanswered or was slow, and never the recorder’s own', () =>
     Effect.gen(function* () {
-      const { marks, clock, collector } = collecting((path) => {
+      const { marks, clock, stop } = yield* collecting((path) => {
         if (path === '/api/fail') return Promise.resolve(new Response('no', { status: 503 }))
         if (path === '/api/gone') return Promise.reject(new TypeError('Failed to fetch'))
         if (path === '/api/slow') clock.now += 3_500
@@ -272,7 +275,7 @@ describe('the collector', () => {
       yield* gone()
       window.dispatchEvent(new Event('pagehide'))
       yield* Effect.sleep(NO_ANSWER_WAIT_MS + 100)
-      collector.stop()
+      yield* stop
       assert.deepStrictEqual(
         Arr.map(marks, ({ mark }) => (mark.k === 'request' ? `${mark.method} ${mark.path} ${mark.status} ${mark.ms >= 3000 ? 'slow' : 'quick'}` : mark.k)),
         ['GET /api/slow 200 slow', 'POST /api/fail 503 quick', 'GET /api/gone 0 quick'],
@@ -290,7 +293,7 @@ describe('the collector', () => {
       document.getElementById('live')?.addEventListener('click', () => {
         document.getElementById('text')?.append(' more')
       })
-      const { marks, clock, collector, kinds } = collecting(fine)
+      const { marks, clock, stop, kinds } = yield* collecting(fine)
       const element = (id: string) => document.getElementById(id) ?? assert.fail(id)
       tap(element('dead'), 100, 100)
       clock.now += 200
@@ -305,7 +308,7 @@ describe('the collector', () => {
       // A tap that changed the page is not dead.
       tap(element('live'), 200, 300)
       yield* Effect.sleep(1_200)
-      collector.stop()
+      yield* stop
       assert.deepStrictEqual(kinds(), ['rage', 'dead', 'dead'])
       const dead = Arr.filter(Arr.map(marks, ({ mark }) => mark), (mark) => mark.k === 'dead')
       assert.deepStrictEqual(
@@ -331,7 +334,7 @@ describe('the collector', () => {
       })
       const sheet = { opened: 0 }
       Object.assign(navigator, { share: () => Promise.resolve(void (sheet.opened += 1)) })
-      const { clock, collector, kinds } = collecting(fine)
+      const { clock, stop, kinds } = yield* collecting(fine)
       for (const x of [100, 101, 102, 101]) {
         tap(element('more'), x, 100)
         clock.now += 100
@@ -340,7 +343,7 @@ describe('the collector', () => {
       clock.now += 2_000
       tap(element('share'), 300, 400)
       yield* Effect.sleep(1_200)
-      collector.stop()
+      yield* stop
       assert.deepStrictEqual(kinds(), [])
       assert.strictEqual(sheet.opened, 1)
       Reflect.deleteProperty(navigator, 'share')
