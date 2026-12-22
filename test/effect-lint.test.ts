@@ -1,10 +1,18 @@
 /** The detector behind docs/effect-rules.md: each rule finds its pattern, allowances hold, Effect code is clean. */
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it } from '@effect/vitest'
+import * as Arr from 'effect/Array'
+import * as Effect from 'effect/Effect'
+import * as Rec from 'effect/Record'
 
 import { RULES, countsOf, lintCore, scan } from '../scripts/effect-lint.mjs'
 
-const rulesIn = async (source: string): Promise<ReadonlyArray<string>> =>
-  (await scan(source)).filter((place) => !place.allowed).map((place) => place.rule)
+const rulesIn = Effect.fn(function* (source: string) {
+  const places = yield* Effect.promise(() => scan(source))
+  return Arr.map(
+    Arr.filter(places, (place) => !place.allowed),
+    (place) => place.rule,
+  )
+})
 
 const CASES: ReadonlyArray<readonly [string, string]> = [
   ['no-try', 'try { a() } catch { b() }'],
@@ -30,47 +38,58 @@ const CASES: ReadonlyArray<readonly [string, string]> = [
   ['fn-boundary', 'export const f = (x: number) => Effect.succeed(x)'],
 ]
 
+/** Effect code as this repository writes it: nothing in it is a place. */
+const CLEAN = `
+import { Clock, Effect, Option, Predicate, Schema } from 'effect'
+const Visit = Schema.Struct({ id: Schema.String, at: Schema.Finite })
+type TVisit = typeof Visit.Type
+export const seen = Effect.fn('replay.visits.seen')(function* (raw: string) {
+  const visit: TVisit = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Visit))(raw)
+  const now = yield* Clock.currentTimeMillis
+  return Option.fromNullishOr(visit.id).pipe(Option.filter(Predicate.isString), Option.map(() => now - visit.at))
+})
+const fixed = { a: 1 } as const
+type TWith = { readonly go: () => void }
+`
+
+/** What a source is answered with: the rules it breaks. */
+const ALLOWANCES: ReadonlyArray<readonly [string, string, ReadonlyArray<string>]> = [
+  ['leaves Effect code alone', CLEAN, []],
+  ['takes an allowance on the line above', '// effect-allow(no-let): a counter in a measured hot loop\nlet a = 1', []],
+  ['takes an allowance on the line', 'let a = 1 // effect-allow(no-let): a counter in a measured hot loop', []],
+  ['refuses an allowance without a reason', '// effect-allow(no-let):\nlet a = 1', ['no-let']],
+  [
+    'takes a whole-file allowance only for the rules it names',
+    '// effect-allow-file(no-loop): once per DOM node, measured hot\nfor (const a of b) go(a)\nlet c = 1',
+    ['no-let'],
+  ],
+]
+
 describe('effect-lint', () => {
   it('knows every rule it reports', () => {
-    for (const [rule] of CASES) expect(Object.keys(RULES)).toContain(rule)
+    expect(Rec.keys(RULES)).toEqual(expect.arrayContaining(Arr.map(CASES, ([rule]) => rule)))
   })
 
-  it.each(CASES)('%s finds %s', async (rule, source) => {
-    expect(await rulesIn(source)).toContain(rule)
-  })
+  it.effect.each(CASES)('%s finds %s', ([rule, source]) =>
+    Effect.gen(function* () {
+      const found = yield* rulesIn(source)
+      expect(found).toContain(rule)
+    }),
+  )
 
-  it('leaves Effect code alone', async () => {
-    const source = [
-      "import { Clock, Effect, Option, Predicate, Schema } from 'effect'",
-      'const Visit = Schema.Struct({ id: Schema.String, at: Schema.Number })',
-      'type TVisit = typeof Visit.Type',
-      "export const seen = Effect.fn('visits.seen')(function* (raw: string) {",
-      '  const visit: TVisit = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Visit))(raw)',
-      '  const now = yield* Clock.currentTimeMillis',
-      '  return Option.fromNullishOr(visit.id).pipe(Option.filter(Predicate.isString), Option.map(() => now - visit.at))',
-      '})',
-      'const fixed = { a: 1 } as const',
-      'type TWith = { readonly go: () => void }',
-    ].join('\n')
-    expect(await rulesIn(source)).toEqual([])
-  })
+  it.effect.each(ALLOWANCES)('%s', ([, source, rules]) =>
+    Effect.gen(function* () {
+      const found = yield* rulesIn(source)
+      expect(found).toEqual(rules)
+    }),
+  )
 
-  it('takes an allowance with a reason, on the line or the one above', async () => {
-    expect(await rulesIn('// effect-allow(no-let): a counter in a measured hot loop\nlet a = 1')).toEqual([])
-    expect(await rulesIn('let a = 1 // effect-allow(no-let): a counter in a measured hot loop')).toEqual([])
-  })
-
-  it('refuses an allowance without a reason', async () => {
-    expect(await rulesIn('// effect-allow(no-let):\nlet a = 1')).toEqual(['no-let'])
-  })
-
-  it('takes a whole-file allowance only for the rules it names', async () => {
-    const source = '// effect-allow-file(no-loop): once per DOM node, measured hot\nfor (const a of b) go(a)\nlet c = 1'
-    expect(await rulesIn(source)).toEqual(['no-let'])
-  })
-
-  it('counts the core, allowances left out', async () => {
-    const counts = countsOf(await lintCore())
-    for (const files of Object.values(counts)) for (const n of Object.values(files)) expect(n).toBeGreaterThan(0)
-  })
+  it.effect('counts the core, allowances left out', () =>
+    Effect.gen(function* () {
+      const places = yield* Effect.promise(() => lintCore())
+      const counts = countsOf(places)
+      const each = Arr.flatMap(Rec.values(counts), (files) => Rec.values(files))
+      expect(Arr.filter(each, (count) => count <= 0)).toEqual([])
+    }),
+  )
 })
