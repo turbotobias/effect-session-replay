@@ -430,7 +430,7 @@ in one page, the server being `handler` in a service worker over the Cache API, 
 the `gh-pages` branch, `node scripts/demo.mjs --publish`). `scripts/cost.mjs` measures what each README example costs;
 the README's numbers are its output, measured again when a change could move them.
 
-## Ten times less work (v0.11.0)
+## How it is fast (v0.11.0)
 
 The owner, 2026-12-22: "make it crazy fast … start at the fundamental level". Four decisions carry it, and a change to the
 DOM recorder or its player keeps them:

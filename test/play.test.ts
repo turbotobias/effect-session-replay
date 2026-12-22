@@ -404,6 +404,78 @@ layer(Chromium.layer, { timeout: '60 seconds', excludeTestServices: true })((it)
     )
 
     it.effect(
+      'shows a popover again that a dialog over it had closed, however the moment is come to',
+      () =>
+        Effect.gen(function* () {
+          const page = yield* open()
+          const element = (id: number, tagName: string, childNodes: ReadonlyArray<object>, own: object = {}) => ({ type: 2, id, tagName, attributes: own, childNodes })
+          const node = {
+            type: 0,
+            id: 1,
+            childNodes: [element(2, 'html', [element(3, 'head', []), element(4, 'body', [element(5, 'div', [], { popover: '' }), element(6, 'dialog', [])])])],
+          }
+          const set = (timestamp: number, id: number, attributes: object): TDomEvent => ({
+            type: 3,
+            timestamp,
+            data: { source: 0, texts: [], removes: [], adds: [], attributes: [{ id, attributes }] },
+          })
+          const events: ReadonlyArray<TDomEvent> = [
+            { type: 4, timestamp: 1_000, data: { href: ORIGIN, width: 390, height: 844 } },
+            { type: 2, timestamp: 1_000, data: { node, initialOffset: { left: 0, top: 0 } } },
+            set(1_010, 5, { rr_popover_open: '' }),
+            set(1_020, 6, { open: '', rr_open_mode: 'modal' }),
+            set(1_025, 5, { rr_popover_open: null }),
+            set(1_030, 6, { open: null, rr_open_mode: null }),
+            set(1_035, 5, { rr_popover_open: '' }),
+            // Opened over it once more, the popover not yet said to have closed; then the dialog is taken away.
+            set(1_040, 6, { open: '', rr_open_mode: 'modal' }),
+            set(1_050, 5, { rr_popover_open: '' }),
+            set(1_060, 6, { open: '', rr_open_mode: 'modal' }),
+            { type: 3, timestamp: 1_070, data: { source: 0, texts: [], attributes: [], adds: [], removes: [{ parentId: 4, id: 6 }] } },
+            set(1_080, 5, {}),
+          ]
+          const looks = yield* asked(() => page.evaluate(([events, moments]) => rp_page.play_look(events, moments), [events, [10, 20, 36, 40, 51, 61, 71, 61, 51, 10]] as const))
+          assert.deepStrictEqual(Arr.map(looks, ({ state }) => [state.popover, state.modal]), [
+            [true, false],
+            [false, true],
+            [true, false],
+            [false, true],
+            [true, true],
+            [false, true],
+            [true, false],
+            [false, true],
+            [true, true],
+            [true, false],
+          ])
+        }),
+      30_000,
+    )
+
+    it.effect(
+      'scrolls a part that was hidden once it is shown, be it by one pixel',
+      () =>
+        Effect.gen(function* () {
+          const page = yield* open()
+          const element = (id: number, tagName: string, childNodes: ReadonlyArray<object>, own: object = {}) => ({ type: 2, id, tagName, attributes: own, childNodes })
+          const tall = element(7, 'div', [], { style: 'height:500px' })
+          const scroller = element(6, 'div', [tall], { 'data-k': 'scroller', style: 'height:50px;overflow:auto', rr_scrollTop: 1 })
+          const node = {
+            type: 0,
+            id: 1,
+            childNodes: [element(2, 'html', [element(3, 'head', []), element(4, 'body', [element(5, 'div', [scroller], { style: 'display:none' })])])],
+          }
+          const events: ReadonlyArray<TDomEvent> = [
+            { type: 4, timestamp: 1_000, data: { href: ORIGIN, width: 390, height: 844 } },
+            { type: 2, timestamp: 1_000, data: { node, initialOffset: { left: 0, top: 0 } } },
+            { type: 3, timestamp: 1_010, data: { source: 0, texts: [], removes: [], adds: [], attributes: [{ id: 5, attributes: { style: '' } }] } },
+          ]
+          const looks = yield* asked(() => page.evaluate((events) => rp_page.play_look(events, [5, 10]), events))
+          assert.deepStrictEqual(Arr.map(looks, ({ state }) => state.scroller), [0, 1])
+        }),
+      30_000,
+    )
+
+    it.effect(
       'keeps a visit’s story (v0.4.0): real taps, our own error, a failed request, a step — and nothing else’s',
       () =>
         Effect.gen(function* () {

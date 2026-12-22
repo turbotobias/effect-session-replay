@@ -342,6 +342,8 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
 
   /* ── A field's value, as it may be sent ───────────────────────────────── */
 
+  /** What was last sent of each field, with its node or since: said again only once it is another. */
+  const last_input = new WeakMap<Node, string>()
   /** Fields that held a reader's value: a type changed to a button later copies it into `value`. */
   const held = new WeakSet<Node>()
   const holds_value = (field: TField): boolean => !(is_input(field) && PAGE_VALUE.has(field.type))
@@ -435,6 +437,8 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
 
   const element_node = (element: Element, tag: string, inside_own: boolean): TDomNode => {
     if (left_out.size > 0 && left_out.has(element)) return panel(element)
+    // Left out when it was last sent, and shown to the recorder since, off the page: a part like any other.
+    if (any_panel && panels.delete(element)) panel_sizes?.unobserve(element)
     const own = inside_own || (own_parts.size > 0 && own_parts.has(element))
     room -= 1
     const attributes: Record<string, TDomAttribute> = {}
@@ -471,9 +475,11 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
         if (!is_field(element)) break
         if (holds_value(element)) held.add(element)
         attributes['value'] = field_value(element, own)
+        last_input.set(element, String(attributes['value']))
         if (is_input(element) && TICKED.has(element.type)) {
           if (element.checked) attributes['checked'] = ''
           else delete attributes['checked']
+          last_input.set(element, String(element.checked))
         }
         break
       case 'dialog':
@@ -824,7 +830,6 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
 
   /* ── A field, a person's or a script's ─────────────────────────────────── */
 
-  const last_input = new WeakMap<Node, string>()
   const input = (field: TField) => {
     if (stopped) return
     if (holds_value(field)) held.add(field)

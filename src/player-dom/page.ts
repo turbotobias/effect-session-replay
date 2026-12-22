@@ -162,7 +162,7 @@ const name_of = (name: string): TName => {
   const said: TName =
     name.startsWith('on') || name === 'autofocus' || name === 'srcdoc'
       ? 'never'
-      : name.startsWith('rr_') || !/^[a-z_][\w.-]*$/i.test(name) || /^(?:class|open|src|data|http-equiv|style)$/.test(name)
+      : name.startsWith('rr_') || !/^[a-z_][\w.-]*$/i.test(name) || /^(?:class|open|popover|src|data|http-equiv|style)$/.test(name)
         ? 'own'
         : 'plain'
   // A page that makes names up: the list starts again.
@@ -171,8 +171,8 @@ const name_of = (name: string): TName => {
   return said
 }
 
-/** Is a part scrolled elsewhere than it was? A browser rounds what it is told. */
-const far = (at: number, to: number): boolean => Math.abs(at - to) > 1
+/** Is a part scrolled elsewhere than it was? A browser rounds what it is told, by less than one. */
+const far = (at: number, to: number): boolean => Math.abs(at - to) >= 1
 
 /** An attribute's text; a value that is none (`null`, `false`) is an attribute gone. */
 const said_as = (value: TWire): string | null =>
@@ -195,6 +195,8 @@ const open_over = (dom: Node, how: TOpen) => {
     dom.showModal()
   }
 }
+/** Does the browser hold it open now, over everything else? */
+const stands_over = (dom: Node, how: TOpen): boolean => is_element(dom) && dom.matches(how === 'popover' ? ':popover-open' : ':modal')
 const close_over = (dom: Node, how: TOpen) => {
   if (!is_element(dom)) return
   if (how === 'popover') {
@@ -372,11 +374,11 @@ export const drawn_page = ({ iframe, rules: own_rules, refused }: TPageOptions):
   /** Did the last flush change a page already drawn? */
   let redrawn = false
   let own_style: Element | null = null
-  /** The dialogs and popovers there have been since the picture, whether one opened or closed, how many times, and those open over the page, in order. */
+  /** The dialogs and popovers there have been since the picture, whether one opened or closed, how many times, and those last asked to be open over the page, in order, each with whether the browser then held it open. */
   let tops = new Set<TNode>()
   let reopen = false
   let openings = 0
-  let over: ReadonlyArray<{ readonly node: TNode; readonly dom: Node; readonly how: TOpen }> = []
+  let over: ReadonlyArray<{ readonly dom: Node; readonly how: TOpen; readonly stood: boolean }> = []
   let hovered: ReadonlyArray<Element> = []
 
   /* ── Changes, on plain objects ─────────────────────────────────────────── */
@@ -603,11 +605,13 @@ export const drawn_page = ({ iframe, rules: own_rules, refused }: TPageOptions):
       tops.add(node)
       openings += 1
       node.opened = openings
+      reopen = true
     }
     changed.add(node)
     log.push(() => {
       node.attributes = was
       node.styles = was_styles
+      reopen ||= node.opened !== opened
       node.opened = opened
       changed.add(node)
     })
@@ -799,6 +803,10 @@ export const drawn_page = ({ iframe, rules: own_rules, refused }: TPageOptions):
       case 'rr_popover_open':
         reopen = true
         return
+      case 'popover':
+        // Another kind of popover: the browser closes it.
+        reopen = true
+        break
       case 'open':
         // A dialog is open as the page opened it (`write_open`), and a modal one leaves by `close()`: its attribute gone, it would stay modal.
         if (tag !== 'dialog') break
@@ -982,20 +990,29 @@ export const drawn_page = ({ iframe, rules: own_rules, refused }: TPageOptions):
   }
   /**
    * The dialogs and popovers over the page, in the order they were opened, which is the order they are
-   * drawn in; and opening one closes others by itself. So from the first that differs, all again.
+   * drawn in. Opening one closes others by itself, and closing it opens none of them again: so what is
+   * open is told by the whole order. Where that is as it was, nothing is done; else all again, from the
+   * first that differs or that the browser no longer holds open.
    */
   const write_open = () => {
     const wanted = [...tops].flatMap((node) => {
       const how = open_as(node)
-      return node.dom === null || how === null || how === 'in place' ? [] : [{ node, dom: node.dom, how }]
+      return node.dom === null || how === null || how === 'in place' ? [] : [{ opened: node.opened, dom: node.dom, how }]
     })
     // A picture says only which are open: a popover stays open over a dialog, never under one.
-    wanted.sort((a, b) => a.node.opened - b.node.opened || Number(a.how === 'popover') - Number(b.how === 'popover'))
-    let same = 0
-    while (same < over.length && same < wanted.length && over[same]?.dom === wanted[same]?.dom && over[same]?.how === wanted[same]?.how) same += 1
-    for (const { dom, how } of over.slice(same).reverse()) attempt(() => close_over(dom, how))
-    for (const { dom, how } of wanted.slice(same)) attempt(() => open_over(dom, how))
-    over = wanted
+    wanted.sort((a, b) => a.opened - b.opened || Number(a.how === 'popover') - Number(b.how === 'popover'))
+    const alike = (at: number) => over[at]?.dom === wanted[at]?.dom && over[at]?.how === wanted[at]?.how
+    const as_it_was = over.length === wanted.length && over.every(({ dom, how, stood }, at) => alike(at) && stands_over(dom, how) === stood)
+    if (!as_it_was) {
+      let same = 0
+      for (const { dom, how } of over) {
+        if (!alike(same) || !stands_over(dom, how)) break
+        same += 1
+      }
+      for (const { dom, how } of over.slice(same).reverse()) attempt(() => close_over(dom, how))
+      for (const { dom, how } of wanted.slice(same)) attempt(() => open_over(dom, how))
+      over = wanted.map(({ dom, how }) => ({ dom, how, stood: stands_over(dom, how) }))
+    }
     for (const node of tops) {
       const { dom } = node
       if (dom === null || !is_element(dom) || !is_dialog(dom)) continue
@@ -1079,6 +1096,8 @@ export const drawn_page = ({ iframe, rules: own_rules, refused }: TPageOptions):
       draw_all(page, top)
       readopt = readopt || adopted.length > 0
     } else {
+      // One taken away may be what had closed another.
+      reopen ||= moved.size > 0 && tops.size > 0
       for (const node of moved) {
         if (node.dom === null || node.linked) continue
         node.dom.parentNode?.removeChild(node.dom)

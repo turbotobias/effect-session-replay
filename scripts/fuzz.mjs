@@ -5,12 +5,14 @@
  * out), recorded, and replayed at random moments in random order: each time the drawn page is compared
  * with the page as it stood. What it must never send is looked for in what it sent.
  *
- *   node scripts/fuzz.mjs [--seeds 16] [--from 1] [--base <checkout>] [--show 3]
+ *   node scripts/fuzz.mjs [--seeds 16] [--from 1] [--base <checkout>] [--show 3] [--keep <folder>]
  *
  * With `--base`, another checkout records beside this one and plays both recordings, and this one plays
  * its recording: an old visit must play here as a new one does. Same seed, same page, same changes.
+ * With `--keep`, what a page that failed was and what was recorded of it go into the folder: some fail
+ * only on a loaded machine, once in many.
  */
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -24,6 +26,8 @@ const SEEDS = Number(arg('--seeds', '16'))
 const FROM = Number(arg('--from', '1'))
 const SHOW = Number(arg('--show', '3'))
 const BASE = arg('--base', null)
+const KEEP = arg('--keep', null)
+if (KEEP !== null) mkdirSync(KEEP, { recursive: true })
 const MAC_ENGINES = join(homedir(), '.cache', 'pace', 'playwright')
 if (process.env.PLAYWRIGHT_BROWSERS_PATH === undefined && existsSync(MAC_ENGINES)) process.env.PLAYWRIGHT_BROWSERS_PATH = MAC_ENGINES
 const { chromium } = await import('playwright-core')
@@ -418,6 +422,9 @@ const in_page = () => {
     for (const name of names) globalThis[name].start()
     document.body.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'a' }))
     const truths = []
+    // What the browser itself says of the page's scroll: it says none where it draws no frame.
+    const heard = []
+    document.addEventListener('scroll', ({ target }) => target === document && heard.push([Date.now(), scrollY]))
     for (let at = 0; at < 6; at += 1) {
       // The first changes land on a big page while its picture is still being sent in slices.
       const bursts = at === 0 ? 6 : 1 + chance(12)
@@ -437,7 +444,7 @@ const in_page = () => {
       texts[name] = (await globalThis[name].texts()).join('\n')
       events[name] = await globalThis[name].events()
     }
-    return { truths, texts, events }
+    return { truths, texts, events, heard }
   }
   /** These events played by this player: what is drawn at each moment asked for, in turn. */
   const played = (name, events, moments) => {
@@ -483,7 +490,8 @@ const in_page = () => {
   globalThis.fuzz = { run, played, agreed }
 }
 
-const PAGE = `<!doctype html><html><head><meta charset="utf-8"><style>.scrolls{width:90px;height:60px;overflow:auto}.k1{color:rgb(3,3,3)}.k1:hover{opacity:.4}@media (min-width:1px){.k2{margin:2px}}</style></head><body><div id="app"></div><div style="height:1500px"></div></body></html>`
+/** In letters of one width: a masked text's stars are as wide as what they stand for, and what scrolls there scrolls as far. */
+const PAGE = `<!doctype html><html><head><meta charset="utf-8"><style>*{font-family:monospace}.scrolls{width:90px;height:60px;overflow:auto}.k1{color:rgb(3,3,3)}.k1:hover{opacity:.4}@media (min-width:1px){.k2{margin:2px}}</style></head><body><div id="app"></div><div style="height:1500px"></div></body></html>`
 
 /* ── The runs ────────────────────────────────────────────────────────────── */
 
@@ -519,7 +527,7 @@ const note = (what, seed, problem) => {
 }
 const one = async (seed) => {
   const { page, failures, close } = await opened(PAGE)
-  const { truths, texts, events } = await page.evaluate(([seed, names]) => globalThis.fuzz.run(seed, names), [seed, names])
+  const { truths, texts, events, heard } = await page.evaluate(([seed, names]) => globalThis.fuzz.run(seed, names), [seed, names])
   await close()
   for (const failure of failures) note('a page without an error', seed, { failure })
   const stage = await opened('<!doctype html><body></body>')
@@ -536,7 +544,12 @@ const one = async (seed) => {
     }
   }
   const total = events.here.at(-1).timestamp - events.here[0].timestamp
-  const random = Array.from({ length: 8 }, (_, at) => ((seed * 97 + at * 6151) * 48271) % total)
+  // Any moment, and the events' own: what goes wrong at one of them alone is seldom met by chance.
+  const own = [...new Set(events.here.map((event) => event.timestamp - events.here[0].timestamp))]
+  const random = Array.from({ length: 32 }, (_, at) => {
+    const drawn = (seed * 97 + at * 6151) * 48271
+    return at % 4 === 0 ? drawn % total : own[drawn % own.length]
+  })
   const { about, anew, end, seen } = await stage.page.evaluate(([events, moments]) => globalThis.fuzz.agreed('here', events, moments), [events.here, random])
   for (const [nth, at] of random.entries()) {
     const problem = parted(anew[nth], about[nth])
@@ -545,6 +558,8 @@ const one = async (seed) => {
   note('here plays: played to its end, as a jump there', seed, parted(end, seen))
   for (const failure of stage.failures) note('a console without an error', seed, { failure })
   await stage.close()
+  const wrong = [...tally].flatMap(([what, said]) => said.wrong.filter((each) => each.seed === seed).map((each) => ({ what, ...each })))
+  if (KEEP !== null && wrong.length > 0) writeFileSync(join(KEEP, `${seed}-${process.pid}.json`), JSON.stringify({ wrong, truths, heard, events: events.here }))
 }
 if (args.includes('--dump')) {
   const { page } = await opened(PAGE)

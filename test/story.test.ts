@@ -16,7 +16,6 @@ import * as Record from 'effect/Record'
 import * as Schema from 'effect/Schema'
 import * as Scope from 'effect/Scope'
 import * as Str from 'effect/String'
-import * as TestClock from 'effect/testing/TestClock'
 import { HttpClient, HttpClientResponse } from 'effect/http'
 
 import { HEAD_HEADER, LogChunkJson, ReplayHead, StoryMark, StorySummary, log_chunk_of } from '../src/domain'
@@ -50,6 +49,7 @@ import {
   type TStorySummary,
 } from '../src/story'
 import { memory_bucket, sample_seams } from '../src/testing'
+import { until } from './recorders'
 
 /** Any JSON, as text and back. */
 const Json = Schema.fromJsonString(Schema.Unknown)
@@ -383,7 +383,7 @@ describe('the marks recorder (tt1)', () => {
       say_step('opened')
       say_problem('the menu did not load')
       recording.flush(false)
-      yield* TestClock.withLive(Effect.sleep(30))
+      yield* until(() => sent.length > 0)
       recording.stop()
       const first = sent[0] ?? assert.fail('no chunk')
       const address = yield* Schema.decodeUnknownEffect(MarksAddress)(Record.fromEntries(first.url.searchParams))

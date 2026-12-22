@@ -36,7 +36,7 @@ import { capture_dom } from '../src/record-dom/capture'
 import { gzipped } from '../src/record-dom/tab'
 import { ReplayMask, ReplayShare, ReplayTags, type TShareNow } from '../src/seams'
 import { SAMPLE_MASK, sample_seams } from '../src/testing'
-import { json, wait } from './recorders'
+import { json, until, wait } from './recorders'
 
 beforeAll(() => {
   GlobalRegistrator.register({ url: 'https://sample.test/events/oslo', width: 390, height: 844, settings: { disableIframePageLoading: false } })
@@ -46,6 +46,8 @@ afterAll(() => GlobalRegistrator.unregister())
 const ID = 'd'.repeat(32)
 /** Real time for what the page tells late: a mutation, a gzip. */
 const a_moment = wait(30)
+/** Until this many chunks were sent: how long a gzip takes is the machine's to say. */
+const sends = (sent: ReadonlyArray<TSent>, count: number) => until(() => sent.length >= count)
 const read = (body: RequestInit['body']) =>
   Predicate.isString(body) ? Effect.succeed(body) : unzipped(body instanceof ArrayBuffer ? new Uint8Array(body) : new Uint8Array(0))
 
@@ -99,7 +101,7 @@ describe('the DOM recorder', () => {
       assert.isAbove(recording.pending(), 0)
 
       touch()
-      yield* a_moment
+      yield* sends(sent, 1)
       assert.lengthOf(sent, 1)
       const [first] = sent
       assert.strictEqual(first?.url, `/api/replay/${ID}/0`)
@@ -132,12 +134,12 @@ describe('the DOM recorder', () => {
       const { start, sent } = recorded({ share: () => ({ _tag: 'Shared', id: ID, started }), answer: () => status })
       const recording = yield* start
       touch()
-      yield* a_moment
+      yield* sends(sent, 1)
       const before = sent.length
       page('<p>Two</p>')
       yield* a_moment
       recording.flush(true)
-      yield* a_moment
+      yield* sends(sent, before + 1)
       const last = sent.at(-1)
       assert.strictEqual(sent.length, before + 1)
       assert.strictEqual(new Headers(last?.init.headers).get('content-type'), 'application/json')
@@ -151,7 +153,7 @@ describe('the DOM recorder', () => {
       page('<p>Three</p>')
       yield* a_moment
       recording.flush(false)
-      yield* a_moment
+      yield* until(() => Option.isNone(recording.visit()))
       assert.isTrue(Option.isNone(recording.visit()), 'stopped at 410')
       page('<p>Four</p>')
       yield* a_moment
@@ -170,12 +172,12 @@ describe('the DOM recorder', () => {
       const { start, sent } = recorded({ share: () => ({ _tag: 'Shared', id: ID, started }), answer: () => 204 })
       const recording = yield* start
       touch()
-      yield* a_moment
+      yield* sends(sent, 1)
       // Thai, three bytes a letter: under the letters' limit, over what a page going away may send.
       page(`<p>${'ก'.repeat(30_000)}</p>`)
       yield* a_moment
       recording.flush(true)
-      yield* a_moment
+      yield* sends(sent, 2)
       const last = sent.at(-1)
       assert.strictEqual(new Headers(last?.init.headers).get('content-type'), 'application/octet-stream')
       const text = yield* read(last?.init.body)

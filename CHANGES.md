@@ -11,7 +11,7 @@ a ten-minute visit of 12,000 changes, on a fast Mac; medians of 3, the runs inte
 
 @@TABLE@@
 
-How (DESIGN.md, "Ten times less work"):
+How (DESIGN.md, "How it is fast"):
 - **The recorder a page downloads is plain code**, entered through one function (`record-dom/engine.ts`, `watch.ts`).
   `record()` hands it the browser's clock and `fetch`; `record_page` and `recording()` hand it Effect's, with the same
   spans and logs as before.
@@ -27,9 +27,11 @@ How (DESIGN.md, "Ten times less work"):
 Put right, found by `scripts/fuzz.mjs` (new), which makes pages up, changes them at random and compares every moment
 replayed with the page as it was (v0.10.0 drew @@FUZZ_OLD@@ of them wrong; this one, none of @@FUZZ_NEW@@):
 - **Recorder.** A rule a script put into a `<style>` it had just moved was drawn twice. A scroll was said of a part since
-  moved, which starts at its top. A left-out part shown, hidden or resized later kept its first size. A popover shown again
-  lost its scroll.
-- **Player.** Dialogs and popovers were stacked in the page's order, not the order they opened in. A part scrolled while
+  moved, which starts at its top. A left-out part shown, hidden or resized later kept its first size, and one put back no
+  longer left out was recorded no further. A popover shown again lost its scroll. A box unticked and ticked again in one go
+  could be left unticked.
+- **Player.** Dialogs and popovers were stacked in the page's order, not the order they opened in; and one that a dialog had
+  closed could stay closed, or open, after a jump. A part scrolled while
   hidden stayed at its top. Going back over a changed rule could put it elsewhere in its sheet.
 - **Also.** A visit that began while the last one's chunk was gzipped was forgotten by the tab. Something the recorder could
   not read is logged, and never thrown into a call of the page's.

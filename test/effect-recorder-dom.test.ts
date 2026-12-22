@@ -219,7 +219,8 @@ describe('the capture, on Effect’s clock', () => {
 
   it.effect('sends a big page in parts: the first at once, all of it by the time the page leaves, each node once', () =>
     Effect.gen(function* () {
-      const rows = Arr.makeBy(3_000, (at) => `<li><b>${at}</b></li>`)
+      // 2,700 nodes: more than a first picture holds, and few enough for this test's own DOM.
+      const rows = Arr.makeBy(900, (at) => `<li><b>${at}</b></li>`)
       document.body.innerHTML = `<ul>${Arr.join(rows, '')}</ul>`
       const made = kept()
       const { settle } = yield* capture(options(made.emit))
@@ -235,10 +236,56 @@ describe('the capture, on Effect’s clock', () => {
       settle(true)
       for (const data of made.of(DOM_SOURCE.Mutation))
         if ('texts' in data) Arr.forEach(data.adds, ({ node }) => count(node))
-      assert.isAbove(ids.length, 9_000)
+      assert.isAbove(ids.length, 2_700)
       assert.strictEqual(new Set(ids).size, ids.length)
       const last = made.events.at(-1)
       assert.strictEqual(last?.timestamp, picture?.timestamp, 'all of the picture’s own moment')
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('says a box is ticked, whatever was sent of it in the middle of the page’s own change', () =>
+    Effect.gen(function* () {
+      document.body.innerHTML = '<style>h1 { color: red; }</style><p></p><input id="box" type="checkbox">'
+      const made = kept()
+      yield* capture(options(made.emit))
+      const box = document.querySelector<HTMLInputElement>('#box') ?? assert.fail('no box')
+      const style = document.querySelector('style') ?? assert.fail('no style')
+      // A browser says whose the sheet is; this test's DOM does not.
+      if (style.sheet !== null) Object.defineProperty(style.sheet, 'ownerNode', { value: style })
+      box.checked = true
+      yield* wait(0)
+      // Moved, unticked, and ticked again: the rule between has what changed so far sent, the box unticked.
+      box.checked = false
+      document.querySelector('p')?.append(box)
+      style.sheet?.insertRule('h2 { color: blue; }', 1)
+      box.checked = true
+      yield* wait(0)
+      const sent = Arr.flatMap(made.of(DOM_SOURCE.Input), (data) => ('isChecked' in data ? [data.isChecked] : []))
+      assert.deepStrictEqual(sent, [true, true])
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('records a part left out before, once it comes back no longer left out', () =>
+    Effect.gen(function* () {
+      document.body.innerHTML = '<main><div id="part" data-replay-block>secret</div></main>'
+      const made = kept()
+      yield* capture(options(made.emit))
+      const part = document.querySelector('#part') ?? assert.fail('no part')
+      part.remove()
+      yield* wait(0)
+      yield* TestClock.adjust(100)
+      // Off the page, where the recorder does not watch.
+      part.removeAttribute('data-replay-block')
+      part.textContent = 'shown'
+      document.querySelector('main')?.append(part)
+      yield* wait(0)
+      yield* TestClock.adjust(100)
+      const before = made.of(DOM_SOURCE.Mutation).length
+      part.append(document.createElement('b'))
+      yield* wait(0)
+      yield* TestClock.adjust(100)
+      const later = Arr.flatMap(made.of(DOM_SOURCE.Mutation).slice(before), (data) => ('texts' in data ? data.adds : []))
+      assert.lengthOf(later, 1, 'what is put in it is recorded')
     }).pipe(Effect.scoped),
   )
 
