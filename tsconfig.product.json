@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json.schemastore.org/tsconfig",
+  // The core as a product compiles it: Cloudflare's types beside the DOM's, in one program (turbotobias, Pace). They
+  // declare an `Element` of their own, whose `remove()` a `<select>`'s is not: v0.11.0 was green here and red in both.
+  // `pnpm check` runs it.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": ["node", "@cloudflare/workers-types"]
+  },
+  "include": ["src"]
+}

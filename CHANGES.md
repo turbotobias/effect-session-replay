@@ -3,6 +3,17 @@
 Every change to the core gets a line here (DESIGN.md, "Rules for anyone changing the core"). The log only grows: a console on a newer
 core reads a visit an older one recorded. `adopt.mjs` prints what lies between a product's pin and the new one.
 
+## v0.11.1 — 2026-12-22 · Type-checks beside Cloudflare's types
+
+v0.11.0 did not compile in a program that has Cloudflare's types beside the DOM's (Pace, turbotobias): theirs declare an
+`Element` too, whose `remove()` a `<select>`'s is not. Five places in the DOM recorder, and three in the viewer. Nothing
+it does has changed.
+
+`pnpm check` now compiles the core that way as well (`tsconfig.product.json`), and a release runs each product's own type
+check before its tests (`products.json`).
+
+A product must: nothing. One on v0.10.0 reads v0.11.0's notes below.
+
 ## v0.11.0 — 2026-12-22 · The DOM recorder and its player rebuilt for speed
 
 The owner: "Make it crazy fast … start at the fundamental level … solve performance in terms of bundle size but mostly

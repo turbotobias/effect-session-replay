@@ -8,6 +8,9 @@ importers:
 
   .:
     devDependencies:
+      '@cloudflare/workers-types':
+        specifier: 5.20261019.1
+        version: 5.20261019.1
       '@effect/sql-sqlite-node':
         specifier: 4.1.5
         version: 4.1.5(effect@4.1.5)
@@ -52,6 +55,9 @@ importers:
         version: 5.0.5(@types/node@26.6.5)(happy-dom@21.0.4)(vite@8.4.0(@types/node@26.6.5)(esbuild@0.28.2))
 
 packages:
+
+  '@cloudflare/workers-types@5.20261019.1':
+    resolution: {integrity: sha512-llvvy7WBVhK+OfykyBkG9A7OgsGvgwHSNyU40XGVkiy/xVFy0t/xflyhEBHT+U59yQECZQbmcZsJtqCNnLpIRg==}
 
   '@effect/sql-sqlite-node@4.1.5':
     resolution: {integrity: sha512-eo+1W3lX/2cT3ATzjqhya/WvnhEByjG7DWfmWSPcENG04jjywV5p0eZ+COr+4nsXTMSoA9H2TdaqYWTnXNM9Qw==}
@@ -1032,6 +1038,8 @@ packages:
         optional: true
 
 snapshots:
+
+  '@cloudflare/workers-types@5.20261019.1': {}
 
   '@effect/sql-sqlite-node@4.1.5(effect@4.1.5)':
     dependencies:

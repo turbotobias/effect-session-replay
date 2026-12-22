@@ -26,7 +26,7 @@ export const edge = Effect.gen(function* () {
     settled: (effect: Effect.Effect<void>): Promise<void> => start(effect).pipe(Fiber.await, Effect.asVoid, wait),
     /** A listener on one of the viewer's elements while the Scope is open. */
     listening: <K extends keyof HTMLElementEventMap>(
-      target: HTMLElement,
+      target: Pick<HTMLElement, 'addEventListener' | 'removeEventListener'>,
       type: K,
       heard: (event: HTMLElementEventMap[K]) => Effect.Effect<void>,
     ) => {

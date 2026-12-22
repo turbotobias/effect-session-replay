@@ -1,6 +1,7 @@
 /** What the viewer draws, in plain DOM: a visit's row in the list, a moment of its story, and the words and times on them. */
 import * as Arr from 'effect/Array'
 import * as Option from 'effect/Option'
+import * as Predicate from 'effect/Predicate'
 import * as Record from 'effect/Record'
 import * as Str from 'effect/String'
 
@@ -15,7 +16,8 @@ export const el = <K extends keyof HTMLElementTagNameMap>(
 ): HTMLElementTagNameMap[K] => {
   const made = document.createElement(tag)
   Arr.forEach(Record.toEntries(props), ([name, value]) => made.setAttribute(name, value))
-  made.append(...children)
+  // Not `append`: beside Cloudflare's types, whose `Element` is another, it takes no node (tsconfig.product.json).
+  Arr.forEach(children, (child) => made.appendChild(Predicate.isString(child) ? document.createTextNode(child) : child))
   return made
 }
 

@@ -1,5 +1,5 @@
 {
-  "$comment": "Every product on the core. scripts/release.mjs checks each against a candidate before a tag: a release that turns one red is not made. A product joins `products` in the change that moves it onto the core; `waiting` says what each other one needs first (DESIGN.md, 'Products'). A product's `probe` is what scripts/probe.mjs needs to record a visit of its own there every night, through production, and play it: its origin, its format, its gate's cookie, its ingest base, the public page it opens (or, for a product that records only a visit its guest shares, an invented page with its production recorder), its own player where one plays without a sign-in, and the edge's pass for our tooling when its zone challenges a headless browser.",
+  "$comment": "Every product on the core. scripts/release.mjs checks each against a candidate before a tag: a release that turns one red is not made. A product's `test` starts with its own type check, the one it holds a merge to: the core is compiled in the product's program, beside its types (v0.11.0 went out red in two). A product joins `products` in the change that moves it onto the core; `waiting` says what each other one needs first (DESIGN.md, 'Products'). A product's `probe` is what scripts/probe.mjs needs to record a visit of its own there every night, through production, and play it: its origin, its format, its gate's cookie, its ingest base, the public page it opens (or, for a product that records only a visit its guest shares, an invented page with its production recorder), its own player where one plays without a sign-in, and the edge's pass for our tooling when its zone challenges a headless browser.",
   "products": [
     {
       "name": "pace",
@@ -7,7 +7,7 @@
       "checkout": "~/code/pace",
       "branch": "main",
       "package": "apps/web",
-      "test": "./pace test apps/web/test/effect-session-replay.test.ts apps/web/test/replay.test.ts apps/web/test/replay-log.test.ts apps/web/test/replay-privacy.test.ts apps/web/test/replay-record.test.ts apps/web/test/yes-replays.test.ts",
+      "test": "./pace check && ./pace test apps/web/test/effect-session-replay.test.ts apps/web/test/replay.test.ts apps/web/test/replay-log.test.ts apps/web/test/replay-privacy.test.ts apps/web/test/replay-record.test.ts apps/web/test/yes-replays.test.ts",
       "probe": {
         "origin": "https://pacepacepace.com",
         "format": "log",
@@ -51,7 +51,7 @@
       "checkout": "~/code/turbotobias",
       "branch": "main",
       "package": "apps/turbotobias",
-      "test": "cd apps/turbotobias && npx vp test --run test/effect-session-replay.test.ts test/owner.test.ts",
+      "test": "cd apps/turbotobias && pnpm check && npx vp test --run test/effect-session-replay.test.ts test/owner.test.ts",
       "probe": {
         "origin": "https://turbotobias.com",
         "format": "marks",
@@ -66,7 +66,7 @@
       "checkout": "~/code/setyang",
       "branch": "main",
       "package": ".",
-      "test": "pnpm exec tsrs --noEmit -p tsconfig.worker.json && pnpm exec vp test --run test/effect-session-replay.test.ts test/platform-ops.test.ts",
+      "test": "pnpm check && pnpm exec vp test --run test/effect-session-replay.test.ts test/platform-ops.test.ts",
       "probe": {
         "origin": "https://setyang.com",
         "format": "marks",

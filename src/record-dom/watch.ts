@@ -177,7 +177,8 @@ const is_element = (node: Node): node is Element => node.nodeType === 1
 const is_document = (node: Node): node is Document => node.nodeType === 9
 const is_doctype = (node: Node): node is DocumentType => node.nodeType === 10
 
-type TField = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement
+/** `& Element`: in a program with Cloudflare's types, whose `Element` is another too, a `<select>` alone is none (tsconfig.product.json). */
+type TField = (HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement) & Element
 const is_input = (element: Element): element is HTMLInputElement => element.localName === 'input' && element.namespaceURI === HTML
 const is_field = (element: Element): element is TField => {
   const tag = element.localName
@@ -865,7 +866,7 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
   }
 
   /** The fields' own setters, so a value a script sets is sent as a typed one is. */
-  const hook = <T extends TField | HTMLOptionElement, K extends keyof T & string>(proto: T, name: K) => {
+  const hook = <T extends Node, K extends keyof T & string>(proto: T, name: K) => {
     const own = Object.getOwnPropertyDescriptor(proto, name)
     // oxlint-disable-next-line typescript/unbound-method -- the page's own setter: called as `setter.call(this, …)`, and put back as it was
     const setter = own?.set
@@ -873,9 +874,10 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
     Object.defineProperty(proto, name, {
       ...own,
       set(this: T, value: T[K]) {
-        if (is_field(this) && holds_value(this)) held.add(this)
+        const element = is_element(this) ? this : null
+        if (element !== null && is_field(element) && holds_value(element)) held.add(element)
         setter.call(this, value)
-        const field: Element | null = this instanceof HTMLOptionElement ? this.closest('select') : this
+        const field = element instanceof HTMLOptionElement ? element.closest<Element>('select') : element
         if (field !== null && is_field(field)) queueMicrotask(() => input(field))
       },
     })

@@ -81,7 +81,8 @@ export const staging = Effect.fnUntraced(function* (ask: TAsk, listening: TEdge[
   /** Something wrong with the open visit, said over it until it closes; nothing takes it away. */
   const note = (...said: ReadonlyArray<string>) => {
     stage.querySelector('.note')?.remove()
-    stage.prepend(...Arr.map(said, (words) => el('div', { class: 'note', role: 'alert' }, words)))
+    const first = stage.firstChild
+    Arr.forEach(said, (words) => stage.insertBefore(el('div', { class: 'note', role: 'alert' }, words), first))
   }
 
   /** Did the replay draw? Asked once it has had {@link CHECK_MS}: when not, said, and told to the routes. */
