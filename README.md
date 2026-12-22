@@ -1,7 +1,7 @@
 # effect-session-replay
 
 **Replay what a user did on your website.** Every click, scroll, error and failed request, kept on your own server.
-rrweb's idea, built in [Effect](https://effect.website).
+Ported from rrweb to [Effect](https://effect.website).
 
 **[▶ Live demo](https://turbotobias.github.io/effect-session-replay/)** · [Compare](#how-it-compares) · [Options](#options)
 
@@ -141,31 +141,31 @@ If your law asks for consent, call `record()` after it.
 
 ## What it costs
 
-| | Download, gzipped | Start | While it runs | Memory |
+| | Download | Start | While it runs | Memory |
 | --- | --- | --- | --- | --- |
-| `recording()`, in an Effect app | +5.8 kB, +12 kB once recorded | 27 ms | 154 ms CPU and 19 kB sent a minute | +1.1 MB |
-| `record()` | 24.6 kB, +12.5 kB once recorded | 27 ms | the same | +1.1 MB |
-| `viewer()` | 37.6 kB, +17.2 kB in an Effect app | 28 ms | 7 ms CPU a second of play | +2.6 MB |
-| `handler()`, `routes()` | 122.6 kB in a Worker | 118 ms | 0.35 ms a chunk | +14.9 MB |
-| `middleware()` | | 127 ms | 1.2 ms a chunk | +15.4 MB |
+| `recording()`, in an Effect app | +5.8 kB, +12 kB once recorded | 27 ms | 154 ms CPU and 19 kB sent a minute | +1.1 MB |
+| `record()` | 24.6 kB, +12.5 kB once recorded | 27 ms | the same | +1.1 MB |
+| `viewer()` | 37.6 kB, +17.2 kB in an Effect app | 28 ms | 7 ms CPU a second of play | +2.6 MB |
+| `handler()`, `routes()` | 122.6 kB in a Worker | 118 ms | 0.35 ms a chunk | +14.9 MB |
+| `middleware()` | | 127 ms | 1.2 ms a chunk | +15.4 MB |
 
-On a mid phone (CPU 4× slower), and in Node with Effect's own load counted, by [`scripts/cost.mjs`](scripts/cost.mjs).
-A visit is about 70 kB, so R2's free tier holds about 20,000 a month.
+Gzipped. On a mid phone (CPU 4× slower), and in Node with Effect's own load counted, by [`scripts/cost.mjs`](scripts/cost.mjs).
+A visit is about 70 kB, so R2's free tier holds about 20,000 a month.
 
 ## How it compares
 
-| | Runs | Free | License | Recorder, gzipped | Masked by default |
+| | Runs | Free | License | Recorder | Masks |
 | --- | --- | --- | --- | --- | --- |
-| **This** | A library on your server | Yes | Apache-2.0 | **24.6 kB**, +12.5 kB | Typing |
-| [rrweb](https://github.com/rrweb-io/rrweb) | A library, without server or viewer | Yes | MIT | 22.6 kB | Passwords |
-| [PostHog](https://posthog.com/pricing) | Cloud, or ~50 services | 5,000 a month | MIT | 129.8 kB | Inputs |
-| [OpenReplay](https://openreplay.com/pricing) | Cloud, or ~15 services | Self-hosted | AGPL-3.0 | 67.9 kB | Inputs |
-| [Sentry](https://sentry.io/pricing) | Cloud, or ~70 services | 50 a month | FSL | 55.1 kB | All text |
-| [LogRocket](https://logrocket.com/pricing) | Cloud | 1,000 a month | Proprietary | 17.2 kB loader | Passwords |
-| [FullStory](https://www.fullstory.com/pricing) | Cloud | 30,000 a month | Proprietary | 2.9 kB loader | Inputs |
-| [Clarity](https://learn.microsoft.com/en-us/clarity/faq) | Cloud | Yes | Proprietary | 27.1 kB | Inputs |
+| **This** | A library on your server | Yes | Apache‑2.0 | **24.6 kB**, +12.5 kB | Typing |
+| [rrweb](https://github.com/rrweb-io/rrweb) | A library, without server or viewer | Yes | MIT | 22.6 kB | Passwords |
+| [PostHog](https://posthog.com/pricing) | Cloud, or ~50 services | 5,000/month | MIT | 129.8 kB | Inputs |
+| [OpenReplay](https://openreplay.com/pricing) | Cloud, or ~15 services | Self-hosted | AGPL‑3.0 | 67.9 kB | Inputs |
+| [Sentry](https://sentry.io/pricing) | Cloud, or ~70 services | 50/month | FSL | 55.1 kB | All text |
+| [LogRocket](https://logrocket.com/pricing) | Cloud | 1,000/month | Proprietary | 17.2 kB loader | Passwords |
+| [FullStory](https://www.fullstory.com/pricing) | Cloud | 30,000/month | Proprietary | 2.9 kB loader | Inputs |
+| [Clarity](https://learn.microsoft.com/en-us/clarity/faq) | Cloud | Yes | Proprietary | 27.1 kB | Inputs |
 
-**Choose another** for heatmaps, funnels or mobile apps. More products, tracking signals and sources:
+Recorders are gzipped. **Choose another** for heatmaps, funnels or mobile apps. More products, tracking signals and sources:
 [docs/compare.md](docs/compare.md).
 
 ---
