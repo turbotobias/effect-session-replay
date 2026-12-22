@@ -8,8 +8,10 @@ import { assert, describe, it, layer } from '@effect/vitest'
 import * as Arr from 'effect/Array'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
+import * as Num from 'effect/Number'
 import * as Option from 'effect/Option'
 import * as Record from 'effect/Record'
+import * as Ref from 'effect/Ref'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 import { HttpServerRequest } from 'effect/http'
@@ -420,7 +422,7 @@ describe('the store, its calls of the bucket', () => {
     }),
   )
 
-  it.effect('a sweep deletes every chunk before any head, a thousand keys a call', () =>
+  it.effect('a sweep takes each visit whole, its chunks before its head', () =>
     Effect.gen(function* () {
       const { calls, objects } = watched_bucket()
       const context = yield* Effect.context<never>()
@@ -432,11 +434,43 @@ describe('the store, its calls of the bucket', () => {
         discard: true,
       })
       yield* gives(replays.sweep(HEAD.last + 1), 3)
-      const deletes = Arr.filter(calls, (call) => call.startsWith('delete '))
-      assert.lengthOf(deletes, 2)
-      assert.match(deletes[0] ?? '', /^delete chunks\/\S+ chunks\/\S+ chunks\/\S+$/)
-      assert.match(deletes[1] ?? '', /^delete heads\/\S+ heads\/\S+ heads\/\S+$/)
+      const at = (key: string) => Arr.findFirstIndex(calls, (call) => call.startsWith(`delete ${key}`))
+      for (const [visit, name] of names.entries()) {
+        const [chunks, head] = [at(`chunks/${`${visit}`.repeat(32)}/`), at(`heads/${name}`)]
+        assert.isTrue(Option.isSome(chunks) && Option.isSome(head) && chunks.value < head.value)
+      }
       yield* gives(keys_under(objects, ''), [])
+    }),
+  )
+
+  it.effect('a sweep cut short has made room, and the next goes on from there', () =>
+    Effect.gen(function* () {
+      const inner = memory_objects({}, 1000)
+      const left = yield* Ref.make(Number.MAX_SAFE_INTEGER)
+      const counted = <A>(ask: Effect.Effect<A, ErrorBucket>) =>
+        Ref.updateAndGet(left, Num.decrement).pipe(
+          Effect.flatMap((calls) => (calls < 0 ? Effect.fail(ErrorBucket.make({ call: 'list', key: '', cause: 'the most calls a run may make' })) : ask)),
+        )
+      const objects: TReplayObjects = {
+        put: (key, body, options) => counted(inner.put(key, body, options)),
+        get: (key) => counted(inner.get(key)),
+        list: (listing) => counted(inner.list(listing)),
+        delete: (keys) => counted(inner.delete(keys)),
+      }
+      const context = yield* Effect.context<never>()
+      const replays = yield* Replays.pipe(
+        Effect.provide(Replays.layerFrom(bucket_over((use) => Effect.runPromiseWith(context)(use(objects))))),
+      )
+      const many = Arr.makeBy(40, (at) => replay_name(HEAD.started + at, `${at}`.padStart(32, '0')))
+      yield* Effect.forEach(many, (name) => replays.put({ name, seq: 0, body: bytes(1), head: HEAD }), { concurrency: 1 })
+      yield* Ref.set(left, 50)
+      yield* Effect.flip(replays.sweep(HEAD.last + 1))
+      const kept = yield* keys_under(inner, 'heads/')
+      assert.isBelow(kept.length, 40)
+      assert.isAbove(kept.length, 0)
+      yield* Ref.set(left, Number.MAX_SAFE_INTEGER)
+      yield* gives(replays.sweep(HEAD.last + 1), kept.length)
+      yield* gives(keys_under(inner, ''), [])
     }),
   )
 

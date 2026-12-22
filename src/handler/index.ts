@@ -125,7 +125,8 @@ export const routes = (options: THandlerOptions) => {
       onSome: (admits) => ({ admits: (address: string) => asked('admits', () => admits(address)) }),
     }),
   })
-  const seams = Layer.mergeAll(Replays.layer, ReplayDoorLive).pipe(
+  // Fresh, each: a router builds a layer it meets twice once, so two `routes` in it would share the first one's bucket.
+  const seams = Layer.mergeAll(Layer.fresh(Replays.layer), Layer.fresh(ReplayDoorLive)).pipe(
     Layer.provideMerge(Layer.mergeAll(ReplayStorage.layer(options.bucket), gate)),
     Layer.merge(watcher(options.watch)),
   )

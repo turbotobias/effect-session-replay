@@ -16,6 +16,7 @@ import * as Arr from 'effect/Array'
 import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
+import * as Num from 'effect/Number'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
@@ -219,6 +220,14 @@ const heads_from = Effect.fnUntraced(function* (
     : { replays: rows, cursor: Option.getOrNull(next) }
 })
 
+/** A visit gone: its chunks, then its head, so one cut short is still listed, to be gone again. How many chunks it had. */
+const gone = Effect.fnUntraced(function* (objects: TReplayObjects, id: typeof ReplayId.Type, name: string) {
+  const keys = yield* stored(keys_under(objects, chunks_prefix(id)))
+  yield* stored(delete_all(objects, keys))
+  yield* stored(objects.delete([head_key(name)]))
+  return keys.length
+})
+
 /** A store's own work over a bucket: what a reader's replays and the probe's both are. */
 const plain = (objects: TReplayObjects): Omit<Replays['Service'], 'probe' | 'drawn' | 'undrawn'> => ({
   put: Effect.fn('replay.store.put')(function* ({ name, seq, body, head }) {
@@ -274,10 +283,8 @@ const plain = (objects: TReplayObjects): Omit<Replays['Service'], 'probe' | 'dra
 
   forget: Effect.fn('replay.store.forget')(function* (name) {
     const id = yield* named(name)
-    const keys = yield* stored(keys_under(objects, chunks_prefix(id)))
-    yield* Effect.annotateCurrentSpan({ 'replay.id': id, 'replay.chunks': keys.length })
-    yield* stored(delete_all(objects, keys))
-    yield* stored(objects.delete([head_key(name)]))
+    const chunks = yield* gone(objects, id, name)
+    yield* Effect.annotateCurrentSpan({ 'replay.id': id, 'replay.chunks': chunks })
   }),
 
   sweep: Effect.fn('replay.store.sweep')(function* (before) {
@@ -285,22 +292,15 @@ const plain = (objects: TReplayObjects): Omit<Replays['Service'], 'probe' | 'dra
     const heads = yield* listed(objects, { prefix: HEADS, include: ['customMetadata'] }).pipe(Stream.runCollect, stored)
     const rows = rows_of(heads)
     const old = Arr.filter(rows, (row) => row.last < before)
-    // Every chunk before any head: a sweep cut short leaves the heads, which the next one starts from.
-    const ids = Arr.getSomes(Arr.map(old, (row) => id_in(row.name)))
-    const keys = yield* stored(
-      Effect.forEach(ids, (id) => keys_under(objects, chunks_prefix(id)), { concurrency: AT_ONCE }),
-    )
-    const chunks = keys.flat()
-    yield* stored(delete_all(objects, chunks))
-    yield* stored(
-      delete_all(
-        objects,
-        Arr.map(old, (row) => head_key(row.name)),
-      ),
+    // A visit at a time, whole: a sweep the platform cuts short has still made room, and the next goes on from there.
+    const chunks = yield* Effect.forEach(
+      Arr.getSomes(Arr.map(old, (row) => Option.map(id_in(row.name), (id) => ({ id, name: row.name })))),
+      ({ id, name }) => gone(objects, id, name),
+      { concurrency: AT_ONCE },
     )
     yield* Effect.annotateCurrentSpan({
       'replay.swept': old.length,
-      'replay.chunks': chunks.length,
+      'replay.chunks': Num.sumAll(chunks),
       'replay.unread': heads.length - rows.length,
     })
     return old.length

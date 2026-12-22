@@ -372,6 +372,22 @@ describe('viewing', () => {
     }),
   )
 
+  it.effect('asks once for a chunk of a followed visit that is gone, and says part of it could not be read', () =>
+    Effect.gen(function* () {
+      const { fetch, paths } = routes({
+        instead: (path) => (path === `/${NAME}/0` ? Promise.resolve(new Response('no', { status: 404 })) : undefined),
+      })
+      const root = mounted()
+      const viewer = yield* viewing(root, { fetch, link: false })
+      yield* Effect.promise(() => viewer.follow(NAME))
+      yield* TestClock.adjust(4_500)
+      yield* settle
+      assert.strictEqual(times(paths(), `/${NAME}/0`), 1)
+      assert.include(drawn_in(root).find('.note').textContent ?? '', 'could not be read.')
+      viewer.destroy()
+    }),
+  )
+
   it.effect('says when part of a visit could not be read, until another is opened', () =>
     Effect.gen(function* () {
       const { fetch } = routes({

@@ -279,6 +279,12 @@ const has_declaration = (rule: CSSRule): rule is CSSRule & Pick<CSSStyleRule, 's
 /** One piece of drawing, which a browser may refuse: refused, the page draws without it. Did it draw? */
 const attempt = (then: () => void): boolean => Result.isSuccess(Result.try(then))
 
+/** What a field holds. A browser refuses one for a field of files: drawn empty. */
+const give_value = (field: Record<'value', TWire>, value: string) =>
+  attempt(() => {
+    field.value = value
+  })
+
 /* ── The player ──────────────────────────────────────────────────────────── */
 
 /** Build a player on these events, drawing into `options.root`, on this clock and these frames. */
@@ -374,12 +380,18 @@ const player_of = (
     const { first, last } = Option.getOrElse(line.span, () => ({ first: at, last: at }))
     line.span = Option.some({ first: Math.min(first, at), last: Math.max(last, at) })
     for (const action of actions_of(event)) {
-      // Older than what is drawn: drawn now, in its place.
-      if (insert(action) < line.applied) {
-        apply(action, true)
-        line.applied += 1
-      }
+      const spot = insert(action)
+      if (spot >= line.applied) continue
+      line.applied += 1
+      // Older than what is drawn: drawn now, in its place, unless a picture drawn since holds what it did.
+      if (painted_over(spot)) told_of(action)
+      else apply(action, true)
     }
+  }
+  /** Has a whole picture been drawn after the action at `spot`? */
+  const painted_over = (spot: number): boolean => {
+    for (let at = spot + 1; at < line.applied; at += 1) if (actions[at]?.event.type === DOM_EVENT.FullSnapshot) return true
+    return false
   }
 
   /** The visit's first moment and its last; of one with no event yet, no time at all, before any. */
@@ -592,7 +604,7 @@ const player_of = (
         else if (tag === 'style') drawn.unsettled.push(() => hoverize(sheet_of(element)))
         const { checked, value } = attributes
         if (Predicate.isString(value) && (tag === 'input' || tag === 'textarea' || tag === 'select') && Predicate.hasProperty(element, 'value'))
-          element.value = value
+          give_value(element, value)
         if (tag === 'input' && checked !== undefined && checked !== false && checked !== null && Predicate.hasProperty(element, 'checked'))
           element.checked = true
         return element
@@ -914,7 +926,7 @@ const player_of = (
         const tickable = Predicate.hasProperty(node, 'type') && (node.type === 'checkbox' || node.type === 'radio')
         if (tickable && Predicate.isBoolean(ticked)) {
           if (Predicate.hasProperty(node, 'checked')) node.checked = ticked
-        } else if (Predicate.isString(text)) node.value = text
+        } else if (Predicate.isString(text)) give_value(node, text)
         return
       }
       case DOM_SOURCE.StyleSheetRule: {
@@ -986,7 +998,11 @@ const player_of = (
       failed.add(event)
       fork(undrawn('an event', done.failure, action))
     }
-    if (action.first) for (const then of heard.cast) then(event)
+    told_of(action)
+  }
+  /** Whoever listens for events is told of this one, once. */
+  function told_of({ event, first }: TAction): void {
+    if (first) for (const then of heard.cast) then(event)
   }
   /** Each action whose moment has come, drawn. */
   const advance = (to: number, sync: boolean) => {

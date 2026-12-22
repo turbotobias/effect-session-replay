@@ -65,6 +65,9 @@ const ENDPOINT: typeof DEFAULT_ENDPOINT = '/api'
 /** How the viewer names itself to `drawn` (`PLAYER_NAME`). */
 const PLAYER = 'viewer'
 
+/** The status of what the routes do not have, and will not. */
+const GONE = 404
+
 /** How many chunks are asked for at once. */
 const AT_ONCE = 4
 
@@ -100,7 +103,7 @@ export const asking = (options: TAskOptions) => {
 
   /**
    * One chunk: its events, or none of it and why said in the console. `again` when it was not got, so
-   * asking again may get it; one that was got and does not read never will.
+   * asking again may get it; one that is gone, or was got and does not read, never will.
    */
   const chunk = (name: string, seq: number) => {
     const asked = at(name, `/${seq}`)
@@ -109,7 +112,7 @@ export const asking = (options: TAskOptions) => {
       told,
       Effect.match({
         onSuccess: (events) => ({ seq, again: false, read: [events] }),
-        onFailure: ({ reason }) => ({ seq, again: reason !== 'unreadable', read: [] }),
+        onFailure: ({ reason, status }) => ({ seq, again: reason !== 'unreadable' && status !== GONE, read: [] }),
       }),
     )
   }
@@ -121,7 +124,7 @@ export const asking = (options: TAskOptions) => {
     }, told),
     /**
      * A visit, by those of its chunks not yet `have`: their events in time's order, the `chunks` there is
-     * no asking again for, how many were not got (`missed`), and how many were and do not read (`unread`).
+     * no asking again for, how many were not got (`missed`), and how many never will be read (`unread`).
      */
     open: Effect.fn('replay.viewer.ask_visit')(function* (name: string, have: ReadonlySet<number> = new Set()) {
       const opened = yield* json(at(name), is_opened)

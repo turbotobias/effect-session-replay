@@ -994,6 +994,7 @@ import * as Arr10 from "effect/Array";
 import * as Context4 from "effect/Context";
 import * as Effect7 from "effect/Effect";
 import * as Layer6 from "effect/Layer";
+import * as Num2 from "effect/Number";
 import * as Option9 from "effect/Option";
 import * as Schema8 from "effect/Schema";
 import * as Stream3 from "effect/Stream";
@@ -1088,6 +1089,12 @@ var heads_from = Effect7.fnUntraced(function* (objects, at, kept, read, size, ke
   const now_read = read + page.objects.length;
   return Option9.isSome(next) && rows.length < size && now_read < SCAN_MOST ? yield* heads_from(objects, next, rows, now_read, size, keeps) : { replays: rows, cursor: Option9.getOrNull(next) };
 });
+var gone = Effect7.fnUntraced(function* (objects, id, name) {
+  const keys4 = yield* stored(keys_under(objects, chunks_prefix(id)));
+  yield* stored(delete_all(objects, keys4));
+  yield* stored(objects.delete([head_key(name)]));
+  return keys4.length;
+});
 var plain = (objects) => ({
   put: Effect7.fn("replay.store.put")(function* ({ name, seq, body, head }) {
     const id = yield* named2(name);
@@ -1136,30 +1143,21 @@ var plain = (objects) => ({
   }),
   forget: Effect7.fn("replay.store.forget")(function* (name) {
     const id = yield* named2(name);
-    const keys4 = yield* stored(keys_under(objects, chunks_prefix(id)));
-    yield* Effect7.annotateCurrentSpan({ "replay.id": id, "replay.chunks": keys4.length });
-    yield* stored(delete_all(objects, keys4));
-    yield* stored(objects.delete([head_key(name)]));
+    const chunks = yield* gone(objects, id, name);
+    yield* Effect7.annotateCurrentSpan({ "replay.id": id, "replay.chunks": chunks });
   }),
   sweep: Effect7.fn("replay.store.sweep")(function* (before) {
     const heads = yield* listed(objects, { prefix: HEADS, include: ["customMetadata"] }).pipe(Stream3.runCollect, stored);
     const rows = rows_of(heads);
     const old = Arr10.filter(rows, (row) => row.last < before);
-    const ids = Arr10.getSomes(Arr10.map(old, (row) => id_in(row.name)));
-    const keys4 = yield* stored(
-      Effect7.forEach(ids, (id) => keys_under(objects, chunks_prefix(id)), { concurrency: AT_ONCE })
-    );
-    const chunks = keys4.flat();
-    yield* stored(delete_all(objects, chunks));
-    yield* stored(
-      delete_all(
-        objects,
-        Arr10.map(old, (row) => head_key(row.name))
-      )
+    const chunks = yield* Effect7.forEach(
+      Arr10.getSomes(Arr10.map(old, (row) => Option9.map(id_in(row.name), (id) => ({ id, name: row.name })))),
+      ({ id, name }) => gone(objects, id, name),
+      { concurrency: AT_ONCE }
     );
     yield* Effect7.annotateCurrentSpan({
       "replay.swept": old.length,
-      "replay.chunks": chunks.length,
+      "replay.chunks": Num2.sumAll(chunks),
       "replay.unread": heads.length - rows.length
     });
     return old.length;
@@ -1443,7 +1441,7 @@ var routes = (options) => {
       onSome: (admits) => ({ admits: (address) => asked("admits", () => admits(address)) })
     })
   });
-  const seams = Layer8.mergeAll(Replays.layer, ReplayDoorLive).pipe(
+  const seams = Layer8.mergeAll(Layer8.fresh(Replays.layer), Layer8.fresh(ReplayDoorLive)).pipe(
     Layer8.provideMerge(Layer8.mergeAll(ReplayStorage.layer(options.bucket), gate)),
     Layer8.merge(watcher(options.watch))
   );

@@ -5,7 +5,7 @@
  * on `DomPlayerFrame`.
  */
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
-import { afterAll, assert, beforeAll, describe, it } from '@effect/vitest'
+import { afterAll, assert, beforeAll, describe, it, vi } from '@effect/vitest'
 import { gzipSync } from 'node:zlib'
 import * as Arr from 'effect/Array'
 import * as Duration from 'effect/Duration'
@@ -495,6 +495,51 @@ describe('the player', () => {
       assert.deepStrictEqual(cast, [0, 1, 50, 150, 20])
     }).pipe(on_test_frames, Effect.scoped),
   )
+
+  it.effect('keeps the page drawn when a page before it comes late, tells of it, and draws it when gone back to', () =>
+    Effect.gen(function* () {
+      const player = yield* start_dom_player([meta(0), full(1), added(2, 30, 'The first page'), full(500)], { root: box() })
+      const cast: Array<number> = []
+      player.on('cast', (event) => cast.push(event.timestamp - T))
+      player.live(T + 500)
+      yield* TestClock.adjust('16 millis')
+      assert.notInclude(text_of(player), 'The first page')
+      for (const late of [full(100), added(200, 40, 'The page between')]) player.add(late)
+      assert.notInclude(text_of(player), 'The page between')
+      assert.deepStrictEqual(cast, [0, 1, 2, 500, 100, 200])
+      player.add(added(500, 50, 'After it'))
+      yield* TestClock.adjust('16 millis')
+      assert.include(text_of(player), 'After it')
+      player.pause(300)
+      assert.include(text_of(player), 'The page between')
+      assert.notInclude(text_of(player), 'After it')
+    }).pipe(on_test_frames, Effect.scoped),
+  )
+
+  it('draws a page with a field of files, its value one no browser takes', () => {
+    const files = { type: 2, id: 60, tagName: 'input', attributes: { type: 'file', value: '***' }, childNodes: [] }
+    const with_files: TDomEvent = {
+      type: 3,
+      timestamp: T + 2,
+      data: { source: 0, adds: [{ parentId: 8, nextId: null, node: files }], removes: [], texts: [], attributes: [] },
+    }
+    const chosen: TDomEvent = { type: 3, timestamp: T + 3, data: { source: 5, id: 60, text: '****', isChecked: false } }
+    const player = dom_player([meta(0), full(1), with_files, chosen, added(4, 70, 'Beside it')], { root: box() })
+    const page = player.iframe.contentDocument
+    const refuse = () => {
+      throw new DOMException('a field of files takes no value', 'InvalidStateError')
+    }
+    const made = page?.createElement.bind(page)
+    vi.spyOn(page!, 'createElement').mockImplementation((tag: string) => {
+      const element = made!(tag)
+      if (tag === 'input') Object.defineProperty(element, 'value', { get: () => '', set: refuse })
+      return element
+    })
+    player.pause(4)
+    assert.isNotNull(player.iframe.contentDocument?.querySelector('input[type=file]') ?? null)
+    assert.include(text_of(player), 'Beside it')
+    player.destroy()
+  })
 
   it.effect('says once what it could not draw, when and what kind, and draws the rest', () => {
     const { lines, layer } = logged()

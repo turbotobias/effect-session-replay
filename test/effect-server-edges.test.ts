@@ -6,16 +6,18 @@
  */
 import { assert, describe, it } from '@effect/vitest'
 import * as Effect from 'effect/Effect'
+import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
 import * as Record from 'effect/Record'
 import * as Schema from 'effect/Schema'
-import { HttpServerRequest } from 'effect/http'
+import { HttpRouter, HttpServerRequest } from 'effect/http'
 import { TestClock } from 'effect/testing'
 import { afterEach, vi } from 'vitest'
 
 import { brands_told, choice_in, not_recorded, recorded_here, tab_now, type TTab } from '../src/gate'
 import { GateRules, Tab } from '../src/gate/shapes'
-import { asked, ErrorAsked, handler, is_replay_path, memory_bucket } from '../src/handler'
+import { asked, ErrorAsked, handler, is_replay_path, memory_bucket, routes } from '../src/handler'
+import { HEAD_HEADER, head_header, type TReplayHead } from '../src/domain/shape'
 import { tell_drawn } from '../src/health'
 import { MarksAbout, MarksBlocks, MarksKept, MarksPlayerWords, PlayerWords, ServerRequest, VisitBegun } from '../src/seams/shapes'
 import { MARKS_BLOCKS_DEFAULT, MARKS_WORDS_EN, WORDS_EN } from '../src/seams'
@@ -41,6 +43,20 @@ describe('asked', () => {
   )
 })
 
+const PHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1'
+const HEAD: TReplayHead = {
+  started: 1_000,
+  last: 2_000,
+  pages: ['/'],
+  opened: 1,
+  events: 1,
+  bytes: 3,
+  width: 390,
+  height: 844,
+  signed_in: false,
+  referrer: '',
+}
+
 describe('handler', () => {
   const list = (base = '') => new Request(`https://example.com${base}/api/admin/replays`)
 
@@ -53,6 +69,33 @@ describe('handler', () => {
       yield* gives(Effect.promise(() => replay(new Request('https://example.com/elsewhere'))), undefined)
       assert.isTrue(is_replay_path('/api/replay/x/0'))
       assert.isFalse(is_replay_path('/apiary'))
+    }),
+  )
+
+  it.effect('two sets of routes in one router keep to their own bucket and cookie', () =>
+    Effect.gen(function* () {
+      const [ours, theirs] = [memory_bucket(), memory_bucket()]
+      const both = Layer.mergeAll(
+        routes({ endpoint: '/ours', bucket: ours, cookie: 'ours' }),
+        routes({ endpoint: '/theirs', bucket: theirs, cookie: 'theirs' }),
+      )
+      const { handler: ask } = HttpRouter.toWebHandler(both, { disableLogger: true })
+      const chunk = (cookie: string) =>
+        Effect.promise(() =>
+          ask(
+            new Request(`https://example.com/theirs/replay/${'a'.repeat(32)}/0`, {
+              method: 'POST',
+              headers: { [HEAD_HEADER]: head_header(HEAD), cookie, 'user-agent': PHONE },
+              body: new Uint8Array([0x1f, 0x8b, 1]),
+            }),
+          ),
+        )
+      yield* chunk('theirs=off')
+      assert.deepStrictEqual(Record.keys(theirs.objects), [])
+      const kept = yield* chunk('ours=off')
+      assert.strictEqual(kept.status, 204)
+      assert.deepStrictEqual(Record.keys(ours.objects), [])
+      assert.lengthOf(Record.keys(theirs.objects), 2)
     }),
   )
 
