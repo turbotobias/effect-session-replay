@@ -5,6 +5,8 @@
  * routes read back through the wire's own client.
  */
 import { assert, describe, it } from '@effect/vitest'
+import * as Arr from 'effect/Array'
+import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
 import { FetchHttpClient } from 'effect/http'
@@ -16,6 +18,7 @@ import { HEAD_HEADER, head_header, replay_name, type TReplayHead } from '../src/
 import { chunk_path, forget_path } from '../src/seams'
 import { where_of } from '../src/server'
 import { SAMPLE_BASE, SAMPLE_PRODUCT, sample_door } from '../src/testing'
+import { gives, json_of } from './serving'
 
 const ID = 'a'.repeat(32)
 const PHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1'
@@ -47,15 +50,15 @@ const send = (
   })
   // What Cloudflare reads off the address rides on the request as `cf`.
   if (cf !== undefined) Object.defineProperty(request, 'cf', { value: cf })
-  return door.fetch(request)
+  return Effect.promise(() => door.fetch(request))
 }
 
 describe('a tab forgetting its replay', () => {
-  it.effect('forgets it in the store, and the product hears it, by its name', () =>
+  it.live('forgets it in the store, and the product hears it, by its name', () =>
     Effect.gen(function* () {
       const door = sample_door()
-      const started = Date.now() - 60_000
-      assert.strictEqual((yield* Effect.promise(() => send(door, chunk_path(SAMPLE_BASE, ID, 0), head(started)))).status, 204)
+      const started = (yield* Clock.currentTimeMillis) - 60_000
+      assert.strictEqual((yield* send(door, chunk_path(SAMPLE_BASE, ID, 0), head(started))).status, 204)
       const forgot = yield* Effect.promise(() =>
         door.fetch(new Request(`http://sample.test${forget_path(SAMPLE_BASE, ID, started)}`, { method: 'POST' })),
       )
@@ -77,9 +80,10 @@ describe('conformance', () => {
 })
 
 describe('a visit begun', () => {
-  it('is told once, with its name, its head and where it came from — never where exactly', async () => {
+  it.live('is told once, with its name, its head and where it came from — never where exactly', () =>
+    Effect.gen(function* () {
     const door = sample_door()
-    const started = Date.now()
+    const started = yield* Clock.currentTimeMillis
     const cf = {
       country: 'NO',
       city: 'Oslo',
@@ -93,8 +97,8 @@ describe('a visit begun', () => {
       latitude: '59.91',
       longitude: '10.75',
     }
-    assert.strictEqual((await send(door, chunk_path(SAMPLE_BASE, ID, 0), head(started), cf)).status, 204)
-    assert.strictEqual((await send(door, chunk_path(SAMPLE_BASE, ID, 1), head(started), cf)).status, 204)
+    assert.strictEqual((yield* send(door, chunk_path(SAMPLE_BASE, ID, 0), head(started), cf)).status, 204)
+    assert.strictEqual((yield* send(door, chunk_path(SAMPLE_BASE, ID, 1), head(started), cf)).status, 204)
     assert.lengthOf(door.begun, 1)
     const [visit] = door.begun
     assert.strictEqual(visit?.name, replay_name(started, ID))
@@ -110,24 +114,27 @@ describe('a visit begun', () => {
       colo: 'OSL',
       rtt_ms: 12,
     })
-    const text = JSON.stringify(visit)
+    const text = yield* json_of(visit)
     for (const never of ['0150', '59.91', '10.75', 'postal', 'latitude'])
       assert.notInclude(text, never)
-  })
+    }),
+  )
 
-  it('from a robot’s network is kept and said to be one: the product decides whom to tell', async () => {
+  it.live('from a robot’s network is kept and said to be one: the product decides whom to tell', () =>
+    Effect.gen(function* () {
     const door = sample_door()
-    const started = Date.now()
-    await send(door, chunk_path(SAMPLE_BASE, ID, 0), head(started), { country: 'US', asn: 15169 })
+    const started = yield* Clock.currentTimeMillis
+    yield* send(door, chunk_path(SAMPLE_BASE, ID, 0), head(started), { country: 'US', asn: 15169 })
     assert.isTrue(door.begun[0]?.where.bot)
     assert.isUndefined(where_of({ country: 'NO', asn: 2119 }, PHONE).bot)
-  })
+    }),
+  )
 })
 
 describe('the console', () => {
-  it.effect('lists, opens, reads and forgets what the tab sent, through the wire’s client', () =>
+  it.live('lists, opens, reads and forgets what the tab sent, through the wire’s client', () =>
     Effect.gen(function* () {
-      const started = Date.now()
+      const started = yield* Clock.currentTimeMillis
       const bytes = new Uint8Array([31, 139, 8, 0, 9, 9])
       const name = replay_name(started, ID)
       const client = yield* HttpApiClient.make(replay_api(SAMPLE_BASE, `${SAMPLE_BASE}/admin`), {
@@ -139,7 +146,7 @@ describe('the console', () => {
 
       const list = yield* client.watch.list({ query: {} })
       assert.deepStrictEqual(
-        list.replays.map((row) => [row.name, row.chunks]),
+        Arr.map(list.replays, (row) => [row.name, row.chunks]),
         [[name, 2]],
       )
       const opened = yield* client.watch.open({ params: { name } })
@@ -150,7 +157,7 @@ describe('the console', () => {
       const missing = yield* Effect.result(client.watch.open({ params: { name: replay_name(started, 'b'.repeat(32)) } }))
       assert.isTrue(Result.isFailure(missing) && missing.failure._tag === 'ReplayNotFound')
 
-      assert.deepStrictEqual(yield* client.watch.forget({ params: { name } }), { forgotten: true })
+      yield* gives(client.watch.forget({ params: { name } }), { forgotten: true })
       assert.lengthOf((yield* client.watch.list({ query: {} })).replays, 0)
     }).pipe(
       Effect.provide(FetchHttpClient.layer),

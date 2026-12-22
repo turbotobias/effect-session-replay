@@ -7,6 +7,7 @@
 import { assert, describe, it } from '@effect/vitest'
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
+import * as Record from 'effect/Record'
 import * as Schema from 'effect/Schema'
 import { HttpServerRequest } from 'effect/http'
 import { TestClock } from 'effect/testing'
@@ -19,6 +20,7 @@ import { tell_drawn } from '../src/health'
 import { MarksAbout, MarksBlocks, MarksKept, MarksPlayerWords, PlayerWords, ServerRequest, VisitBegun } from '../src/seams/shapes'
 import { MARKS_BLOCKS_DEFAULT, MARKS_WORDS_EN, WORDS_EN } from '../src/seams'
 import { memory_visits, SAMPLE_RULES } from '../src/testing'
+import { gives } from './serving'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -27,16 +29,14 @@ afterEach(() => {
 describe('asked', () => {
   it.effect('takes a yes or no at once or in a Promise; one that throws or rejects is a no', () =>
     Effect.gen(function* () {
-      assert.isTrue(yield* asked('watch', () => true))
-      assert.isFalse(yield* asked('watch', () => false))
-      assert.isTrue(yield* asked('admits', () => Promise.resolve(true)))
-      assert.isFalse(
-        yield* asked('watch', () => {
+      yield* gives(asked('watch', () => true), true)
+      yield* gives(asked('watch', () => false), false)
+      yield* gives(asked('admits', () => Promise.resolve(true)), true)
+      yield* gives(asked('watch', () => {
           throw new Error('sign-in down')
-        }),
-      )
-      assert.isFalse(yield* asked('admits', () => Promise.reject(new Error('limiter down'))))
-      assert.strictEqual(new ErrorAsked({ question: 'watch', cause: null })._tag, 'ErrorAsked')
+        }), false)
+      yield* gives(asked('admits', () => Promise.reject(new Error('limiter down'))), false)
+      assert.strictEqual(ErrorAsked.make({ question: 'watch', cause: null })._tag, 'ErrorAsked')
     }),
   )
 })
@@ -49,8 +49,8 @@ describe('handler', () => {
       const replay = handler({ bucket: memory_bucket(), watch: () => true })
       const answer = yield* Effect.promise(() => replay(list()))
       assert.strictEqual(answer?.status, 200)
-      assert.deepStrictEqual(yield* Effect.promise(() => answer!.json()), { replays: [], cursor: null })
-      assert.isUndefined(yield* Effect.promise(() => replay(new Request('https://example.com/elsewhere'))))
+      yield* gives(Effect.promise(() => answer!.json()), { replays: [], cursor: null })
+      yield* gives(Effect.promise(() => replay(new Request('https://example.com/elsewhere'))), undefined)
       assert.isTrue(is_replay_path('/api/replay/x/0'))
       assert.isFalse(is_replay_path('/apiary'))
     }),
@@ -62,16 +62,13 @@ describe('handler', () => {
         Effect.promise(() =>
           handler(watch === undefined ? { bucket: memory_bucket() } : { bucket: memory_bucket(), watch })(list()),
         ).pipe(Effect.map((answer) => answer?.status))
-      assert.strictEqual(yield* status(), 403)
-      assert.strictEqual(yield* status(() => false), 403)
-      assert.strictEqual(
-        yield* status(() => {
+      yield* gives(status(), 403)
+      yield* gives(status(() => false), 403)
+      yield* gives(status(() => {
           throw new Error('down')
-        }),
-        403,
-      )
-      assert.strictEqual(yield* status(() => Promise.reject(new Error('down'))), 403)
-      assert.strictEqual(yield* status(() => Promise.resolve(true)), 200)
+        }), 403)
+      yield* gives(status(() => Promise.reject(new Error('down'))), 403)
+      yield* gives(status(() => Promise.resolve(true)), 200)
     }),
   )
 })
@@ -178,13 +175,13 @@ describe('tell_drawn', () => {
     Effect.gen(function* () {
       const sent: Array<readonly [string, Blob]> = []
       vi.stubGlobal('navigator', { sendBeacon: (path: string, body: Blob) => sent.push([path, body]) > 0 })
-      assert.isTrue(yield* tell_drawn('/admin/replays/x/drawn', { player: 'web', problem: 'blank' }))
+      yield* gives(tell_drawn('/admin/replays/x/drawn', { player: 'web', problem: 'blank' }), true)
       const [path, body] = sent[0] ?? ['', new Blob()]
       assert.strictEqual(path, '/admin/replays/x/drawn')
       assert.strictEqual(body.type, 'application/json')
-      assert.strictEqual(yield* Effect.promise(() => body.text()), '{"player":"web","problem":"blank"}')
+      yield* gives(Effect.promise(() => body.text()), '{"player":"web","problem":"blank"}')
       vi.stubGlobal('navigator', {})
-      assert.isFalse(yield* tell_drawn('/p', { player: 'web', problem: 'blank' }))
+      yield* gives(tell_drawn('/p', { player: 'web', problem: 'blank' }), false)
     }),
   )
 })
@@ -206,7 +203,7 @@ describe('memory_visits', () => {
       )
       assert.deepStrictEqual([rows[id]?.chunks, rows[id]?.agent], [2, 'ua'])
       yield* visits.forget(id)
-      assert.deepStrictEqual(Object.keys(rows), [])
+      assert.deepStrictEqual(Record.keys(rows), [])
     }),
   )
 })

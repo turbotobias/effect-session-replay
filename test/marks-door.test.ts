@@ -5,22 +5,35 @@
  * watch wire's manifest as Desk reads it.
  */
 import { assert, describe, it } from '@effect/vitest'
+import * as Arr from 'effect/Array'
 import * as Effect from 'effect/Effect'
+import * as Order from 'effect/Order'
+import * as Record from 'effect/Record'
 
 import { conformance_marks, failures } from '../src/conformance-marks'
 import { MARKS_FORMAT, marks_chunk_key } from '../src/marks'
 import { SAMPLE_MARKS_PRODUCT, SAMPLE_WATCHER_KEY, sample_marks_door } from '../src/testing'
+import { json_of } from './serving'
 
 const ID = '0b8f9f8e-4a7c-4d2e-9f1a-2b3c4d5e6f70'
 
-const send = (door: ReturnType<typeof sample_marks_door>, query: Record<string, string>, body: BodyInit) =>
-  door.fetch(
-    new Request(`http://sample.test/api/replays?${new URLSearchParams(query)}`, {
-      method: 'POST',
-      headers: { 'sec-fetch-site': 'same-origin', 'user-agent': 'Mozilla/5.0 (iPhone)' },
-      body,
-    }),
+/** A chunk of `events` sent to `door`, as plain JSON. */
+const send = Effect.fnUntraced(function* (
+  door: ReturnType<typeof sample_marks_door>,
+  query: Readonly<Record<string, string>>,
+  events: ReadonlyArray<object>,
+) {
+  const body = yield* json_of(events)
+  return yield* Effect.promise(() =>
+    door.fetch(
+      new Request(`http://sample.test/api/replays?${new URLSearchParams(query)}`, {
+        method: 'POST',
+        headers: { 'sec-fetch-site': 'same-origin', 'user-agent': 'Mozilla/5.0 (iPhone)' },
+        body,
+      }),
+    ),
   )
+})
 
 describe('marks conformance', () => {
   it.effect('the sample product is the core', () =>
@@ -36,16 +49,12 @@ describe('a marks chunk coming in', () => {
   it.effect('tells the product’s visits what its address says, and its events once', () =>
     Effect.gen(function* () {
       const door = sample_marks_door()
-      const first = yield* Effect.promise(() =>
-        send(
-          door,
-          { id: ID, seq: '0', d: '4200', paths: '/,/en/me', f: MARKS_FORMAT, lang: 'nb', w: '390', h: '844' },
-          JSON.stringify([{ k: 'start', t: 0, format: MARKS_FORMAT }]),
-        ),
+      const first = yield* send(
+        door,
+        { id: ID, seq: '0', d: '4200', paths: '/,/en/me', f: MARKS_FORMAT, lang: 'nb', w: '390', h: '844' },
+        [{ k: 'start', t: 0, format: MARKS_FORMAT }],
       )
-      const second = yield* Effect.promise(() =>
-        send(door, { id: ID, seq: '1', d: '9000', paths: '/,/en/me,/nb' }, JSON.stringify([{ k: 'key', t: 9000 }])),
-      )
+      const second = yield* send(door, { id: ID, seq: '1', d: '9000', paths: '/,/en/me,/nb' }, [{ k: 'key', t: 9000 }])
       assert.strictEqual(first.status, 204)
       assert.strictEqual(second.status, 204)
       const row = door.rows[ID]
@@ -60,7 +69,7 @@ describe('a marks chunk coming in', () => {
         door.bucket.list({ prefix: `${ID}/`, include: ['customMetadata'] }),
       )
       assert.deepStrictEqual(
-        listed.objects.map((object) => [object.key, object.customMetadata?.['format'] ?? null]),
+        Arr.map(listed.objects, (object) => [object.key, object.customMetadata?.['format'] ?? null]),
         [[marks_chunk_key(ID, 0), MARKS_FORMAT], [marks_chunk_key(ID, 1), null]],
       )
     }),
@@ -69,19 +78,17 @@ describe('a marks chunk coming in', () => {
   it.effect('serves Desk’s manifest: rrweb when no chunk says tt1, the window left out when unsaid', () =>
     Effect.gen(function* () {
       const door = sample_marks_door()
-      yield* Effect.promise(() =>
-        send(door, { id: ID, seq: '0', d: '1000', paths: '/' }, JSON.stringify([{ type: 4, timestamp: 1 }])),
-      )
+      yield* send(door, { id: ID, seq: '0', d: '1000', paths: '/' }, [{ type: 4, timestamp: 1 }])
       const response = yield* Effect.promise(() =>
         door.fetch(
           new Request(`http://sample.test/api/watch/replays/${ID}`, { headers: { authorization: SAMPLE_WATCHER_KEY } }),
         ),
       )
-      const manifest: unknown = yield* Effect.promise(() => response.json())
+      const manifest: object = yield* Effect.promise(() => response.json())
       assert.strictEqual(response.status, 200)
-      assert.deepStrictEqual(Object.keys(Object(manifest)).sort(), ['chunks', 'durationMs', 'format', 'live', 'startedAt'])
-      assert.strictEqual(Reflect.get(Object(manifest), 'format'), 'rrweb')
-      assert.strictEqual(Reflect.get(Object(manifest), 'durationMs'), 1000)
+      assert.deepStrictEqual(Arr.sort(Record.keys({ ...manifest }), Order.String), ['chunks', 'durationMs', 'format', 'live', 'startedAt'])
+      assert.strictEqual(Reflect.get(manifest, 'format'), 'rrweb')
+      assert.strictEqual(Reflect.get(manifest, 'durationMs'), 1000)
     }),
   )
 })
