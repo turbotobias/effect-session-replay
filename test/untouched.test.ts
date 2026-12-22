@@ -8,6 +8,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
+import { found_json } from '../src/conformance'
 import { hash_of, untouched } from '../src/conformance/untouched'
 
 const RECORD = "export const record = () => 'recorded'\n"
@@ -22,14 +23,14 @@ const write = (path: string, text: string) => {
 const product = (pin = 'github:turbotobias/effect-session-replay#v0.1.1') => {
   const root = mkdtempSync(join(tmpdir(), 'effect-session-replay-untouched-'))
   write(join(root, '.git', 'HEAD'), 'ref: refs/heads/main\n')
-  write(join(root, 'package.json'), JSON.stringify({ name: 'shop', dependencies: { 'effect-session-replay': pin } }))
+  write(join(root, 'package.json'), found_json({ name: 'shop', dependencies: { 'effect-session-replay': pin } }))
   write(join(root, 'src', 'page.ts'), "import { record } from 'effect-session-replay/record'\nconst lazy = import('effect-session-replay/player')\n")
   const core = join(root, 'node_modules', 'effect-session-replay')
   write(join(core, 'src', 'record', 'index.ts'), RECORD)
   write(join(core, 'src', 'server', 'store.ts'), SERVICE)
   write(
     join(core, 'MANIFEST.json'),
-    JSON.stringify({
+    found_json({
       version: '0.1.1',
       files: {
         'src/record/index.ts': hash_of(join(core, 'src', 'record', 'index.ts')),
@@ -46,18 +47,22 @@ describe('untouched', () => {
   it.effect('a product pinned at a release, installed as made, passes', () =>
     Effect.gen(function* () {
       const { root } = product()
-      assert.deepStrictEqual(yield* problems(root), [])
+      const said = yield* problems(root)
+      assert.deepStrictEqual(said, [])
     }),
   )
 
   it.effect('a pin that is not a release is named; a release check’s own candidate is allowed', () =>
     Effect.gen(function* () {
       const branch = product('github:turbotobias/effect-session-replay#main')
-      assert.match((yield* problems(branch.root))[0] ?? '', /the pin is "github:turbotobias\/effect-session-replay#main"/)
+      const [on_a_branch] = yield* problems(branch.root)
+      assert.match(on_a_branch ?? '', /the pin is "github:turbotobias\/effect-session-replay#main"/)
       const commit = 'a'.repeat(40)
       const candidate = product(`github:turbotobias/effect-session-replay#${commit}`)
-      assert.lengthOf(yield* problems(candidate.root), 1)
-      assert.deepStrictEqual(yield* problems(candidate.root, commit), [])
+      const not_named = yield* problems(candidate.root)
+      assert.lengthOf(not_named, 1)
+      const named = yield* problems(candidate.root, commit)
+      assert.deepStrictEqual(named, [])
     }),
   )
 
@@ -66,7 +71,8 @@ describe('untouched', () => {
       const { root, core } = product()
       write(join(core, 'src', 'record', 'index.ts'), "export const record = () => 'mine'\n")
       write(join(core, 'src', 'record', 'extra.ts'), 'export {}\n')
-      assert.deepStrictEqual(yield* problems(root), [
+      const said = yield* problems(root)
+      assert.deepStrictEqual(said, [
         "the installed core's src/record/index.ts was edited",
         'the installed core has src/record/extra.ts, which its release does not',
       ])
@@ -78,7 +84,7 @@ describe('untouched', () => {
       const { root } = product()
       write(
         join(root, 'package.json'),
-        JSON.stringify({
+        found_json({
           dependencies: { 'effect-session-replay': 'github:turbotobias/effect-session-replay#v0.1.1' },
           pnpm: { patchedDependencies: { 'effect-session-replay': 'patches/effect-session-replay.patch' } },
           resolutions: { 'effect-session-replay': 'file:../effect-session-replay' },
@@ -96,11 +102,27 @@ describe('untouched', () => {
     }),
   )
 
+  it.effect('a block of pnpm-workspace.yaml that names the core on its own line is named, once', () =>
+    Effect.gen(function* () {
+      const { root } = product()
+      const at = join(root, 'pnpm-workspace.yaml')
+      write(at, 'packages:\n  - effect-session-replay\noverrides: { effect-session-replay: "link:../effect-session-replay" }\n')
+      const said = yield* problems(root)
+      assert.deepStrictEqual(said, [
+        'pnpm-workspace.yaml changes the core through "overrides": a product changes the core only through its seams',
+      ])
+      write(at, 'packages:\n  - effect-session-replay\noverrides:\n  effect: 4.1.5\n')
+      const none = yield* problems(root)
+      assert.deepStrictEqual(none, [])
+    }),
+  )
+
   it.effect('a copy of a core service in the product is named; an import of the core is not', () =>
     Effect.gen(function* () {
       const { root } = product()
       write(join(root, 'src', 'replays.ts'), SERVICE)
-      assert.deepStrictEqual(yield* problems(root), [
+      const said = yield* problems(root)
+      assert.deepStrictEqual(said, [
         "src/replays.ts declares a service of the core's: a copy of the core is a fork; use the pin and its seams",
       ])
     }),
@@ -112,7 +134,8 @@ describe('untouched', () => {
       write(join(root, '.gitignore'), 'node_modules/\npublic/v/\n# a note\n*.log\n')
       write(join(root, 'public', 'v', 'record.abc.js'), SERVICE)
       write(join(root, 'public', 'own.js'), SERVICE)
-      assert.deepStrictEqual(yield* problems(root), [
+      const said = yield* problems(root)
+      assert.deepStrictEqual(said, [
         "public/own.js declares a service of the core's: a copy of the core is a fork; use the pin and its seams",
       ])
     }),

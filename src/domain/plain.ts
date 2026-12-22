@@ -2,18 +2,18 @@
  * The head's rules that need no Schema: its limits, its names, the tags a
  * product puts on a visit, and the header it travels in.
  *
- * Their own module so that the DOM recorder (`../record-dom`), which a page
- * that is not an Effect UI app loads beside rrweb, carries no Schema: what it
- * builds is checked here as the Worker's Schemas will check it
- * (`./shape.ts`, which re-exports all of this under the names it always had).
+ * Their own module so that the DOM recorder (`../record-dom`), which a guest's
+ * page loads, carries no Schema: what it builds is checked here as the
+ * Worker's Schemas will check it (`./shape.ts`, which re-exports all of this).
  *
  * Total and synchronous, so plain functions (R1).
  */
+import * as Arr from 'effect/Array'
 import * as Option from 'effect/Option'
 import * as Predicate from 'effect/Predicate'
 import * as Record from 'effect/Record'
 
-import type { Tags, TagsSaid, TReplayHead, TUtm } from './shape'
+import type { Tags, TagsSaid, TReplayHead } from './shape'
 
 /** A replay's id: 32 hex digits, made by the tab (a UUID without its dashes). */
 export const REPLAY_ID = /^[0-9a-f]{32}$/
@@ -34,7 +34,7 @@ export const PATH_KEPT = 80
 /** The newest a chunk's number may be: a tab past it is not reading, it is stuck. */
 export const MAX_SEQ = 4_999
 
-/** The most one chunk may weigh, gzipped. A full picture of the atlas is a few hundred kB. */
+/** The most one chunk may weigh, gzipped. A full picture of a heavy page is a few hundred kB. */
 export const MAX_CHUNK_BYTES = 2 * 1024 * 1024
 
 /** The most the head's header may weigh. */
@@ -48,8 +48,8 @@ export const LOG_FORMAT = 'eui-log'
 
 /**
  * A replay recorded as rrweb's events, by a page that is not an Effect UI app
- * (`../record-dom`, effect-session-replay v0.2.0): each chunk is a JSON array of them.
- * A head without a format is one too: Pace's recorder before 2026-12-05.
+ * (`../record-dom`): each chunk is a JSON array of them. A head without a
+ * format, from before heads said one, is one too.
  */
 export const RRWEB_FORMAT = 'rrweb'
 
@@ -60,10 +60,7 @@ export type TReplayFormat = (typeof FORMATS)[number]
 /** How much of a build's name a head keeps: `Date.now().toString(36)` is eight. */
 export const BUILD_KEPT = 40
 
-/**
- * The header the head travels in: the core's, whatever the product. Pace's
- * tabs sent `x-pace-replay` until effect-session-replay v0.1.0.
- */
+/** The header the head travels in: the core's, whatever the product. */
 export const HEAD_HEADER = 'x-replay-head'
 
 /** How much of one `utm_*` value a head keeps. */
@@ -94,13 +91,11 @@ export type TReplayTags = typeof Tags.Type
  * `Tags` checks it: a guest's tab carries no Schema.
  */
 export const tags_of = (said: typeof TagsSaid.Type): TReplayTags | undefined => {
-  const kept = Object.entries(said)
-    .flatMap(([name, value]) =>
-      TAG_NAME.test(name) && Predicate.isString(value) ? [[name, clip(value, TAG_KEPT)] as const] : [],
-    )
-    .filter(([, cut]) => cut !== '')
-    .slice(0, TAGS_MOST)
-  return kept.length === 0 ? undefined : Object.fromEntries(kept)
+  const named = Arr.flatMap(Record.toEntries(said), ([name, value]) =>
+    TAG_NAME.test(name) && Predicate.isString(value) ? [[name, clip(value, TAG_KEPT)] as const] : [],
+  )
+  const kept = Arr.filter(named, ([, cut]) => cut !== '').slice(0, TAGS_MOST)
+  return kept.length > 0 ? Record.fromEntries(kept) : undefined
 }
 
 /* ── A visit's pages and where it came from ──────────────────────────────── */
@@ -134,7 +129,7 @@ export const clip = (value: string, most: number): string => {
   return /[\uD800-\uDBFF]$/.test(cut) ? cut.slice(0, -1) : cut
 }
 
-/** What the browser's details are called on a head (D440): what a head too heavy lets go first. */
+/** What the browser's details are called on a head: what a head too heavy lets go first. */
 export const DETAILS = [
   'save_data',
   'connection',
@@ -154,14 +149,13 @@ export type TDetail = (typeof DETAILS)[number]
  * The head as its header says it: JSON, every character past ASCII written
  * `\uXXXX` — a header carries Latin-1 at most, and `fetch` throws on Thai —
  * and, while it weighs more than the Worker takes (`MAX_HEAD_CHARS`), the
- * least of what it says let go: the browser's details first (`DETAILS`, D440),
- * then the campaign tags, last first (D433), then the product's own tags,
- * last first. A visit is never refused for what it says of the visitor.
+ * least of what it says let go: the browser's details first (`DETAILS`),
+ * then the campaign tags, last first, then the product's own tags, last
+ * first. A visit is never refused for what it says of the visitor.
  */
 export const head_header = (head: TReplayHead): string =>
-  LET_GO.reduce(
-    (said, let_go) => (said.text.length <= MAX_HEAD_CHARS ? said : said_as(let_go(said.head))),
-    said_as(head),
+  Arr.reduce(LET_GO, said_as(head), (said, let_go) =>
+    said.text.length <= MAX_HEAD_CHARS ? said : said_as(let_go(said.head)),
   ).text
 
 /** A head and its header's text. */
@@ -177,23 +171,21 @@ const without = (head: TReplayHead, detail: TDetail): TReplayHead => {
   return less
 }
 
-/** A head with only the first `keep` campaign tags it had, and none when that is none. */
+/** A head with only the first `keep` campaign tags (`UTM_KEYS`) of those it had, and none when that is none. */
 const utm_kept = (head: TReplayHead, keep: number): TReplayHead => {
   const { utm, ...bare } = head
-  return Option.fromUndefinedOr(utm).pipe(
-    Option.flatMap((had) => Option.fromUndefinedOr(utm_with(had, UTM_KEYS.slice(0, keep)))),
-    Option.match({ onNone: () => bare, onSome: (kept) => ({ ...bare, utm: kept }) }),
-  )
+  const kept = Arr.flatMap(UTM_KEYS.slice(0, keep), (key) => {
+    const value = utm?.[key]
+    return Predicate.isUndefined(value) ? [] : [[key, value] as const]
+  })
+  return kept.length > 0 ? { ...bare, utm: Record.fromEntries(kept) } : bare
 }
 
 /** A head with only the first `keep` of the product's tags, and none when that is none. */
 const tags_kept = (head: TReplayHead, keep: number): TReplayHead => {
   const { tags, ...bare } = head
-  return Option.fromUndefinedOr(tags).pipe(
-    Option.map((had) => Object.entries(had).slice(0, keep)),
-    Option.filter((entries) => entries.length > 0),
-    Option.match({ onNone: () => bare, onSome: (kept) => ({ ...bare, tags: Object.fromEntries(kept) }) }),
-  )
+  const kept = Record.toEntries(tags ?? {}).slice(0, keep)
+  return kept.length > 0 ? { ...bare, tags: Record.fromEntries(kept) } : bare
 }
 
 /**
@@ -201,8 +193,8 @@ const tags_kept = (head: TReplayHead, keep: number): TReplayHead => {
  * the campaign tags, last first, then the product's tags, last first.
  */
 const LET_GO: ReadonlyArray<(head: TReplayHead) => TReplayHead> = [
-  ...DETAILS.map((detail) => (head: TReplayHead) => without(head, detail)),
-  ...UTM_KEYS.map((_, at) => (head: TReplayHead) => utm_kept(head, UTM_KEYS.length - 1 - at)),
+  ...Arr.map(DETAILS, (detail) => (head: TReplayHead) => without(head, detail)),
+  ...Arr.map(UTM_KEYS, (_, at) => (head: TReplayHead) => utm_kept(head, UTM_KEYS.length - 1 - at)),
   ...Array.from({ length: TAGS_MOST }, (_, at) => (head: TReplayHead) => tags_kept(head, TAGS_MOST - 1 - at)),
 ]
 
@@ -212,22 +204,9 @@ const LET_GO: ReadonlyArray<(head: TReplayHead) => TReplayHead> = [
  */
 const ascii_json = (value: TReplayHead): string =>
   // Past `~`: JSON has already escaped everything below a space.
-  // effect-allow(no-json): a guest's tab carries no Schema; Schema.fromJsonString would add 15.3 kB gzipped to record()'s 34.8 (measured with esbuild, as scripts/cost.mjs bundles it)
+  // @effect-diagnostics-next-line globalJson:off a guest's tab carries no Schema: fromJsonString adds 15.3 kB gzipped to record()
   JSON.stringify(value).replace(
     /[^ -~]/g,
+    // @effect-diagnostics-next-line preferEffectString:off a match is one character, so its code is always there
     (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`,
   )
-
-/** The tags of `utm` named in `keys`: none, nothing. */
-const utm_with = (utm: TUtm, keys: ReadonlyArray<(typeof UTM_KEYS)[number]>): TUtm | undefined => {
-  const none: TUtm = {}
-  const kept = keys.reduce(
-    (said, key): TUtm =>
-      Option.match(Option.fromUndefinedOr(utm[key]), {
-        onNone: () => said,
-        onSome: (value) => ({ ...said, ...Record.singleton(key, value) }),
-      }),
-    none,
-  )
-  return Object.keys(kept).length === 0 ? undefined : kept
-}

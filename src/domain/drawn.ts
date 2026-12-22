@@ -1,11 +1,9 @@
 /**
  * Did a replay draw? What each format's player can find wrong with what it
  * drew, named the same in every product, so one report and one alert serve
- * them all (v0.5.0).
+ * them all: a player that draws a white page throws nothing.
  *
- * In December 2026 every Keawloon replay played white for a day and nothing
- * said so: the player drew quietly, and no check looked at what it drew. Now
- * every player checks the page it drew (`page_problem`, and each format's own:
+ * Every player checks the page it drew (`page_problem`, and each format's own:
  * `drawn_problem` in `../player-dom`, `marks_drawn_problem` in
  * `../player-marks`, `log_problem` in `../player`), tells the product
  * (`tell_drawn`, `../health`), and the product keeps the report where its

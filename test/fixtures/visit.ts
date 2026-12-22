@@ -9,6 +9,8 @@
  * sends `~same` (`src/domain/trim.ts`). The race and its line are invented;
  * nothing in it is a real reader's.
  */
+import * as Str from 'effect/String'
+
 import { visit_log_of, type TVisitLog } from '../../src/player'
 import type { TLogChunk } from '../../src/domain/log'
 import { LOG_FORMAT } from '../../src/domain/shape'
@@ -46,10 +48,7 @@ const frame = (at: number, tag: string, path: string, instance: number, rest: ob
     path,
     instance,
     component:
-      path
-        .replaceAll(/\[[^\]]*\]/g, '')
-        .split('/')
-        .at(-1) ?? path,
+      Str.split(path.replaceAll(/\[[^\]]*\]/g, ''), '/').at(-1) ?? path,
     commands: [],
     events: [],
     ...rest,

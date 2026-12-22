@@ -21,14 +21,22 @@
  *   (`…)('effect-session-replay/…'`), which only a copy of the core would; what the
  *   product builds into a folder git ignores is the pin bundled, not a copy.
  */
+// @effect-diagnostics-next-line nodeBuiltinImport:off `scripts/release.mjs` hashes synchronously; `effect/crypto` digests only asynchronously
 import { createHash } from 'node:crypto'
+// @effect-diagnostics-next-line nodeBuiltinImport:off `scripts/release.mjs` walks synchronously, with no `FileSystem` to give it
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs'
+// @effect-diagnostics-next-line nodeBuiltinImport:off the same walk's paths
 import { dirname, join, relative } from 'node:path'
 
+import * as Arr from 'effect/Array'
+import * as Config from 'effect/Config'
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
+import * as Order from 'effect/Order'
 import * as Predicate from 'effect/Predicate'
+import * as Record from 'effect/Record'
 import * as Schema from 'effect/Schema'
+import * as Str from 'effect/String'
 
 /** The release's own list of its files and their hashes, written by `scripts/release.mjs`. */
 export const MANIFEST = 'MANIFEST.json'
@@ -50,9 +58,18 @@ const NOT_OURS: ReadonlyArray<string> = ['node_modules', 'dist', 'coverage', 'bu
 
 const CODE = /\.(?:[cm]?[jt]sx?)$/
 
-export class ErrorUntouched extends Schema.TaggedError<ErrorUntouched>()('ErrorUntouched', {
-  reason: Schema.String,
-}) {}
+/** The core's name, in a pin, a patch or a key that changes what is installed. */
+const CORE = 'effect-session-replay'
+
+/** A file of the product's, or of the installed core's, that could not be read or is not what it should be: `path`, and why. */
+export class ErrorUntouched extends Schema.TaggedError<ErrorUntouched, { readonly brand: unique symbol }>()(
+  'ErrorUntouched',
+  { path: Schema.String, reason: Schema.String },
+) {
+  override get message() {
+    return `${this.path}: ${this.reason}`
+  }
+}
 
 /** What the check is told: the product's package, and the commit a release's check pins. */
 export const UntouchedOptions = Schema.Struct({
@@ -67,10 +84,26 @@ const ManifestFile = Schema.Struct({
   version: Schema.String,
   files: Schema.Record(Schema.String, Schema.String),
 })
-const decode_manifest = Schema.decodeUnknownSync(Schema.fromJsonString(ManifestFile))
 
-/** A file's JSON, whatever it holds: what a package.json is read as, before each part of it is. */
-const decode_json = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown))
+/** What reading the product's files at `path` finds: what it throws is a failure that names the path. */
+const found = <A>(path: string, look: () => A) =>
+  Effect.try({ try: look, catch: (cause) => ErrorUntouched.make({ path, reason: String(cause) }) })
+
+const read = (path: string): string => readFileSync(path, 'utf8')
+
+/** A JSON file, decoded by `schema`: one that is not that is a failure that names it. */
+const read_as = <A>(schema: Schema.Codec<A, string>) => {
+  const decode = Schema.decodeEffect(schema)
+  return Effect.fnUntraced(function* (path: string) {
+    const text = yield* found(path, () => read(path))
+    return yield* Effect.mapError(decode(text), (error) => ErrorUntouched.make({ path, reason: String(error) }))
+  })
+}
+
+const read_manifest = read_as(Schema.fromJsonString(ManifestFile))
+
+/** A package.json, whatever it holds: each part of it is read after. */
+const read_package = read_as(Schema.fromJsonString(Schema.Unknown))
 
 /** The core's pin in a package.json, when its dependencies name the core with a string. */
 const decode_pin = Schema.decodeUnknownOption(
@@ -80,22 +113,22 @@ const decode_pin = Schema.decodeUnknownOption(
 /** A block of a package.json that names packages: its names. Anything else names none. */
 const decode_names = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Unknown))
 
-const read = (path: string): string => readFileSync(path, 'utf8')
-
 /** sha256 of a file's bytes, as `MANIFEST.json` says them. */
 export const hash_of = (path: string): string => createHash('sha256').update(readFileSync(path)).digest('hex')
+
+/** A path as `MANIFEST.json` and git write it, whatever the system's own separator. */
+const slashed = Str.replaceAll('\\', '/')
 
 /** Every file under `dir`, as paths relative to `root`, in order; `skip` names folders not walked. */
 export const files_under = (root: string, dir: string, skip: (name: string) => boolean = () => false): Array<string> => {
   const walk = (at: string): Array<string> =>
-    readdirSync(at)
-      .sort()
-      .flatMap((name) => {
-        const path = join(at, name)
-        if (!statSync(path).isDirectory()) return [relative(root, path).split('\\').join('/')]
-        return skip(name) ? [] : walk(path)
-      })
-  return existsSync(join(root, dir)) ? walk(join(root, dir)) : []
+    Arr.flatMap(Arr.sort(Order.String)(readdirSync(at)), (name) => {
+      const path = join(at, name)
+      if (!statSync(path).isDirectory()) return [slashed(relative(root, path))]
+      return skip(name) ? [] : walk(path)
+    })
+  const from = join(root, dir)
+  return existsSync(from) ? walk(from) : []
 }
 
 /** A folder a `.gitignore` names, as a path in the product's package: anchored to it, or any folder of that name. */
@@ -106,26 +139,24 @@ type TIgnoredFolder = typeof IgnoredFolder.Type
 const ignored_in = (dir: string, package_dir: string): Array<TIgnoredFolder> => {
   const file = join(dir, '.gitignore')
   if (!existsSync(file)) return []
-  const prefix = relative(dir, package_dir).split('\\').join('/')
-  return read(file)
-    .split('\n')
-    .flatMap((raw) => {
-      const line = raw.trim()
-      if (line === '' || line.startsWith('#') || line.startsWith('!') || !line.endsWith('/') || /[*?[\]]/.test(line))
-        return []
-      const body = line.replace(/^\/+|\/+$/g, '')
-      const anchored = line.startsWith('/') || body.includes('/')
-      if (!anchored || prefix === '') return [{ anchored, path: body }]
-      return body.startsWith(`${prefix}/`) ? [{ anchored, path: body.slice(prefix.length + 1) }] : []
-    })
+  const prefix = slashed(relative(dir, package_dir))
+  return Arr.flatMap(Str.split(read(file), '\n'), (raw) => {
+    const line = Str.trim(raw)
+    // A blank line, a comment, a `!`, a file or a pattern names no folder.
+    if (/^[#!]|[*?[\]]/.test(line) || !line.endsWith('/')) return []
+    const body = line.replace(/^\/+|\/+$/g, '')
+    const anchored = line.startsWith('/') || body.includes('/')
+    if (!anchored || prefix === '') return [{ anchored, path: body }]
+    return body.startsWith(`${prefix}/`) ? [{ anchored, path: body.slice(prefix.length + 1) }] : []
+  })
 }
 
 /**
  * What git ignores of a product's package, as its `.gitignore` files (the package's own and each up
- * to its repository's) name folders: what it builds, never its own code. Keawloon's guest scripts
- * are bundled into `public/v/`, the core's code in them, and that is the pin at work, not a fork
- * (2026-12-05). Only folder lines (`name/`, `/path/to/`) are read; a pattern with a wildcard or a
- * `!` is left alone, so a folder is skipped only when it is named.
+ * to its repository's) name folders: what it builds, never its own code. A guest script bundled into
+ * `public/v/`, the core's code in it, is the pin at work, not a fork. Only folder lines (`name/`,
+ * `/path/to/`) are read; a pattern with a wildcard or a `!` is left alone, so a folder is skipped
+ * only when it is named.
  */
 export const ignored_by_git = (package_dir: string): ((path: string) => boolean) => {
   const up = (dir: string): Array<TIgnoredFolder> => [
@@ -134,9 +165,7 @@ export const ignored_by_git = (package_dir: string): ((path: string) => boolean)
   ]
   const rules = up(package_dir)
   return (path) =>
-    rules.some((rule) =>
-      rule.anchored ? path.startsWith(`${rule.path}/`) : path.split('/').slice(0, -1).includes(rule.path),
-    )
+    Arr.some(rules, (rule) => (rule.anchored ? path.startsWith(`${rule.path}/`) : `/${path}`.includes(`/${rule.path}/`)))
 }
 
 /** The folder that holds the workspace: the nearest with `pnpm-workspace.yaml` or `.git`, else the package. */
@@ -151,123 +180,123 @@ const root_of = (package_dir: string): string => {
 }
 
 /** Keys of a package.json block that change what is installed: none may name the core. */
-const CHANNELS: ReadonlyArray<string> = ['overrides', 'resolutions', 'patchedDependencies', 'packageExtensions']
+const CHANNELS = ['overrides', 'resolutions', 'patchedDependencies', 'packageExtensions'] as const
 
 /** Does this block name the core: an object with a key that says `effect-session-replay`. */
 const names_core = <A>(block: A): boolean =>
-  Option.exists(decode_names(block), (names) => Object.keys(names).some((key) => key.includes('effect-session-replay')))
+  Option.exists(decode_names(block), (names) => Arr.some(Record.keys(names), Str.includes(CORE)))
 
 /** A field of a JSON value, whatever the value is: nothing of what is not an object. */
 const field = <A>(value: A, key: string) => (Predicate.isObject(value) ? value[key] : undefined)
 
 /** Each way into the core a package.json opens, by its key. */
-const channels_in = <A>(manifest: A): Array<string> => [
-  ...CHANNELS.filter((key) => names_core(field(manifest, key))),
-  ...CHANNELS.filter((key) => names_core(field(field(manifest, 'pnpm'), key))).map((key) => `pnpm.${key}`),
-]
-
-/** The top-level blocks of `pnpm-workspace.yaml` that name the core under a key that changes what is installed. */
-const yaml_channels = (text: string): Array<string> =>
-  text
-    .split('\n')
-    .reduce<readonly [string, Array<string>]>(
-      ([block, said], line) => {
-        const top = /^([A-Za-z][\w-]*):/.exec(line)
-        if (Predicate.isNotNull(top)) return [top[1] ?? '', said]
-        return CHANNELS.includes(block) && line.includes('effect-session-replay') && !said.includes(block)
-          ? [block, [...said, block]]
-          : [block, said]
-      },
-      ['', []],
-    )[1]
-
-/** What is wrong, one line each: none when the product holds the release as it was made. */
-export const untouched_problems = (options: TUntouched): Array<string> => {
-  const package_dir = options.package_dir
-  const root = root_of(package_dir)
-  const candidate = options.candidate ?? process.env['EFFECT_SESSION_REPLAY_CANDIDATE']
-  const own = decode_json(read(join(package_dir, 'package.json')))
-
-  // The pin.
-  const pin = Option.map(decode_pin(own), (said) => said.dependencies['effect-session-replay'])
-  const tagged = Option.flatMap(pin, (said) => Option.fromNullOr(PIN.exec(said)))
-  const as_candidate = Option.flatMap(pin, (said) => Option.fromNullOr(CANDIDATE.exec(said)))
-  const version = Option.flatMap(tagged, (match) => Option.fromUndefinedOr(match[1]))
-  const pinned = Option.isSome(tagged) || Option.exists(as_candidate, (match) => match[1] === candidate)
-  const pin_problems = pinned
-    ? []
-    : [
-        `the pin is ${Option.match(pin, { onNone: () => 'missing', onSome: (said) => `"${said}"` })}: a product pins a release, "github:turbotobias/effect-session-replay#v<x.y.z>"`,
-      ]
-
-  // No other way in.
-  const manifests = [join(package_dir, 'package.json'), join(root, 'package.json')].filter(
-    (path, i, all) => all.indexOf(path) === i && existsSync(path),
-  )
-  const channel_problems = manifests.flatMap((path) =>
-    channels_in(decode_json(read(path))).map(
-      (channel) =>
-        `${relative(root, path) || 'package.json'} changes the core through "${channel}": a product changes the core only through its seams`,
-    ),
-  )
-  const workspace = join(root, 'pnpm-workspace.yaml')
-  const workspace_problems = existsSync(workspace)
-    ? yaml_channels(read(workspace)).map(
-        (channel) => `pnpm-workspace.yaml changes the core through "${channel}": a product changes the core only through its seams`,
-      )
-    : []
-  const patch_problems = files_under(root, 'patches')
-    .filter((path) => path.includes('effect-session-replay'))
-    .map((patch) => `${patch} patches the core: a fix goes into the core, then the product moves its pin`)
-
-  // The installed copy.
-  const installed_problems = ((): Array<string> => {
-    const installed = join(package_dir, 'node_modules', 'effect-session-replay')
-    if (!existsSync(installed)) return ['effect-session-replay is not installed: run the install']
-    const at = realpathSync(installed)
-    if (!existsSync(join(at, MANIFEST)))
-      return [`the installed core has no ${MANIFEST}: it is older than v0.1.1, or not a release`]
-    const manifest = decode_manifest(read(join(at, MANIFEST)))
-    const listed = Object.keys(manifest.files)
-    return [
-      ...Option.match(version, {
-        onNone: () => [],
-        onSome: (pinned) =>
-          manifest.version === pinned ? [] : [`the pin says v${pinned}, the installed core is v${manifest.version}: run the install`],
-      }),
-      ...Object.entries(manifest.files).flatMap(([path, hash]) =>
-        !existsSync(join(at, path))
-          ? [`the installed core lost ${path}`]
-          : hash_of(join(at, path)) !== hash
-            ? [`the installed core's ${path} was edited`]
-            : [],
-      ),
-      ...MANIFEST_ROOTS.flatMap((dir) => files_under(at, dir))
-        .filter((path) => !listed.includes(path))
-        .map((path) => `the installed core has ${path}, which its release does not`),
-    ]
-  })()
-
-  // No fork: in the product's own code, not in what it builds (what git ignores).
-  const built = ignored_by_git(package_dir)
-  const fork_problems = files_under(package_dir, '.', (name) => NOT_OURS.includes(name) || name.startsWith('.'))
-    .filter((path) => CODE.test(path) && !built(path) && FORK.test(read(join(package_dir, path))))
-    .map((path) => `${path} declares a service of the core's: a copy of the core is a fork; use the pin and its seams`)
-
-  return [
-    ...pin_problems,
-    ...channel_problems,
-    ...workspace_problems,
-    ...patch_problems,
-    ...installed_problems,
-    ...fork_problems,
-  ]
+const channels_in = <A>(manifest: A): ReadonlyArray<string> => {
+  const naming = <B>(blocks: B) => Arr.filter(CHANNELS, (key) => names_core(field(blocks, key)))
+  return [...naming(manifest), ...Arr.map(naming(field(manifest, 'pnpm')), (key) => `pnpm.${key}`)]
 }
 
-/** The same, as an Effect: a file that cannot be read is a failure, not a pass. */
-export const untouched = Effect.fn('conformance.untouched')(function* (options: TUntouched) {
-  return yield* Effect.try({
-    try: () => untouched_problems(options),
-    catch: (cause) => new ErrorUntouched({ reason: String(cause) }),
+/** The top-level blocks of `pnpm-workspace.yaml` that name the core under a key that changes what is installed. */
+const yaml_channels = (text: string): ReadonlyArray<string> => {
+  const blocks = Str.split(text, /^(?=[A-Za-z][\w-]*:)/m)
+  const naming = Arr.filter(blocks, Str.includes(CORE))
+  return Arr.dedupe(Arr.flatMap(naming, (block) => Arr.filter(CHANNELS, (key) => block.startsWith(`${key}:`))))
+}
+
+/** What `file` does when it changes the core through one of `CHANNELS`. */
+const channel_problem = (file: string) => (channel: string) =>
+  `${file} changes the core through "${channel}": a product changes the core only through its seams`
+
+/** What is wrong with the installed copy, when the pin says `version` (none for a candidate's commit). */
+const installed_problems = Effect.fnUntraced(function* (package_dir: string, version: Option.Option<string>) {
+  const installed = join(package_dir, 'node_modules', CORE)
+  if (!existsSync(installed)) return ['effect-session-replay is not installed: run the install']
+  const at = yield* found(installed, () => realpathSync(installed))
+  const listing = join(at, MANIFEST)
+  if (!existsSync(listing)) return [`the installed core has no ${MANIFEST}: it is older than v0.1.1, or not a release`]
+  const manifest = yield* read_manifest(listing)
+  const moved = Option.match(version, {
+    onNone: () => [],
+    onSome: (pinned) =>
+      manifest.version === pinned
+        ? []
+        : [`the pin says v${pinned}, the installed core is v${manifest.version}: run the install`],
   })
+  const changed = yield* found(at, () =>
+    Arr.flatMap(Record.toEntries(manifest.files), ([path, hash]) => {
+      const file = join(at, path)
+      if (!existsSync(file)) return [`the installed core lost ${path}`]
+      return hash_of(file) === hash ? [] : [`the installed core's ${path} was edited`]
+    }),
+  )
+  const held = yield* found(at, () => Arr.flatMap(MANIFEST_ROOTS, (dir) => files_under(at, dir)))
+  const added = Arr.filter(held, (path) => !Record.has(manifest.files, path))
+  return [
+    ...moved,
+    ...changed,
+    ...Arr.map(added, (path) => `the installed core has ${path}, which its release does not`),
+  ]
+})
+
+/** What is wrong, one line each: none when the product holds the release as it was made. */
+const problems = Effect.fnUntraced(function* ({ package_dir, candidate }: TUntouched) {
+  const root = root_of(package_dir)
+  const own = join(package_dir, 'package.json')
+  const manifest = yield* read_package(own)
+
+  // The pin.
+  const from_env = yield* Config.option(Config.String('EFFECT_SESSION_REPLAY_CANDIDATE')).pipe(Effect.orDie)
+  const allowed = Option.orElse(Option.fromUndefinedOr(candidate), () => from_env)
+  const pin = Option.map(decode_pin(manifest), (said) => said.dependencies[CORE])
+  const version = Option.flatMap(pin, (said) => Arr.get(PIN.exec(said) ?? [], 1))
+  const commit = Option.flatMap(pin, (said) => Arr.get(CANDIDATE.exec(said) ?? [], 1))
+  const pinned = Option.isSome(version) || Option.exists(commit, (said) => Option.contains(allowed, said))
+  const held = Option.match(pin, { onNone: () => 'missing', onSome: (said) => `"${said}"` })
+
+  // No other way in.
+  const manifests = Arr.filter(Arr.dedupe([own, join(root, 'package.json')]), (path) => existsSync(path))
+  const channels = yield* Effect.forEach(
+    manifests,
+    (path) => Effect.map(read_package(path), (said) => Arr.map(channels_in(said), channel_problem(relative(root, path)))),
+    { concurrency: 1 },
+  )
+  const workspace = join(root, 'pnpm-workspace.yaml')
+  const settings = yield* found(workspace, () => (existsSync(workspace) ? yaml_channels(read(workspace)) : []))
+  const patches = yield* found(join(root, 'patches'), () => files_under(root, 'patches'))
+
+  const installed = yield* installed_problems(package_dir, version)
+
+  // No fork: in the product's own code, not in what it builds (what git ignores).
+  const forks = yield* found(package_dir, () => {
+    const built = ignored_by_git(package_dir)
+    const files = files_under(package_dir, '.', (name) => Arr.contains(NOT_OURS, name) || name.startsWith('.'))
+    return Arr.filter(files, (path) => CODE.test(path) && !built(path) && FORK.test(read(join(package_dir, path))))
+  })
+
+  return [
+    ...(pinned
+      ? []
+      : [`the pin is ${held}: a product pins a release, "github:turbotobias/effect-session-replay#v<x.y.z>"`]),
+    ...Arr.flatten(channels),
+    ...Arr.map(settings, channel_problem('pnpm-workspace.yaml')),
+    ...Arr.map(
+      Arr.filter(patches, Str.includes(CORE)),
+      (patch) => `${patch} patches the core: a fix goes into the core, then the product moves its pin`,
+    ),
+    ...installed,
+    ...Arr.map(
+      forks,
+      (path) => `${path} declares a service of the core's: a copy of the core is a fork; use the pin and its seams`,
+    ),
+  ]
+})
+
+/** The same as {@link untouched}, at once: what cannot be read is thrown. */
+export const untouched_problems = (options: TUntouched): Array<string> =>
+  // effect-allow(no-run): the edge: a caller with no Effect asks here, and every read of it is synchronous
+  Effect.runSync(problems(options))
+
+/** What is wrong, one line each; a file that cannot be read is a failure, not a pass. */
+export const untouched = Effect.fn('replay.conformance.untouched')(function* (options: TUntouched) {
+  yield* Effect.annotateCurrentSpan({ package_dir: options.package_dir })
+  return yield* problems(options)
 })
