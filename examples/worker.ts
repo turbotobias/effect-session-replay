@@ -4,7 +4,7 @@
  */
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
-import { HttpRouter, HttpServerRequest, type HttpServerResponse } from 'effect/http'
+import { HttpRouter, HttpServerRequest } from 'effect/http'
 import { ReplayForbidden, ReplayWatcher } from 'effect-session-replay/api'
 import { ReplayGate, ReplayStorage, type TReplayBucket } from 'effect-session-replay/seams'
 import {
@@ -25,7 +25,7 @@ const signed_in = (key: string) =>
     ReplayWatcher.of((endpoint) =>
       Effect.gen(function* () {
         const request = yield* HttpServerRequest.HttpServerRequest
-        if (request.headers['x-console-key'] !== key) return yield* Effect.fail(new ReplayForbidden())
+        if (request.headers['x-console-key'] !== key) return yield* ReplayForbidden.make()
         return yield* endpoint
       }),
     ),
@@ -38,16 +38,15 @@ export const replay_door = (bucket: TReplayBucket, console_key: string) => {
     ReplayGate.layer({ cookie: 'shop_replay', admits: () => Effect.succeed(true) }),
     signed_in(console_key),
   )
-  const served = <E, R>(route: Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>) => route.pipe(Effect.provide(seams))
   return HttpRouter.toWebHandler(
     HttpRouter.addAll([
-      HttpRouter.route('POST', '/api/replay/:id/forget', served(forget_route)),
-      HttpRouter.route('POST', '/api/replay/:id/:seq([0-9]+)', served(chunk_route)),
-      HttpRouter.route('GET', '/api/admin/replays', served(list_route)),
-      HttpRouter.route('GET', '/api/admin/replays/:name', served(open_route)),
-      HttpRouter.route('GET', '/api/admin/replays/:name/:seq([0-9]+)', served(watch_chunk_route)),
-      HttpRouter.route('POST', '/api/admin/replays/:name/drawn', served(drawn_route)),
-      HttpRouter.route('POST', '/api/admin/replays/:name/forget', served(watch_forget_route)),
-    ]),
+      HttpRouter.route('POST', '/api/replay/:id/forget', forget_route),
+      HttpRouter.route('POST', '/api/replay/:id/:seq([0-9]+)', chunk_route),
+      HttpRouter.route('GET', '/api/admin/replays', list_route),
+      HttpRouter.route('GET', '/api/admin/replays/:name', open_route),
+      HttpRouter.route('GET', '/api/admin/replays/:name/:seq([0-9]+)', watch_chunk_route),
+      HttpRouter.route('POST', '/api/admin/replays/:name/drawn', drawn_route),
+      HttpRouter.route('POST', '/api/admin/replays/:name/forget', watch_forget_route),
+    ]).pipe(HttpRouter.provideRequest(seams)),
   )
 }

@@ -12,30 +12,58 @@
  * `broken` and `instead` are the drill: a deliberately broken drawing, to prove a page reaches a
  * person (`probe.mjs --break`).
  */
+import * as Arr from 'effect/Array'
+import * as Effect from 'effect/Effect'
+import * as ManagedRuntime from 'effect/ManagedRuntime'
 import * as Option from 'effect/Option'
+import * as Order from 'effect/Order'
 import * as Schema from 'effect/Schema'
+import { FetchHttpClient, HttpClient } from 'effect/http'
 
-import { LogChunkJson, type TLogChunk } from '../../src/domain/log'
+import { LogChunkJson } from '../../src/domain/log'
 import { drawn_or_problem, log_problem, moments_of, parts_of, stage_at, state_at, story_of_log, visit_log_of } from '../../src/player'
-import { censor_rules, censorer, dom_player, drawn_problem, events_in, story_of_dom } from '../../src/player-dom'
-import { frame_at, marks_drawn_problem, marks_visit_of, stage_of, story_of_marks } from '../../src/player-marks'
-import type { TStoryMoment } from '../../src/story'
+import { censor_rules, censorer, dom_player, drawn_problem, events_in, story_of_dom, type TDomEvent } from '../../src/player-dom'
+import { frame_at, marks_drawn_problem, marks_visit_of, stage_of, story_of_marks, type TMarksStage } from '../../src/player-marks'
 
 /** What the probe hears from one format's player: each moment or page, and what was wrong. */
-export type TProbeHeard = ReadonlyArray<{ readonly at: string; readonly problem: string | null }>
+type TProbeHeard = { readonly at: string; readonly problem: string | null }
+type TTexts = ReadonlyArray<string>
+type TFormat = 'dom' | 'marks' | 'log'
 
-const probe_dom = (texts: ReadonlyArray<string>, broken: boolean): TProbeHeard => {
-  const events = texts.flatMap((text) => events_in(text)).toSorted((a, b) => a.timestamp - b.timestamp)
-  const given = events.map(censorer())
-  const first = given[0]?.timestamp ?? 0
-  const pictured = given.find((event) => event.type === 2)
-  if (pictured === undefined) return [{ at: 'the visit', problem: drawn_problem(null, given) ?? null }]
-  const last = given.at(-1)?.timestamp ?? first
-  const moments = [...new Set([pictured.timestamp - first + 1, Math.round((last - first) / 2) + 1, last - first + 1])]
+/** How long a page of the product may take to load in the marks player's frame. */
+const LOAD = '15 seconds'
+
+/** A DOM visit's events, chunk after chunk, in time's order. */
+const dom_events = (texts: TTexts) =>
+  Arr.sortWith(
+    Arr.flatMap(texts, (text) => events_in(text)),
+    ({ timestamp }: TDomEvent) => timestamp,
+    Order.Number,
+  )
+
+/** A marks visit's chunks, each as its JSON reads. */
+const marks_visit = Effect.fn('probe.marks.visit')(function* (texts: TTexts) {
+  const chunks = yield* Effect.forEach(texts, (text) => read_json(text), { concurrency: 1 })
+  return marks_visit_of(chunks)
+})
+const read_json = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown))
+
+/** A log's chunks, the ones that read. */
+const log_chunks = (texts: TTexts) => Arr.getSomes(Arr.map(texts, (text) => read_chunk(text)))
+const read_chunk = Schema.decodeUnknownOption(LogChunkJson)
+
+const probe_dom = (texts: TTexts, broken: boolean): ReadonlyArray<TProbeHeard> => {
+  const given = Arr.map(dom_events(texts), censorer())
+  const pictured = Arr.findFirst(given, (event) => event.type === 2)
+  if (!Arr.isReadonlyArrayNonEmpty(given) || Option.isNone(pictured))
+    return [{ at: 'the visit', problem: drawn_problem(null, given) ?? null }]
+  const first = Arr.headNonEmpty(given).timestamp
+  const length = Arr.lastNonEmpty(given).timestamp - first
+  const moments = Arr.dedupe([pictured.value.timestamp - first + 1, Math.round(length / 2) + 1, length + 1])
   const root = document.createElement('div')
   document.body.append(root)
   const replayer = dom_player(given, { root, rules: [...censor_rules()] })
-  const heard = moments.map((at) => {
+  const heard = Arr.map(moments, (at) => {
     replayer.pause(at)
     const drawn = replayer.iframe.contentDocument
     // The drill: a player that drew a white page where the visit had one, as Keawloon's did for a day.
@@ -48,65 +76,89 @@ const probe_dom = (texts: ReadonlyArray<string>, broken: boolean): TProbeHeard =
   return heard
 }
 
-const probe_marks = async (texts: ReadonlyArray<string>, instead: string | null): Promise<TProbeHeard> => {
-  const visit = marks_visit_of(texts.map((text) => JSON.parse(text)))
-  const stage = stage_of(visit.events)
-  const heard: Array<{ readonly at: string; readonly problem: string | null }> = []
+/** One page of the visit in a frame its size, taken off the page again whatever happens. */
+const framed = (path: string, size: { readonly w: number; readonly h: number }) =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      const frame = document.createElement('iframe')
+      frame.setAttribute('sandbox', 'allow-same-origin')
+      frame.style.width = `${size.w}px`
+      frame.style.height = `${size.h}px`
+      frame.src = path
+      return frame
+    }),
+    (frame) => Effect.sync(() => frame.remove()),
+  ).pipe(
+    Effect.tap((frame) =>
+      Effect.callback<void>((resume) => {
+        frame.addEventListener('load', () => resume(Effect.void), { once: true })
+        document.body.append(frame)
+        // A page that never loads is not a failure here: the check says what the frame then shows.
+      }).pipe(Effect.timeoutOption(LOAD)),
+    ),
+  )
+
+/** The marks over one page of the visit, and what is wrong with them. */
+const marked = Effect.fn('probe.marks.page')(function* (
+  stage: TMarksStage,
+  page: TMarksStage['pages']['events'][number],
+  instead: string | null,
+) {
+  const path = instead ?? page.path
+  const frame = yield* framed(path, page)
+  const { status } = yield* HttpClient.head(new URL(path, location.href).href)
+  const { view, pointer } = frame_at(stage, page.t, stage.duration)
+  const outside =
+    view !== undefined && pointer !== undefined && (pointer.x < 0 || pointer.y < 0 || pointer.x > view.w || pointer.y > view.h)
+  return { at: page.path, problem: marks_drawn_problem(stage, frame.contentDocument, status) ?? (outside ? 'unplaced' : null) }
+}, Effect.scoped)
+
+const probe_marks = Effect.fn('probe.marks')(function* (texts: TTexts, instead: string | null) {
+  const stage = stage_of((yield* marks_visit(texts)).events)
   if (stage.pages.events.length === 0) return [{ at: 'the visit', problem: marks_drawn_problem(stage, null) ?? null }]
-  for (const page of stage.pages.events) {
-    const path = instead ?? page.path
-    const frame = document.createElement('iframe')
-    frame.setAttribute('sandbox', 'allow-same-origin')
-    frame.style.width = `${page.w}px`
-    frame.style.height = `${page.h}px`
-    const loaded = new Promise((resolve) => frame.addEventListener('load', resolve, { once: true }))
-    frame.src = path
-    document.body.append(frame)
-    await Promise.race([loaded, new Promise((resolve) => setTimeout(resolve, 15_000))])
-    const status = (await fetch(path, { method: 'HEAD' })).status
-    const at = frame_at(stage, page.t, stage.duration)
-    const outside =
-      at.view !== undefined && at.pointer !== undefined && (at.pointer.x < 0 || at.pointer.y < 0 || at.pointer.x > at.view.w || at.pointer.y > at.view.h)
-    heard.push({ at: page.path, problem: marks_drawn_problem(stage, frame.contentDocument, status) ?? (outside ? 'unplaced' : null) })
-    frame.remove()
-  }
-  return heard
-}
+  return yield* Effect.forEach(stage.pages.events, (page) => marked(stage, page, instead), { concurrency: 1 })
+})
 
-const decode_chunk = Schema.decodeUnknownOption(LogChunkJson)
-
-const probe_log = (texts: ReadonlyArray<string>, broken: boolean): TProbeHeard => {
-  const chunks = texts.flatMap((text): ReadonlyArray<TLogChunk> => {
-    const decoded = decode_chunk(text)
-    if (Option.isNone(decoded)) return []
-    return [broken ? { ...decoded.value, frames: [], side: [] } : decoded.value]
-  })
+const probe_log = (texts: TTexts, broken: boolean): ReadonlyArray<TProbeHeard> => {
+  const chunks = Arr.map(log_chunks(texts), (chunk) => (broken ? { ...chunk, frames: [], side: [] } : chunk))
   const log = visit_log_of(chunks)
   const problem = log_problem({ chunks: texts.length, read: chunks.length, log })
   const drawn = drawn_or_problem(() =>
-    moments_of(log).map((moment) => ({
-      parts: parts_of(log).filter((part) => state_at(log, part.path, moment.at)?.mounted === true).length,
+    Arr.map(moments_of(log), (moment) => ({
+      parts: Arr.filter(parts_of(log), (part) => state_at(log, part.path, moment.at)?.mounted === true).length,
       path: stage_at(log, moment.at).path,
     })),
   )
   return [{ at: `${chunks.length} of ${texts.length} chunks`, problem: problem ?? ('problem' in drawn ? drawn.problem : null) }]
 }
 
+/** The visit's story, by its format's own player. */
+const story_of = (format: TFormat, texts: TTexts) => {
+  switch (format) {
+    case 'dom':
+      return Effect.sync(() => story_of_dom(dom_events(texts)))
+    case 'marks':
+      return Effect.map(marks_visit(texts), (visit) => story_of_marks(visit.events))
+    case 'log':
+      return Effect.sync(() => story_of_log(visit_log_of(log_chunks(texts))))
+  }
+}
+
 /**
  * The visit's story (v0.4.0) as its format's player reads it back: each mark's kind, and a request's
  * path and status. Only what the probe itself did is asked about: its taps and its own missing page.
  */
-const probe_story = (
-  format: 'dom' | 'marks' | 'log',
-  texts: ReadonlyArray<string>,
-): ReadonlyArray<{ readonly k: string; readonly path?: string; readonly status?: number }> => {
-  const moments: ReadonlyArray<TStoryMoment> =
-    format === 'dom'
-      ? story_of_dom(texts.flatMap((text) => events_in(text)).toSorted((a, b) => a.timestamp - b.timestamp))
-      : format === 'marks'
-        ? story_of_marks(marks_visit_of(texts.map((text) => JSON.parse(text))).events)
-        : story_of_log(visit_log_of(texts.flatMap((text) => Option.toArray(decode_chunk(text)))))
-  return moments.map(({ mark }) => (mark.k === 'request' ? { k: mark.k, path: mark.path, status: mark.status } : { k: mark.k }))
-}
+const probe_story = (format: TFormat, texts: TTexts) =>
+  Effect.map(story_of(format, texts), (moments) =>
+    Arr.map(moments, ({ mark }) => (mark.k === 'request' ? { k: mark.k, path: mark.path, status: mark.status } : { k: mark.k })),
+  )
 
-Object.assign(globalThis, { probe_dom, probe_marks, probe_log, probe_story })
+const page = ManagedRuntime.make(FetchHttpClient.layer)
+
+/** What `probe.mjs` calls. */
+Object.assign(globalThis, {
+  probe_dom,
+  probe_marks: (texts: TTexts, instead: string | null) => page.runPromise(probe_marks(texts, instead)),
+  probe_log,
+  probe_story: (format: TFormat, texts: TTexts) => page.runPromise(probe_story(format, texts)),
+})

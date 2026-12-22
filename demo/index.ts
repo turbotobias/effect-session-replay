@@ -2,6 +2,9 @@
  * The demo: the app on the left, its replay on the right as it happens. The recorder, the server
  * (`server.ts`) and the viewer are the library's own; all three run in this page.
  */
+import * as Effect from 'effect/Effect'
+import * as Schema from 'effect/Schema'
+
 import { viewer } from '../src/viewer'
 import { demo_server, type TDemoPage } from './server'
 
@@ -18,16 +21,24 @@ window.addEventListener('error', (event) => failed(event.error ?? event.message)
 window.addEventListener('unhandledrejection', (event) => failed(event.reason))
 $('#again').addEventListener('click', () => location.reload())
 
+class ErrorForget extends Schema.TaggedError<ErrorForget, { readonly brand: unique symbol }>()('ErrorForget', { cause: Schema.Defect() }) {}
+const asked = <A>(ask: () => Promise<A>) => Effect.tryPromise({ try: ask, catch: (cause) => ErrorForget.make({ cause }) })
+
 /** The service worker that was the server before, and what it kept: gone from a browser that had them. */
-const forget = async () => {
-  for (const one of await navigator.serviceWorker.getRegistrations()) if (new URL(one.scope).pathname === `${base}/`) await one.unregister()
-  await caches.delete('effect-session-replay-demo')
-}
-if ('serviceWorker' in navigator) forget().catch(() => undefined)
+const forget = Effect.gen(function* () {
+  const workers = yield* asked(() => navigator.serviceWorker.getRegistrations())
+  yield* Effect.forEach(
+    workers,
+    (one) => (new URL(one.scope).pathname === `${base}/` ? asked(() => one.unregister()) : Effect.void),
+    { concurrency: 'unbounded' },
+  )
+  yield* asked(() => caches.delete('effect-session-replay-demo'))
+})
+if ('serviceWorker' in navigator) Effect.runFork(forget.pipe(Effect.tapError(Effect.logWarning), Effect.ignore))
 
 /** Every load is a visit of its own: the tab may not go on with the one before. */
 try {
-  for (const key of Object.keys(sessionStorage)) sessionStorage.removeItem(key)
+  sessionStorage.clear()
 } catch {
   // A browser that refuses storage has no visit to go on with.
 }

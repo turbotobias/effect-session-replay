@@ -4,46 +4,19 @@
  * over the network, so it needs no service worker (an embedded browser or a private window may have
  * none) and answers at once. Nothing leaves the browser, and every load starts empty.
  */
-import { handler } from '../src/handler'
-import type { TReplayBucket } from '../src/seams'
+import { handler, memory_bucket } from '../src/handler'
 
 /** Ask the demo's server, as `fetch` asks a real one. */
 export type TAsk = (input: string, init?: RequestInit) => Promise<Response>
 /** The page that holds the server, as the app in its frame sees it. */
 export type TDemoPage = Window & { demo_server?: TAsk }
 
-type TKept = { readonly body: ArrayBuffer; readonly meta: Record<string, string> | undefined }
-
-/** A bucket shaped as R2's binding is. */
-const in_memory = (): TReplayBucket => {
-  const kept = new Map<string, TKept>()
-  return {
-    put: async (key, body, options) => {
-      kept.set(key, { body: await new Response(body).arrayBuffer(), meta: options?.customMetadata })
-    },
-    get: async (key) => {
-      const found = kept.get(key)
-      return found === undefined ? null : { arrayBuffer: async () => found.body.slice(0) }
-    },
-    list: async ({ prefix, limit = 1000, cursor, include }) => {
-      const keys = [...kept.keys()].filter((key) => key.startsWith(prefix)).sort()
-      const from = cursor === undefined ? 0 : Number(cursor)
-      const truncated = from + limit < keys.length
-      const objects = keys.slice(from, from + limit).map((key) => ({
-        key,
-        customMetadata: include?.includes('customMetadata') ? kept.get(key)?.meta : undefined,
-      }))
-      return { objects, truncated, ...(truncated ? { cursor: String(from + limit) } : {}) }
-    },
-    delete: async (keys) => {
-      for (const key of typeof keys === 'string' ? [keys] : keys) kept.delete(key)
-    },
-  }
-}
+/** How many keys one page of the bucket's list holds, as R2's does. */
+const PAGE = 1000
 
 /** A server for this load of the page, at `endpoint`. */
 export const demo_server = (endpoint: `/${string}`): TAsk => {
-  const replay = handler({ bucket: in_memory(), endpoint, watch: () => true })
-  return async (input, init) =>
-    (await replay(new Request(new URL(input, location.href), init))) ?? new Response('Not found', { status: 404 })
+  const replay = handler({ bucket: memory_bucket(PAGE), endpoint, watch: () => true })
+  return (input, init) =>
+    replay(new Request(new URL(input, location.href), init)).then((answer) => answer ?? new Response('Not found', { status: 404 }))
 }

@@ -5,7 +5,11 @@
  * replay reaches it. `?film=white` is the drill instead (`probe.mjs --break`): the player draws
  * white, and the core's `drawn_problem` says so.
  */
+import * as Arr from 'effect/Array'
 import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
+import * as Predicate from 'effect/Predicate'
+import * as Schema from 'effect/Schema'
 
 import { STORY_TAG } from '../../src/domain/dom'
 import { drawn_path, tell_drawn } from '../../src/health'
@@ -65,17 +69,22 @@ const said = (mark: TStoryMark): string => {
   }
 }
 
-/** Put a mark on the story; the same words again count up on the one already there. */
+/** The same words again: the one already there counts up. */
+const again = (there: HTMLElement) => {
+  const times = Number(there.dataset['times'] ?? '1') + 1
+  there.dataset['times'] = String(times)
+  there.querySelector('b')?.replaceChildren(`×${times}`)
+  there.animate([{ transform: 'scale(1.12)' }, { transform: 'scale(1)' }], { duration: 220, easing: 'cubic-bezier(.2,.8,.2,1)' })
+}
+
+/** Put a mark on the story, or count it on the one that says the same. */
 const chip = (mark: TStoryMark, problem: boolean) => {
   const words = said(mark)
-  const there = [...story.children].find((child) => child instanceof HTMLElement && child.dataset['words'] === words)
-  if (there instanceof HTMLElement) {
-    const times = Number(there.dataset['times'] ?? '1') + 1
-    there.dataset['times'] = String(times)
-    there.querySelector('b')?.replaceChildren(`×${times}`)
-    there.animate([{ transform: 'scale(1.12)' }, { transform: 'scale(1)' }], { duration: 220, easing: 'cubic-bezier(.2,.8,.2,1)' })
-    return
-  }
+  const there = Arr.findFirst(
+    story.children,
+    (child): child is HTMLElement => child instanceof HTMLElement && child.dataset['words'] === words,
+  )
+  if (Option.isSome(there)) return again(there.value)
   const made = document.createElement('span')
   made.className = problem ? 'chip bad' : 'chip'
   made.dataset['words'] = words
@@ -84,22 +93,24 @@ const chip = (mark: TStoryMark, problem: boolean) => {
   if (mark.k === 'rage') document.body.classList.add('broke')
 }
 
+/** An event of the replay that carries a story mark. */
+const is_marked = Schema.is(
+  Schema.Struct({ type: Schema.Literal(5), timestamp: Schema.Finite, data: Schema.Struct({ tag: Schema.Literal(STORY_TAG) }) }),
+)
+
 /** The replay reached a story mark: put it on the story. */
 const cast = (event: unknown) => {
-  if (typeof event !== 'object' || event === null || Reflect.get(event, 'type') !== 5) return
-  const data: unknown = Reflect.get(event, 'data')
-  if (typeof data !== 'object' || data === null || Reflect.get(data, 'tag') !== STORY_TAG) return
-  const timestamp: unknown = Reflect.get(event, 'timestamp')
-  if (typeof timestamp !== 'number') return
-  for (const moment of story_of_dom([{ type: 5, timestamp, data }])) chip(moment.mark, moment.problem)
+  if (!is_marked(event)) return
+  for (const moment of story_of_dom([event])) chip(moment.mark, moment.problem)
 }
+
+/** What the visit's page says to this one: a chunk, as text. */
+const is_chunk = Schema.is(Schema.Struct({ film: Schema.String }))
 
 /** What the visit sent: into the player, which starts on the first picture. */
 addEventListener('message', (message: MessageEvent<unknown>) => {
-  if (message.origin !== location.origin || typeof message.data !== 'object' || message.data === null) return
-  const text: unknown = Reflect.get(message.data, 'film')
-  if (typeof text !== 'string') return
-  const events = events_in(text).map(censor)
+  if (message.origin !== location.origin || !is_chunk(message.data)) return
+  const events = Arr.map(events_in(message.data.film), censor)
   given.push(...events)
   if (replayer === null) {
     if (events[0] === undefined) return
@@ -107,6 +118,7 @@ addEventListener('message', (message: MessageEvent<unknown>) => {
     replayer.on('cast', cast)
     // From now, not from the first event: the recorder holds a visit until a person's input proves it, so
     // its first event can be seconds old when it arrives, and the replay would trail by that much.
+    // @effect-diagnostics-next-line globalDate:off the page's own clock, by which the recorder stamped the events
     replayer.live(Date.now() - LAG_MS)
   }
   for (const event of events) replayer.add(event)
@@ -139,7 +151,7 @@ const white = () => {
   const drawn = replayer?.iframe.contentDocument ?? null
   drawn?.body?.replaceChildren()
   const named = drawn_problem(drawn, given)
-  if (named === undefined) return
+  if (Predicate.isUndefined(named)) return
   problem.querySelector('.named')?.replaceChildren(`drawn_problem → '${named}'`)
   // Told as a product's console tells it: the report to the watch wire, which the film's server takes.
   const told = Effect.runSync(tell_drawn(drawn_path('/admin', 'film'), { player: 'film', problem: named }))

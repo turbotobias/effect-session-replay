@@ -209,6 +209,8 @@
     "test",
     "examples",
     "scripts/**/*.ts",
-    "*.ts"
+    "*.ts",
+    "demo/**/*.ts",
+    "bench/**/*.ts"
   ]
 }

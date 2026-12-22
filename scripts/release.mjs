@@ -6,7 +6,7 @@
  *
  * 1. refuses unless the core is on `main`, clean, level with origin, and CHANGES.md has a
  *    `## v<x.y.z>` section above every older one;
- * 2. sets package.json's version, writes MANIFEST.json (the hash of every file a product runs:
+ * 2. sets package.json's version and the pin in every guide, writes MANIFEST.json (the hash of every file a product runs:
  *    what `effect-session-replay/untouched` compares an installed copy with) and commits them as the
  *    release's commit;
  * 3. the core's own types and tests;
@@ -35,6 +35,8 @@ import { files_under, hash_of, MANIFEST, MANIFEST_ROOTS } from '../src/conforman
 const CORE = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const SCRATCH = join(CORE, '.release')
 const CANDIDATE_BRANCH = 'release-candidate'
+/** The guides that name the tag to install: `test/readme.test.ts` holds each to this version. */
+const PINNED = ['README.md', 'docs/setup.md', 'docs/effect.md']
 
 const args = process.argv.slice(2)
 const value_of = (flag) => {
@@ -90,6 +92,10 @@ const pkg_path = join(CORE, 'package.json')
 const pkg = JSON.parse(readFileSync(pkg_path, 'utf8'))
 pkg.version = version
 writeFileSync(pkg_path, `${JSON.stringify(pkg, null, 2)}\n`)
+for (const guide of PINNED) {
+  const text = readFileSync(join(CORE, guide), 'utf8')
+  writeFileSync(join(CORE, guide), text.replaceAll(/(effect-session-replay[#/]v)\d+\.\d+\.\d+/g, `$1${version}`))
+}
 const files = Object.fromEntries(
   MANIFEST_ROOTS.flatMap((dir) => files_under(CORE, dir)).map((path) => [path, hash_of(join(CORE, path))]),
 )
@@ -102,13 +108,13 @@ try {
   loud('pnpm run check')
   loud('pnpm test')
 } catch {
-  sh('git checkout -- package.json')
+  sh(`git checkout -- package.json ${PINNED.join(' ')}`)
   if (sh(`git ls-files ${MANIFEST}`) === '') sh(`command trash ${MANIFEST}`)
   else sh(`git checkout -- ${MANIFEST}`)
   fail('the core\'s own checks failed: nothing is committed')
 }
 if (sh('git status --porcelain') !== '') {
-  sh(`git add package.json ${MANIFEST}`)
+  sh(`git add package.json ${PINNED.join(' ')} ${MANIFEST}`)
   sh(`git commit -q -m "release: v${version}"`)
 }
 const commit = sh('git rev-parse HEAD')

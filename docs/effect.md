@@ -42,12 +42,12 @@ All three share the gate, the visit, the transport, the head, the story and the 
 
 ```jsonc
 // package.json: pin a release tag. The lockfile pins its commit.
-"effect-session-replay": "github:turbotobias/effect-session-replay#v0.8.0",
+"effect-session-replay": "github:turbotobias/effect-session-replay#v0.9.0",
 "effect": "4.1.5"             // exact peer, and the only one (@effect/ui too, for eui-log)
 ```
 
 There is no install script, and no build step for you: `src/` is what bundlers and Workers read, and `dist/` (Node's
-`node` condition) is its build, committed. Imports carry no file extension, so your `tsc` checks the core as your
+`node` condition) is its build, committed. Imports carry no file extension, so your type checker reads the core as your
 own source.
 
 ## Wire it in four parts
@@ -77,10 +77,10 @@ const seams = Layer.mergeAll(
   signed_in(console_key), // your ReplayWatcher: an HttpApiMiddleware
 )
 HttpRouter.addAll([
-  HttpRouter.route('POST', '/api/replay/:id/:seq([0-9]+)', chunk_route.pipe(Effect.provide(seams))),
-  HttpRouter.route('GET', '/api/admin/replays', list_route.pipe(Effect.provide(seams))),
+  HttpRouter.route('POST', '/api/replay/:id/:seq([0-9]+)', chunk_route),
+  HttpRouter.route('GET', '/api/admin/replays', list_route),
   // forget, open, a chunk, drawn: the whole list is in examples/worker.ts
-])
+]).pipe(HttpRouter.provideRequest(seams))
 ```
 
 **3 · In the console:** read a visit with the format's player model (`events_in`, `censorer`, `story_of_dom`, …), draw
@@ -158,7 +158,7 @@ one owns.
 
 ```bash
 pnpm install
-pnpm check                      # tsrs over src, tests, examples and scripts, then the Worker's view; oxlint; effect-lint
+pnpm check                      # types, Effect's checks, the lint and effect-lint (docs/effect-rules.md)
 pnpm lint                       # oxlint alone, its type-aware rules on tsrs (`tsrs --lint`)
 pnpm test                       # vitest, Chromium for the players
 node scripts/film.mjs           # the films above: the core's own recorder and player, filmed with scrawl

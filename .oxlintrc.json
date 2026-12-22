@@ -2,7 +2,7 @@
   "$schema": "./node_modules/oxlint/configuration_schema.json",
   // `pnpm lint`: oxlint, its type-aware rules on tsrs-lint (`tsrs --lint`, the tsrs `pnpm check` uses), not tsgolint,
   // which is not installed. The script names the backend (OXLINT_TSGOLINT_PATH), so nothing installed later can take
-  // its place. Effect's own rules are scripts/effect-lint.mjs, with their ratchet.
+  // its place. Effect's own rules are docs/effect-rules.md's.
   "ignorePatterns": [
     // The built handlers (scripts/build.mjs), committed for `node` to import: esbuild's output, not source.
     "dist/**"

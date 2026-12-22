@@ -174,7 +174,7 @@ effect-session-replay/                github.com/turbotobias/effect-session-repl
 ```
 
 - **The pin:** `"effect-session-replay": "github:turbotobias/effect-session-replay#v0.1.0"`, the commit pinned in the lockfile. It ships
-  TS source with no build and no install script. Relative imports carry no extension, so a product's `tsc` checks it
+  TS source with no build and no install script. Relative imports carry no extension, so a product's type checker reads it
   as its own source whether or not it allows `.ts` specifiers.
 - **Wiring a product** takes four parts:
   1. the client asks the gate with the product's `TGateRules` and, for a tab it lets record, loads the recorder and

@@ -4,6 +4,7 @@
  */
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
+import * as ManagedRuntime from 'effect/ManagedRuntime'
 
 import { record } from '../src/browser'
 import { not_recorded, tab_now } from '../src/gate'
@@ -27,16 +28,27 @@ if (server !== undefined) {
 }
 
 /** Recording for a visitor who said yes here, though their browser asks not to be tracked. */
-const agreed = async () => {
-  sessionStorage.setItem(AGREED, '1')
-  const { record_page } = await import('../src/record-dom')
-  const seams = Layer.mergeAll(ReplayGate.layer({ cookie: 'replay' }), ReplayPages.layer({ private: NO_PAGE }), ReplayTransport.layer(endpoint))
-  Effect.runFork(record_page({}).pipe(Effect.provide(seams), Effect.provideService(ReplayTags, { now: () => tags })))
+const agreed = () => {
+  const recorder = ManagedRuntime.make(
+    Layer.mergeAll(
+      ReplayGate.layer({ cookie: 'replay' }),
+      ReplayPages.layer({ private: NO_PAGE }),
+      ReplayTransport.layer(endpoint),
+      Layer.succeed(ReplayTags, { now: () => tags }),
+    ),
+  )
+  recorder.runFork(
+    Effect.gen(function* () {
+      sessionStorage.setItem(AGREED, '1')
+      const { record_page } = yield* Effect.promise(() => import('../src/record-dom'))
+      return yield* record_page({})
+    }),
+  )
 }
 
 const why = not_recorded(tab_now(), { cookie: 'replay', private: NO_PAGE })
 if (why === null) record({ endpoint, tags })
-else if (why === 'asked' && sessionStorage.getItem(AGREED) !== null) void agreed()
+else if (why === 'asked' && sessionStorage.getItem(AGREED) !== null) agreed()
 else {
   const said = {
     asked: 'Your browser asks sites not to track it, so nothing is recorded. That is the default.',
@@ -52,7 +64,7 @@ else {
   yes.hidden = why !== 'asked'
   yes.addEventListener('click', () => {
     note.hidden = true
-    void agreed()
+    agreed()
   })
 }
 
@@ -78,16 +90,22 @@ for (const time of document.querySelectorAll<HTMLButtonElement>('.time'))
     for (const other of document.querySelectorAll('.time')) other.removeAttribute('aria-pressed')
     time.setAttribute('aria-pressed', 'true')
   })
-const book = async () => {
+const booked = (ok: boolean) => {
+  const button = $<HTMLButtonElement>('#book')
+  button.disabled = false
+  button.textContent = 'Book'
+  status.textContent = ok ? 'Booked.' : 'The booking failed (on purpose: the replay’s story shows it).'
+}
+$('#book').addEventListener('click', () => {
   const button = $<HTMLButtonElement>('#book')
   button.disabled = true
   button.textContent = 'Booking…'
-  const answer = await fetch(`${base}/kitchen/book`, { method: 'POST' }).catch(() => undefined)
-  button.disabled = false
-  button.textContent = 'Book'
-  status.textContent = answer?.ok ? 'Booked.' : 'The booking failed (on purpose: the replay’s story shows it).'
-}
-$('#book').addEventListener('click', () => void book())
+  // @effect-diagnostics-next-line globalFetch:off the app being recorded is anyone's: its own fetch is what the recorder hears
+  void fetch(`${base}/kitchen/book`, { method: 'POST' }).then(
+    (answer) => booked(answer.ok),
+    () => booked(false),
+  )
+})
 $('#broken').addEventListener('click', () => {
   status.textContent = 'Nothing happened (a script error, on purpose).'
   throw new Error('The broken button, on purpose')
