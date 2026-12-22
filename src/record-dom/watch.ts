@@ -266,6 +266,8 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
   const link_css = new WeakMap<Node, string>()
   /** The parts that have scrolled: the only ones asked where they are. */
   const scrolled_ever = new WeakSet<Node>()
+  /** Each part that scrolls, where it last was, until it is told: read as the browser says so, when it has just drawn it there. */
+  const scrolls = new Map<EventTarget, { x: number; y: number }>()
 
   /** The id of the node, or of the nearest one sent that holds it: where a tap inside a left-out part fell. */
   const held_id = (target: EventTarget | null): number => {
@@ -378,15 +380,42 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
   let room = Number.POSITIVE_INFINITY
   const waiting: Array<Element> = []
 
+  /** The size each left-out part was last sent with. */
+  const sizes = new WeakMap<Element, string>()
+  const size_said = (element: Element): Record<'rr_width' | 'rr_height', string> => {
+    const { width, height } = element.getBoundingClientRect()
+    sizes.set(element, `${width} ${height}`)
+    return { rr_width: `${width}px`, rr_height: `${height}px` }
+  }
+  /** Those whose size changed since, told together: a chat opened, a frame whose page came. */
+  const resized = new Set<Element>()
+  const sizes_told = () => {
+    for (const element of resized) {
+      const id = ids.get(element)
+      if (stopped || id === undefined || !element.isConnected || !panels.has(element)) continue
+      const was = sizes.get(element)
+      const size = size_said(element)
+      if (sizes.get(element) !== was) attributes_said(id, size)
+    }
+    resized.clear()
+  }
+  const panel_sizes =
+    'ResizeObserver' in globalThis
+      ? new ResizeObserver((entries) => {
+          if (resized.size === 0) later(SCROLL_MS, sizes_told)
+          for (const { target } of entries) {
+            if (target.isConnected) resized.add(target)
+            else panel_sizes?.unobserve(target)
+          }
+        })
+      : undefined
   /** A left-out part: its class and its size alone. */
   const panel = (element: Element): TDomNode => {
     panels.add(element)
     any_panel = true
-    const box = element.getBoundingClientRect()
+    panel_sizes?.observe(element)
     const cls = element.getAttribute('class')
-    const attributes: Record<string, TDomAttribute> = cls === null ? {} : { class: cls }
-    attributes['rr_width'] = `${box.width}px`
-    attributes['rr_height'] = `${box.height}px`
+    const attributes: Record<string, TDomAttribute> = { ...(cls === null ? {} : { class: cls }), ...size_said(element) }
     return { type: DOM_NODE.Element, id: id_for(element), tagName: element.localName, attributes, childNodes: [] }
   }
 
@@ -440,6 +469,8 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
     if (popover && matches(element, ':popover-open')) attributes['rr_popover_open'] = ''
     if (scrolled_ever.has(element)) {
       const { scrollLeft, scrollTop } = element
+      // Said here: where it was before it was moved, heard and not yet told, is no longer so.
+      scrolls.delete(element)
       if (scrollLeft !== 0) attributes['rr_scrollLeft'] = scrollLeft
       if (scrollTop !== 0) attributes['rr_scrollTop'] = scrollTop
     }
@@ -830,8 +861,10 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
   const saying = <T, A extends Array<string | number | null | undefined>, R>(
     own: (this: T, ...args: A) => R,
     say: (self: T, args: A, result: R) => void,
+    before?: (self: T) => void,
   ) =>
     function (this: T, ...args: A): R {
+      if (before !== undefined && !stopped) before(this)
       const result = own.apply(this, args)
       try {
         say(this, args, result)
@@ -885,6 +918,15 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
     caught_up()
     return ids.get(owner)
   }
+  /**
+   * Before a script changes a sheet's rules: what changed on the page until now said first. A `<style>`
+   * just moved is sent whole, its rules read as they are then: read after, the new one would be in them,
+   * and said again by itself.
+   */
+  const before_rules = (sheet: CSSStyleSheet | null) => {
+    const owner = sheet?.ownerNode ?? null
+    if (owner !== null && ids.has(owner)) caught_up()
+  }
   const rule_added = (sheet: CSSStyleSheet, rule: string, index: number | ReadonlyArray<number>) => {
     const id = sheet_id(sheet)
     if (id === undefined) return
@@ -907,18 +949,22 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
     if (id !== undefined) incremental({ source: DOM_SOURCE.StyleDeclaration, id, index, ...change })
   }
   const rule_text = (sheet: CSSStyleSheet, rule: CSSRule): string => css_whole(rule.cssText, sheet.href ?? document.baseURI)
+  const before_group = ({ parentStyleSheet }: CSSGroupingRule) => before_rules(parentStyleSheet)
+  const before_declared = ({ parentRule }: CSSStyleDeclaration) => {
+    if (parentRule !== null) before_rules(parentRule.parentStyleSheet)
+  }
   const hook_sheets = () => {
     const sheet = CSSStyleSheet.prototype
     hook_method(sheet, 'insertRule', (insert) =>
       saying(insert, (into: CSSStyleSheet, _args, index) => {
         const rule = rules_of(into)[index]
         if (rule !== undefined) rule_added(into, rule_text(into, rule), index)
-      }),
+      }, before_rules),
     )
     hook_method(sheet, 'deleteRule', (remove) =>
       saying(remove, (from: CSSStyleSheet, [index]) => {
         if (index !== null && index !== undefined) rule_removed(from, index)
-      }),
+      }, before_rules),
     )
     hook_method(sheet, 'replaceSync', (replace) => saying(replace, adopted_touched))
     hook_method(sheet, 'replace', (replace) => saying(replace, (_sheet, _args, done) => void done.then(adopted_touched, () => {})))
@@ -935,13 +981,13 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
         const into = group.parentStyleSheet
         const rule = group.cssRules[at]
         if (path !== null && into !== null && rule !== undefined) rule_added(into, rule_text(into, rule), [...path, at])
-      }),
+      }, before_group),
     )
     hook_method(CSSGroupingRule.prototype, 'deleteRule', (remove) =>
       saying(remove, (group: CSSGroupingRule, [index]) => {
         const path = rule_path(group)
         if (path !== null && index !== null && index !== undefined) rule_removed(group.parentStyleSheet, [...path, index])
-      }),
+      }, before_group),
     )
     hook_method(CSSStyleDeclaration.prototype, 'setProperty', (set) =>
       saying(set, (declaration: CSSStyleDeclaration, [property, value, priority]) =>
@@ -949,10 +995,11 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
         declared(declaration, {
           set: { property: String(property), value: value === null ? null : String(value ?? ''), priority: String(priority ?? '') },
         }),
+        before_declared,
       ),
     )
     hook_method(CSSStyleDeclaration.prototype, 'removeProperty', (remove) =>
-      saying(remove, (declaration: CSSStyleDeclaration, [property]) => declared(declaration, { remove: { property: String(property) } })),
+      saying(remove, (declaration: CSSStyleDeclaration, [property]) => declared(declaration, { remove: { property: String(property) } }), before_declared),
     )
   }
 
@@ -1048,8 +1095,6 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
     })
   }
 
-  /** Each part that scrolls, where it last was: read as the browser says so, when it has just drawn it there. */
-  const scrolls = new Map<EventTarget, { x: number; y: number }>()
   const scrolled = (target: EventTarget) => {
     const at = scrolls.get(target)
     scrolls.delete(target)
@@ -1057,7 +1102,7 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
     const id = ids.get(target)
     if (id !== undefined && !unsent(target)) incremental({ source: DOM_SOURCE.Scroll, id, x: at.x, y: at.y })
   }
-  const on_scroll = ({ target }: Event) => {
+  const on_scroll = ({ target }: Pick<Event, 'target'>) => {
     if (!(target instanceof Node)) return
     const whole_page = target === document
     if (!whole_page && !is_element(target)) return
@@ -1087,7 +1132,11 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
   const on_toggle = ({ target }: Event) => {
     if (!(target instanceof HTMLElement) || !target.hasAttribute('popover')) return
     const id = ids.get(target)
-    if (id !== undefined && !unsent(target)) attributes_said(id, { rr_popover_open: matches(target, ':popover-open') ? '' : null })
+    if (id === undefined || unsent(target)) return
+    const open = matches(target, ':popover-open')
+    attributes_said(id, { rr_popover_open: open ? '' : null })
+    // Shown again where it had been scrolled to, which no event says.
+    if (open && scrolled_ever.has(target)) on_scroll({ target })
   }
 
   /* ── Start, stop ───────────────────────────────────────────────────────── */

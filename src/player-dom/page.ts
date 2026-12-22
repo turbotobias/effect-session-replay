@@ -88,6 +88,8 @@ type TNode = {
   shown: TShown | null
   /** The frame refused it. */
   refused: boolean
+  /** When a dialog or a popover was last opened or closed: which came before which. */
+  opened: number
 }
 
 /** A sheet a script made and a page adopted, as rrweb recorded it, by its own id. */
@@ -169,25 +171,35 @@ const name_of = (name: string): TName => {
   return said
 }
 
+/** Is a part scrolled elsewhere than it was? A browser rounds what it is told. */
+const far = (at: number, to: number): boolean => Math.abs(at - to) > 1
+
 /** An attribute's text; a value that is none (`null`, `false`) is an attribute gone. */
 const said_as = (value: TWire): string | null =>
   Predicate.isString(value) ? value : value === true ? '' : Predicate.isNumber(value) ? String(value) : null
 
-const show_dialog = (element: Element, mode: TWire) => {
-  if (!is_dialog(element)) return
-  if (mode === 'modal') {
-    if (element.open && element.matches(':modal')) return
-    if (element.open) element.removeAttribute('open')
-    element.showModal()
-  } else if (mode === 'non-modal') {
-    if (!element.open) element.setAttribute('open', '')
-  } else if (element.open) element.close()
+/** How a dialog or a popover stands open: over everything else (`modal`, `popover`), or in its place. */
+type TOpen = 'modal' | 'popover' | 'in place'
+const open_as = ({ attributes, tag }: TNode): TOpen | null => {
+  if (said_as(attributes['rr_popover_open']) !== null) return 'popover'
+  if (tag !== 'dialog' || said_as(attributes['open']) === null) return null
+  return attributes['rr_open_mode'] === 'modal' ? 'modal' : 'in place'
 }
-const show_popover = (element: Element, open: boolean) => {
-  if (!has_popover(element)) return
-  const is_open = element.matches(':popover-open')
-  if (open && !is_open) element.showPopover()
-  else if (!open && is_open) element.hidePopover()
+const open_over = (dom: Node, how: TOpen) => {
+  if (!is_element(dom)) return
+  if (how === 'popover') {
+    if (has_popover(dom)) dom.showPopover()
+  } else if (is_dialog(dom)) {
+    // `showModal` refuses one that is open already, in its place.
+    if (dom.open) dom.removeAttribute('open')
+    dom.showModal()
+  }
+}
+const close_over = (dom: Node, how: TOpen) => {
+  if (!is_element(dom)) return
+  if (how === 'popover') {
+    if (has_popover(dom) && dom.matches(':popover-open')) dom.hidePopover()
+  } else if (is_dialog(dom) && dom.open) dom.close()
 }
 
 /* ── A sheet's rules ─────────────────────────────────────────────────────── */
@@ -209,48 +221,58 @@ const host_at = (sheet: CSSStyleSheet, index: TWire): { readonly host: TRuleHost
   const rule = rule_at(sheet, index.slice(0, -1))
   return rule !== null && is_rule_host(rule) ? { host: rule, at } : undefined
 }
-/** One change of its rules made; the answer takes it back. */
+/** The declaration a change sets or takes away, if it is of one. */
+const property_of = (change: TRuleChange): string | undefined => {
+  const property = field(field(change, 'set'), 'property') ?? field(field(change, 'remove'), 'property')
+  return Predicate.isString(property) ? property : undefined
+}
+const style_at = (sheet: CSSStyleSheet, index: TWire): CSSStyleDeclaration | null => {
+  const rule = rule_at(sheet, index)
+  return rule !== null && has_declaration(rule) ? rule.style : null
+}
+/** One change of its rules made; the answer takes it back, each rule found again by its place: one put back since is another object. */
 const rules_changed = (sheet: CSSStyleSheet, change: TRuleChange): (() => void) => {
   const back: Array<() => void> = []
-  for (const add of list(change, 'adds')) {
-    const place = host_at(sheet, add['index'])
+  const placed = (index: TWire, at: number, then: (host: TRuleHost, at: number) => void) => {
+    const place = host_at(sheet, index)
+    if (place !== undefined) then(place.host, at)
+  }
+  for (const { index, rule } of list(change, 'adds')) {
+    const place = host_at(sheet, index)
     if (place === undefined) continue
     const { host } = place
     const at = Math.min(place.at ?? host.cssRules.length, host.cssRules.length)
     // A rule this browser cannot read: one that says nothing in its place, so the next one's index is still right.
-    if (attempt(() => void host.insertRule(hoverable(String(add['rule'])), at)) || attempt(() => void host.insertRule('rp-none{}', at)))
-      back.push(() => host.deleteRule(at))
+    if (attempt(() => void host.insertRule(hoverable(String(rule)), at)) || attempt(() => void host.insertRule('rp-none{}', at)))
+      back.push(() => placed(index, at, (now) => now.deleteRule(at)))
   }
-  for (const remove of list(change, 'removes')) {
-    const place = host_at(sheet, remove['index'])
+  for (const { index } of list(change, 'removes')) {
+    const place = host_at(sheet, index)
     const at = place?.at
     const gone = at === undefined ? undefined : place?.host.cssRules[at]
     if (place === undefined || at === undefined || gone === undefined) continue
     const text = gone.cssText
     place.host.deleteRule(at)
-    back.push(() => place.host.insertRule(text, at))
+    back.push(() => placed(index, at, (now) => now.insertRule(text, at)))
   }
-  const property = field(field(change, 'set'), 'property') ?? field(field(change, 'remove'), 'property')
-  if (Predicate.isString(property)) {
-    const rule = rule_at(sheet, change['index'])
-    if (rule !== null && has_declaration(rule)) {
-      const { style } = rule
-      const value = style.getPropertyValue(property)
-      const priority = style.getPropertyPriority(property)
-      const set = change['set']
+  const property = property_of(change)
+  if (property !== undefined) {
+    const { index, set } = change
+    const style = style_at(sheet, index)
+    if (style !== null) {
+      // All of them, taken back: one put back alone would come after the others, and a later one wins.
+      const { cssText } = style
       if (is_fields(set)) style.setProperty(property, text_of(set['value']), text_of(set['priority']))
       else style.removeProperty(property)
-      back.push(() => style.setProperty(property, value, priority))
+      back.push(() => {
+        const now = style_at(sheet, index)
+        if (now !== null) now.cssText = cssText
+      })
     }
   }
   return () => {
     for (const then of back.toReversed()) then()
   }
-}
-/** What a change of one declaration is of, or nothing for one that moves rules. */
-const declared = (change: TRuleChange): string | null => {
-  const property = field(field(change, 'set'), 'property') ?? field(field(change, 'remove'), 'property')
-  return Predicate.isString(property) ? `${String(change['index'])} ${property}` : null
 }
 /** A sheet's rules brought to `rules` from what was `done` of them: only what lies between, either way. */
 const rules_drawn = (sheet: CSSStyleSheet, rules: TRules, done: Array<TRuleDone>) => {
@@ -263,23 +285,27 @@ const rules_drawn = (sheet: CSSStyleSheet, rules: TRules, done: Array<TRuleDone>
     keep = Math.min(keep, last.over)
   }
   if (keep === rules.length) return
-  // A declaration set again and again (a script's animation): its last value is the one drawn.
-  const firsts = new Map<TRuleChange, number>()
+  // A declaration set again and again (a script's animation): made the first time, which gives it its place
+  // among the others, and the last, which gives its value.
   const needless = new Set<TRuleChange>()
-  const seen = new Map<string, TRuleChange>()
+  const firsts = new Map<TRuleChange, number>()
+  const runs = new Map<string, { readonly last: TRuleChange; first: number }>()
   for (let at = rules.length - 1; at >= keep; at -= 1) {
     const change = rules[at]
     if (change === undefined) continue
-    const of = declared(change)
-    if (of === null) {
-      seen.clear()
-      continue
-    }
-    const later = seen.get(of)
-    if (later === undefined) seen.set(of, change)
+    const property = property_of(change)
+    const of = `${String(change['index'])} ${property}`
+    const run = runs.get(of)
+    if (property === undefined) runs.clear()
+    else if (!is_fields(change['set'])) runs.delete(of)
+    else if (run === undefined) runs.set(of, { last: change, first: -1 })
     else {
-      needless.add(change)
-      firsts.set(later, at)
+      const middle = run.first < 0 ? undefined : rules[run.first]
+      if (middle !== undefined) {
+        needless.add(middle)
+        firsts.set(run.last, run.first)
+      }
+      run.first = at
     }
   }
   for (let at = keep; at < rules.length; at += 1) {
@@ -318,7 +344,10 @@ export type TDrawnPage = {
   readonly back: (to: number) => void
   /** The frame written: what it came to. Was anything? */
   readonly flush: () => boolean
-  /** Every transition the last flush began, at its end: the visitor's had ended long before. (A page drawn afresh begins none.) */
+  /**
+   * After a jump, what drawing it once left between: each transition it began, at its end, for the visitor's
+   * had ended long before (a page drawn afresh begins none); and a part hidden and shown again, scrolled as it was.
+   */
   readonly rest: () => void
   /** The pointer over the drawn node of this id, or over nothing: it, and all it is in. */
   readonly hover: (id: number | undefined) => void
@@ -343,6 +372,11 @@ export const drawn_page = ({ iframe, rules: own_rules, refused }: TPageOptions):
   /** Did the last flush change a page already drawn? */
   let redrawn = false
   let own_style: Element | null = null
+  /** The dialogs and popovers there have been since the picture, whether one opened or closed, how many times, and those open over the page, in order. */
+  let tops = new Set<TNode>()
+  let reopen = false
+  let openings = 0
+  let over: ReadonlyArray<{ readonly node: TNode; readonly dom: Node; readonly how: TOpen }> = []
   let hovered: ReadonlyArray<Element> = []
 
   /* ── Changes, on plain objects ─────────────────────────────────────────── */
@@ -430,6 +464,7 @@ export const drawn_page = ({ iframe, rules: own_rules, refused }: TPageOptions):
     dom: null,
     shown: null,
     refused: false,
+    opened: 0,
   })
   /** At its parent's end, with nothing to take back: a node just made. */
   const append = (node: TNode, parent: TNode) => {
@@ -481,6 +516,11 @@ export const drawn_page = ({ iframe, rules: own_rules, refused }: TPageOptions):
       const { checked, value } = attributes
       if (Predicate.isString(value)) node.value = value
       if (tag === 'input' && checked !== undefined && checked !== false && checked !== null) node.checked = true
+    }
+    if (attributes['rr_open_mode'] !== undefined || attributes['rr_popover_open'] !== undefined) {
+      tops.add(node)
+      openings += 1
+      node.opened = openings
     }
     const x = number(attributes['rr_scrollLeft'])
     const y = number(attributes['rr_scrollTop'])
@@ -556,13 +596,19 @@ export const drawn_page = ({ iframe, rules: own_rules, refused }: TPageOptions):
       }
     }
     if (attributes === null && styles === node.styles) return
-    const { attributes: was, styles: was_styles } = node
+    const { attributes: was, styles: was_styles, opened } = node
     node.attributes = attributes ?? was
     node.styles = styles
+    if (said['rr_open_mode'] !== undefined || said['rr_popover_open'] !== undefined) {
+      tops.add(node)
+      openings += 1
+      node.opened = openings
+    }
     changed.add(node)
     log.push(() => {
       node.attributes = was
       node.styles = was_styles
+      node.opened = opened
       changed.add(node)
     })
   }
@@ -707,9 +753,12 @@ export const drawn_page = ({ iframe, rules: own_rules, refused }: TPageOptions):
     nodes = new Map()
     sheets = new Map()
     adopted = []
+    tops = new Set()
     log = []
     moved.clear()
     changed.clear()
+    scrollers.clear()
+    unscrolled.clear()
     readopt = false
     const page = blank(wire, null, from, '', NO_ATTRIBUTES, '', undefined)
     nodes.set(page.id, page)
@@ -717,6 +766,7 @@ export const drawn_page = ({ iframe, rules: own_rules, refused }: TPageOptions):
       const node = grown(child, page, from)
       if (node !== null) append(node, page)
     }
+    for (const node of tops) node.opened = 0
     page.x = number(field(offset, 'left')) ?? 0
     page.y = number(field(offset, 'top')) ?? 0
     root = page
@@ -724,9 +774,11 @@ export const drawn_page = ({ iframe, rules: own_rules, refused }: TPageOptions):
 
   /* ── The frame, written ────────────────────────────────────────────────── */
 
-  /** What can be done only once a node is in the frame: its rules, a dialog shown, a scroll, last. */
+  /** Parts that have scrolled since the picture; and those of them the browser has not scrolled so far. */
+  const scrollers = new Set<TNode>()
+  const unscrolled = new Set<TNode>()
+  /** What can be done only once a node is in the frame: its rules, then, last, its scroll. */
   let late_rules: Array<TNode> = []
-  let late_open: Array<() => void> = []
   let late_scrolls: Array<TNode> = []
 
   /** One attribute put on a drawn element, as the page had it; the wire's own (`rr_…`) by what each says. */
@@ -743,20 +795,15 @@ export const drawn_page = ({ iframe, rules: own_rules, refused }: TPageOptions):
       return
     }
     switch (name) {
-      case 'rr_width':
-      case 'rr_height':
-        if (Predicate.isString(value) && has_style(element)) element.style.setProperty(name.slice(3), value)
-        return
       case 'rr_open_mode':
-        late_open.push(() => show_dialog(element, value))
-        return
       case 'rr_popover_open':
-        late_open.push(() => show_popover(element, text !== null))
+        reopen = true
         return
       case 'open':
-        // A modal dialog leaves the top layer only by `close()`: its attribute gone, it would stay modal.
-        if (text === null && is_dialog(element) && element.open) return element.close()
-        break
+        // A dialog is open as the page opened it (`write_open`), and a modal one leaves by `close()`: its attribute gone, it would stay modal.
+        if (tag !== 'dialog') break
+        reopen = true
+        return
       case 'src':
       case 'data':
         if (tag === 'iframe' || tag === 'frame' || tag === 'object' || tag === 'embed') return
@@ -776,6 +823,15 @@ export const drawn_page = ({ iframe, rules: own_rules, refused }: TPageOptions):
       // Hovered still: a class the page set must not take the pointer's away.
       if (name === 'class' && hovered.includes(element)) element.classList.add(HOVER_CLASS)
     })
+  }
+  /** A part left out: the size it had, its own edges in it, whatever it holds; one that had none was not to be seen. */
+  const write_size = (element: Element, { rr_width: width, rr_height: height }: TAttributes) => {
+    if ((width === undefined && height === undefined) || !has_style(element)) return
+    const { style } = element
+    style.boxSizing = 'border-box'
+    if (Predicate.isString(width)) style.width = width
+    if (Predicate.isString(height)) style.height = height
+    style.display = width === '0px' && height === '0px' ? 'none' : ''
   }
   const write_styles = (element: Element, styles: TStyles) => {
     if (!has_style(element)) return
@@ -825,6 +881,7 @@ export const drawn_page = ({ iframe, rules: own_rules, refused }: TPageOptions):
         const element = node.svg ? page.createElementNS(SVG, SVG_TAGS.get(tag) ?? tag) : page.createElement(tag)
         for (const name in attributes) write_attribute(element, tag, name, attributes[name])
         if (node.styles !== null) write_styles(element, node.styles)
+        write_size(element, attributes)
         for (let child = node.first; child !== null; child = child.next) {
           const inside = make(child, page)
           if (inside !== null) element.appendChild(inside)
@@ -876,6 +933,7 @@ export const drawn_page = ({ iframe, rules: own_rules, refused }: TPageOptions):
       const was = shown.attributes
       for (const name in attributes) if (attributes[name] !== was[name]) write_attribute(dom, tag, name, attributes[name])
       for (const name in was) if (!(name in attributes)) write_attribute(dom, tag, name, null)
+      write_size(dom, attributes)
     }
     if (styles !== shown.styles) {
       // From the attribute again: what one of them was before is not known.
@@ -902,18 +960,48 @@ export const drawn_page = ({ iframe, rules: own_rules, refused }: TPageOptions):
     const sheet = has_sheet(dom) ? dom.sheet : null
     if (sheet !== null) rules_drawn(sheet, wanted, shown.done)
   }
+  /** Where a part is scrolled. One the browser did not scroll so far (it is hidden, its pictures have not loaded) is tried again. */
   const write_scroll = (node: TNode) => {
     const { dom, shown, x, y } = node
+    const { contentWindow } = iframe
+    unscrolled.delete(node)
+    if (dom === null) return
+    scrollers.add(node)
     if (node === root) {
-      if (root_shown === null) return
-      iframe.contentWindow?.scrollTo(x, y)
-    } else if (dom !== null && is_element(dom)) {
+      if (contentWindow === null) return
+      contentWindow.scrollTo(x, y)
+      if (far(contentWindow.scrollX, x) || far(contentWindow.scrollY, y)) unscrolled.add(node)
+    } else if (is_element(dom)) {
       dom.scrollLeft = x
       dom.scrollTop = y
-      if (shown !== null) {
-        shown.x = x
-        shown.y = y
-      }
+      if (far(dom.scrollLeft, x) || far(dom.scrollTop, y)) unscrolled.add(node)
+      if (shown === null) return
+      shown.x = x
+      shown.y = y
+    }
+  }
+  /**
+   * The dialogs and popovers over the page, in the order they were opened, which is the order they are
+   * drawn in; and opening one closes others by itself. So from the first that differs, all again.
+   */
+  const write_open = () => {
+    const wanted = [...tops].flatMap((node) => {
+      const how = open_as(node)
+      return node.dom === null || how === null || how === 'in place' ? [] : [{ node, dom: node.dom, how }]
+    })
+    // A picture says only which are open: a popover stays open over a dialog, never under one.
+    wanted.sort((a, b) => a.node.opened - b.node.opened || Number(a.how === 'popover') - Number(b.how === 'popover'))
+    let same = 0
+    while (same < over.length && same < wanted.length && over[same]?.dom === wanted[same]?.dom && over[same]?.how === wanted[same]?.how) same += 1
+    for (const { dom, how } of over.slice(same).reverse()) attempt(() => close_over(dom, how))
+    for (const { dom, how } of wanted.slice(same)) attempt(() => open_over(dom, how))
+    over = wanted
+    for (const node of tops) {
+      const { dom } = node
+      if (dom === null || !is_element(dom) || !is_dialog(dom)) continue
+      const how = open_as(node)
+      if (how === 'in place' && !dom.open) dom.setAttribute('open', '')
+      else if (how === null && dom.open) dom.close()
     }
   }
   const write_adopted = (page: Document) => {
@@ -944,6 +1032,7 @@ export const drawn_page = ({ iframe, rules: own_rules, refused }: TPageOptions):
     hovered = []
     if (root_shown !== null) unmake(root_shown)
     if (page !== page_shown) for (const one of sheets.values()) one.sheet = one.shown = null
+    over = []
     page.open()
     page.write(mode === 'BackCompat' ? '<html></html>' : '<!DOCTYPE html><html></html>')
     page.close()
@@ -1005,16 +1094,16 @@ export const drawn_page = ({ iframe, rules: own_rules, refused }: TPageOptions):
     changed.clear()
     if (own_style !== null && page.documentElement !== null && own_style.parentNode !== page.documentElement)
       page.documentElement.appendChild(own_style)
-    const [of_rules, of_open, of_scrolls] = [late_rules, late_open, late_scrolls]
+    const [of_rules, of_scrolls] = [late_rules, late_scrolls]
     late_rules = []
-    late_open = []
     late_scrolls = []
     // A rule, a dialog or a scroll this browser refuses: the page draws without it.
     for (const node of of_rules) attempt(() => write_rules(node))
     if (readopt) attempt(() => write_adopted(page))
     readopt = false
-    for (const open of of_open) attempt(open)
-    for (const node of of_scrolls) attempt(() => write_scroll(node))
+    if (reopen) attempt(write_open)
+    reopen = false
+    for (const node of new Set([...unscrolled, ...of_scrolls])) attempt(() => write_scroll(node))
     return true
   }
 
@@ -1022,6 +1111,7 @@ export const drawn_page = ({ iframe, rules: own_rules, refused }: TPageOptions):
     const page = iframe.contentDocument
     if (page === null || !redrawn || !Predicate.hasProperty(page, 'getAnimations')) return
     for (const moving of page.getAnimations()) if (Predicate.hasProperty(moving, 'transitionProperty')) attempt(() => moving.finish())
+    for (const node of scrollers) if (node !== root && node.dom !== null && is_element(node.dom) && (far(node.dom.scrollLeft, node.x) || far(node.dom.scrollTop, node.y))) write_scroll(node)
   }
 
   /* ── What the pointer is over ──────────────────────────────────────────── */
