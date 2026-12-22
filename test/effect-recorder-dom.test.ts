@@ -217,6 +217,48 @@ describe('the capture, on Effect’s clock', () => {
     }),
   )
 
+  it.effect('sends a big page in parts: the first at once, all of it by the time the page leaves, each node once', () =>
+    Effect.gen(function* () {
+      const rows = Arr.makeBy(3_000, (at) => `<li><b>${at}</b></li>`)
+      document.body.innerHTML = `<ul>${Arr.join(rows, '')}</ul>`
+      const made = kept()
+      const { settle } = yield* capture(options(made.emit))
+      const ids: Array<unknown> = []
+      const count = (node: unknown): void => {
+        if (!Predicate.hasProperty(node, 'id')) return
+        ids.push(node.id)
+        if (Predicate.hasProperty(node, 'childNodes') && Arr.isArray(node.childNodes)) Arr.forEach(node.childNodes, count)
+      }
+      const [, picture] = made.events
+      count(Predicate.hasProperty(picture?.data, 'node') ? picture.data.node : undefined)
+      assert.isBelow(ids.length, 2_100, 'the first picture')
+      settle(true)
+      for (const data of made.of(DOM_SOURCE.Mutation))
+        if ('texts' in data) Arr.forEach(data.adds, ({ node }) => count(node))
+      assert.isAbove(ids.length, 9_000)
+      assert.strictEqual(new Set(ids).size, ids.length)
+      const last = made.events.at(-1)
+      assert.strictEqual(last?.timestamp, picture?.timestamp, 'all of the picture’s own moment')
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('says where a part moved since is scrolled, not where it was', () =>
+    Effect.gen(function* () {
+      document.body.innerHTML = '<div id="from"><div id="part">x</div></div><div id="to"></div>'
+      const made = kept()
+      yield* capture(options(made.emit))
+      const part = document.querySelector('#part') ?? assert.fail('no part')
+      part.scrollTop = 40
+      part.dispatchEvent(new Event('scroll'))
+      // A browser starts a part put elsewhere at its top.
+      document.querySelector('#to')?.append(part)
+      part.scrollTop = 0
+      yield* wait(0)
+      yield* TestClock.adjust(100)
+      assert.lengthOf(made.of(DOM_SOURCE.Scroll), 0)
+    }).pipe(Effect.scoped),
+  )
+
   it.effect('says each press as the wire names it, a finger’s apart from a mouse’s', () =>
     Effect.gen(function* () {
       document.body.innerHTML = '<p>x</p>'

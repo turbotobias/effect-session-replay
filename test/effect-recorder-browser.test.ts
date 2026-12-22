@@ -95,6 +95,34 @@ describe('recording, in a tab', () => {
       document.cookie = 'rp_plain=; max-age=0; path=/'
     }),
   )
+
+  it.live('record() stopped before its recorder has loaded records nothing', () =>
+    Effect.gen(function* () {
+      sessionStorage.clear()
+      document.cookie = 'rp_early=probe; path=/'
+      record({ cookie: 'rp_early' })()
+      yield* Effect.promise(() => import('../src/record-dom/engine'))
+      yield* wait(20)
+      assert.isNull(sessionStorage.getItem(DOM_VISIT_KEY))
+      document.cookie = 'rp_early=; max-age=0; path=/'
+    }),
+  )
+
+  it.live('record() says a page it could not capture, with the selector at fault, and throws nothing', () =>
+    Effect.gen(function* () {
+      sessionStorage.clear()
+      document.cookie = 'rp_mask=probe; path=/'
+      const warned = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const stop = record({ cookie: 'rp_mask', mask: '[' })
+      yield* until(() => warned.mock.calls.length > 0)
+      const [said, why] = warned.mock.calls[0] ?? []
+      assert.strictEqual(said, 'replay: this page is not recorded')
+      assert.propertyVal(why, 'personal', '[')
+      stop()
+      warned.mockRestore()
+      document.cookie = 'rp_mask=; max-age=0; path=/'
+    }),
+  )
 })
 
 describe('what record() can be told (RecordOptions)', () => {

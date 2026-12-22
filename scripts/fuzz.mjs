@@ -365,7 +365,6 @@ const in_page = () => {
       if (node.hasAttribute('data-rp-adopted')) return void lines.push(`adopted ${rules_of(node.sheet).join('')}`)
       if (tag === 'iframe' || node.classList.contains('left-out')) {
         const box = node.getBoundingClientRect()
-        if (globalThis.sizes_shown) return void lines.push(`${pad}[left out ${tag} ${box.width}x${box.height} ${node.style.cssText}]`)
         return void lines.push(`${pad}[left out ${tag} ${tag === 'iframe' ? '' : `${Math.round(box.width) > 0}`}]`)
       }
       const mine = own || node.hasAttribute('data-replay-mask') || node.isContentEditable || (node.getAttribute('contenteditable') ?? 'false') !== 'false'

@@ -78,15 +78,16 @@ const bundle = async (contents, options = {}) => {
   const files = Object.fromEntries(out.outputFiles.map((file) => [`/${basename(file.path)}`, file.contents]))
   const outputs = out.metafile.outputs
   const entry = Object.keys(outputs).find((path) => outputs[path].entryPoint !== undefined)
-  const at_start = new Set()
-  const walk = (path) => {
-    if (at_start.has(path)) return
-    at_start.add(path)
-    for (const imported of outputs[path].imports) if (imported.kind === 'import-statement') walk(imported.path)
+  /** What loads with `path`, and with `asked`, what it asks for later too: a file nothing asks for (esbuild writes one for an entry point left out) loads never. */
+  const loaded_with = (path, asked, seen = new Set()) => {
+    if (seen.has(path)) return seen
+    seen.add(path)
+    for (const imported of outputs[path].imports) if (!imported.external && (asked || imported.kind === 'import-statement')) loaded_with(imported.path, asked, seen)
+    return seen
   }
-  walk(entry)
+  const at_start = loaded_with(entry, false)
   const gz = (paths) => paths.reduce((sum, path) => sum + gzipSync(files[`/${basename(path)}`]).length, 0)
-  const all = Object.keys(outputs).filter((path) => path.endsWith('.js'))
+  const all = [...loaded_with(entry, true)]
   return { files, start: gz([...at_start]), later: gz(all.filter((path) => !at_start.has(path))), all: gz(all) }
 }
 

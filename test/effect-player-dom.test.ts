@@ -44,6 +44,7 @@ import {
   type TDomEvent,
   type TDomPlayer,
 } from '../src/player-dom'
+import { hoverable } from '../src/player-dom/page'
 import { shell_draw, shell_of } from '../src/player-dom/shell'
 
 beforeAll(() => {
@@ -423,6 +424,109 @@ describe('the player', () => {
     player.destroy()
     assert.isNull(player.wrapper.parentNode)
     root.remove()
+  })
+
+  it('jumps about a page without drawing it again: what stays is kept, what came and went is never drawn', () => {
+    // A list drawn anew three hundred times, a text written as often.
+    const busy = Arr.flatMap(Arr.makeBy(300, (nth) => nth), (nth): ReadonlyArray<TDomEvent> => {
+      const base = added(10 + nth, 100 + nth * 2, `Row ${nth}`)
+      const removes = nth === 0 ? [] : [{ parentId: 8, id: 98 + nth * 2 }]
+      return [{ ...base, data: { ...Object(base.data), removes, texts: [{ id: 10, value: `Table ${nth}` }] } }]
+    })
+    const player = dom_player([meta(0), full(1), ...busy, click(1_000)], { root: box() })
+    player.pause(1)
+    const page = player.iframe.contentDocument ?? assert.fail('no page')
+    const heading = page.querySelector('h1')
+    const made = vi.spyOn(page, 'createElement')
+    player.pause(500)
+    assert.include(text_of(player), 'Table 299')
+    assert.include(text_of(player), 'Row 299')
+    player.pause(110)
+    assert.include(text_of(player), 'Table 100')
+    assert.include(text_of(player), 'Row 100')
+    assert.notInclude(text_of(player), 'Row 299')
+    player.pause(5)
+    assert.include(text_of(player), 'Book a table')
+    assert.notInclude(text_of(player), 'Row')
+    assert.strictEqual(page.querySelector('h1'), heading)
+    assert.strictEqual(made.mock.calls.length, 2, 'one row each time it stood still')
+    player.destroy()
+  })
+
+  it('puts a late change in its place: what was changed after it stays as it was left', () => {
+    const player = dom_player([meta(0), full(1), typed(50, 'Beatrice'), click(100)], { root: box() })
+    player.pause(100)
+    player.add(typed(20, 'Cy'))
+    const field = () => Reflect.get(player.iframe.contentDocument?.querySelector('input') ?? {}, 'value')
+    assert.strictEqual(field(), 'Beatrice')
+    player.pause(30)
+    assert.strictEqual(field(), 'Cy')
+    player.pause(10)
+    assert.strictEqual(field(), 'Ada')
+    player.destroy()
+  })
+
+  it('shows the pointer where it was last by that moment, and none before it came', () => {
+    const player = dom_player([meta(0), full(1), click(300, 30, 40), click(600, 50, 60), click(1_000)], { root: box() })
+    const mouse = player.wrapper.querySelector<HTMLElement>('.replayer-mouse') ?? assert.fail('no pointer')
+    const card = () => player.iframe.contentDocument?.querySelector('h1')?.classList.contains('rp-hover')
+    player.pause(700)
+    assert.deepStrictEqual([mouse.style.display, mouse.style.transform, card()], ['block', 'translate(50px, 60px)', true])
+    player.pause(400)
+    assert.strictEqual(mouse.style.transform, 'translate(30px, 40px)')
+    player.pause(100)
+    assert.deepStrictEqual([mouse.style.display, card()], ['none', false])
+    player.destroy()
+  })
+
+  it('takes a sheet’s rules back as they were put in, one set many times over among them', () => {
+    const rules = (at: number, data: object): TDomEvent => ({ type: 3, timestamp: T + at, data: { source: 8, id: 5, ...data } })
+    const set = (at: number, property: string, value: string): TDomEvent => ({
+      type: 3,
+      timestamp: T + at,
+      data: { source: 13, id: 5, index: [0], set: { property, value, priority: '' } },
+    })
+    const visit = [
+      meta(0),
+      full(1),
+      rules(10, { adds: [{ rule: 'h1{margin:1px}', index: 0 }] }),
+      ...Arr.makeBy(50, (nth) => set(20 + nth, 'top', `${nth}px`)),
+      set(80, 'left', '5px'),
+      set(90, 'top', '99px'),
+      rules(100, { removes: [{ index: 1 }] }),
+      rules(110, { adds: [{ rule: 'no rule at all', index: 0 }, { rule: 'h2{color:red}', index: 1 }] }),
+    ]
+    const player = dom_player(visit, { root: box() })
+    const said = (at: number) => {
+      player.pause(at)
+      const [sheet] = [...(player.iframe.contentDocument?.styleSheets ?? [])]
+      return Arr.map([...(sheet?.cssRules ?? [])], (rule) => rule.cssText.replace(/\s+/g, ' '))
+    }
+    const at_first = ['.card { color: red; }', '.card.rp-hover { color: blue; }']
+    const moments = [5, 15, 40, 85, 95, 105, 115]
+    const forward = Arr.map(moments, said)
+    assert.deepStrictEqual(forward[0], at_first)
+    assert.lengthOf(forward[1] ?? [], 3)
+    assert.include(forward[2]?.[0], 'top: 20px')
+    assert.include(forward[3]?.[0], 'top: 49px')
+    assert.include(forward[4]?.[0], 'top: 99px')
+    assert.lengthOf(forward[5] ?? [], 2)
+    // One this browser cannot read keeps its place, so the next goes where it was put.
+    assert.include(forward[6]?.[1], 'h2')
+    assert.deepStrictEqual(Arr.reverse(Arr.map(Arr.reverse(moments), said)), forward)
+    assert.deepStrictEqual(said(85), forward[3], 'from its middle')
+    assert.deepStrictEqual(said(5), at_first)
+    player.destroy()
+  })
+
+  it('hovers by a class of its own, and only where a page says hover', () => {
+    assert.deepStrictEqual(
+      Arr.map(
+        ['.a:hover>b', '.hover\\:red:hover{x:y}', '@media (hover:hover){.a:hover{x:y}}', '@media (any-hover: hover){}', '.a:not(:hover)', '.a:hover-card', '.a'],
+        hoverable,
+      ),
+      ['.a.rp-hover>b', '.hover\\:red.rp-hover{x:y}', '@media (hover:hover){.a.rp-hover{x:y}}', '@media (any-hover: hover){}', '.a:not(.rp-hover)', '.a:hover-card', '.a'],
+    )
   })
 
   it.effect('plays on the clock, frame by frame, and says when it has played to the end', () =>
