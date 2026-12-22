@@ -13,6 +13,7 @@ import * as Exit from 'effect/Exit'
 import * as Fiber from 'effect/Fiber'
 import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
+import * as Predicate from 'effect/Predicate'
 import * as Schema from 'effect/Schema'
 import * as Scope from 'effect/Scope'
 import { TestClock } from 'effect/testing'
@@ -548,7 +549,9 @@ describe('the DOM recorder, on Effect’s clock', () => {
       pointer('pointermove', 20)
       window.dispatchEvent(new Event('pagehide'))
       assert.lengthOf(sent, 2, 'before its half second is up')
-      const last = yield* decode_events(String(sent[1]?.init.body))
+      const body = sent[1]?.init.body
+      if (!Predicate.isString(body)) return assert.fail('a small last chunk goes as it is')
+      const last = yield* decode_events(body)
       const places = Arr.flatMap(last, ({ data }) => (Schema.is(DomIncremental)(data) && data.source === DOM_SOURCE.MouseMove ? data.positions : []))
       assert.deepStrictEqual(Arr.map(places, (place) => place.x), [10, 20])
     }).pipe(Effect.scoped),

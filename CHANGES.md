@@ -11,7 +11,11 @@ leveraging Effect"; the README and the repository's description "simpler and mor
 - **Effect's own checker runs in `pnpm check`** (`@effect/tsgo`, over tsrs), with the house rules as its severities
   and `effect-lint` for what it has no rule for. Both are at zero; what stays outside says why on its line
   (docs/effect-rules.md).
-- **The recorders are most of the way back to v0.8.4's speed**, which v0.9.0 had lost: @@SPEED@@
+- **The recorders are close to v0.8.4's speed again**, which v0.9.0 had lost (`scripts/bench.mjs`'s visit, a CPU 4× slower,
+  medians). DOM: 35.8 ms of script against 34.1 (11 visits each), and 3.4 ms more to start (40 each); it was 31 ms over.
+  Marks: 10 ms over (64.7 against 54.6, 9 each) before its last cuts, and not measured again since. Those took out a
+  tab's first `Intl.DateTimeFormat`, 31 ms of script that v0.8.4 had too: the time zone's name is asked of `Temporal`,
+  0.6 ms, where there is one.
 - **Every failure is said, with what explains it**: which chunk, how large and why (`ErrorReplayChunk`); what the viewer
   asked and what came back (`ErrorReplayViewer`); why a request was refused, on its span; a chunk not sent, a page not
   recorded, a change not drawn, in the console. A failed conformance check says what it asked, expected and got.
