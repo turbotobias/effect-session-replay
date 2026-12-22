@@ -61,9 +61,17 @@ why, with a number where there is one, on its line or the line above:
 // @effect-diagnostics-next-line globalFetch:off the recorder's one request; HttpClient is 20 kB of a guest's page
 ```
 
-Two files hold a measured hot path, and allow the loop rules whole: the recorder's work per DOM node
-(`src/record-dom/capture.ts`) and the player's per node it draws (`src/player-dom/play.ts`). Each is entered through one
-Effect, and its types are as strict as anywhere else.
+Hot paths and what every visitor downloads are plain code, each file saying so in its first lines with
+`effect-allow-file(…): <reason>`. Their types are as strict as anywhere else, and one Effect or one plain function enters
+each:
+
+- **In a recorded page**, with no Effect at all but its guards (`test/browser.test.ts` holds them to it):
+  `src/browser/record.ts`, `src/record-dom/engine.ts`, `watch.ts`, `pack.ts` and `page.ts`, `src/story/gather.ts`.
+  `record_page` and `capture` are the Effects around them.
+- **In the player**: `src/player-dom/page.ts` and `play.ts`.
+
+After a change to one, `node scripts/stress.mjs --base <the last release>` says what it costs on a big page, and
+`node scripts/fuzz.mjs` whether what is drawn is still what was there.
 
 ## What must not change
 

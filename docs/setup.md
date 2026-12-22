@@ -77,6 +77,9 @@ export default defineConfig({ plugins: [sessionReplay()] })
 
 Typing, bots, Do Not Track and Global Privacy Control are handled already.
 
+With a Content-Security-Policy, add `blob:` to `worker-src` so that big pages are compressed off the main thread. Without
+it, recording works all the same: pass `worker: false` in step 2's options, or the browser reports the refusal once a tab.
+
 ## 7 · Check
 
 Run the app, click around, open the viewer and play the visit. Then run the project's own type check and tests.

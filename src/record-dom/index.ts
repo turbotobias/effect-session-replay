@@ -42,9 +42,9 @@
  *
  * ## How it sends
  *
- * - a chunk {@link FLUSH_MS} after its first event, or at
- *   {@link FLUSH_EVENTS} events: a page where nothing happens has no timer of it, gzipped, to `ReplayTransport`'s base, the head
- *   in its header, the product's tags on it (`ReplayTags`);
+ * - a chunk {@link FLUSH_MS} after its first event, or at {@link FLUSH_EVENTS}
+ *   events, gzipped, to `ReplayTransport`'s base, the head in its header, the
+ *   product's tags on it (`ReplayTags`). Where nothing happens, nothing is timed;
  * - a mark every {@link ALIVE_MS} while the page is in view, so a reader who is
  *   only reading still shows as there;
  * - a chunk of a few words as it is, and one past {@link WORKER_CHARS} gzipped in a

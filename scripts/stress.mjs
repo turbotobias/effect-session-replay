@@ -333,7 +333,8 @@ const visit_of = () => {
     if (at % 6 === 0) events.push({ type: 3, timestamp: timestamp + 2, data: { source: 3, id: doc.id, x: 0, y: chance(9000) } })
     if (at % 20 === 0) events.push({ type: 3, timestamp: timestamp + 3, data: { source: 5, id: field.id, text: '*'.repeat(chance(20)), isChecked: false } })
     if (at % 12 === 0) events.push({ type: 3, timestamp: timestamp + 4, data: { source: 8, id: injected.id, adds: [{ rule: `.i${at} { margin: ${at % 5}px; }`, index: at / 12 }] } })
-    if (at % 10 === 0)
+    // The first places are said once the pointer has been somewhere for a while: none from before the picture.
+    if (at % 10 === 0 && at > 0)
       events.push({ type: 3, timestamp: timestamp + 1, data: { source: 1, positions: Array.from({ length: 5 }, (_, k) => ({ x: chance(1200), y: chance(700), id: rows[chance(rows.length)], timeOffset: -50 * (5 - k) })) } })
   }
   return events

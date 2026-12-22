@@ -27,7 +27,7 @@ pinned version in each product, and customisation only through the seams below. 
 | `@effect/ui` | `MessageLog`: what the recorder records, and the Wire version a chunk is in | Exact, optional peer, the snapshot Pace pins (`pkg.pr.new … @9a74c82`) |
 
 The DOM format took `@rrweb/record` as a peer from v0.2.0 to v0.5.2. From v0.6.0 its recorder and player are the core's
-own (`record-dom/capture.ts`, `player-dom/play.ts`), on the same wire, so nothing but `effect` is needed.
+own (`record-dom/watch.ts`, `player-dom/play.ts`), on the same wire, so nothing but `effect` is needed.
 
 Effect only, and from v0.6.0 nothing else. No framework code: no React, no Tailwind, no product's design system. The player's *model* is the core's;
 drawing it is the product's, with its own components.
@@ -430,10 +430,31 @@ in one page, the server being `handler` in a service worker over the Cache API, 
 the `gh-pages` branch, `node scripts/demo.mjs --publish`). `scripts/cost.mjs` measures what each README example costs;
 the README's numbers are its output, measured again when a change could move them.
 
+## Ten times less work (v0.11.0)
+
+The owner, 2026-12-22: "make it crazy fast … start at the fundamental level". Four decisions carry it, and a change to the
+DOM recorder or its player keeps them:
+
+- **No Effect in a page that calls `record()`.** The recorder's engine (`record-dom/engine.ts`) and its capture
+  (`watch.ts`) are plain code with everything handed in: the clock, the waits, `fetch`, what to do with a failure.
+  `record_page` hands in Effect's; `record()` hands in the browser's.
+- **The recorder does the page's work once.** A change is only noted when it happens. When the page is done, what changed is
+  read in one pass: a node added, moved ten times and taken out again costs nothing and sends nothing. The first picture is
+  2,000 nodes; the rest follow when the browser is idle, before anything else that is sent.
+- **Off the main thread, what can be.** A chunk of 32 kB or more is gzipped in a worker of four lines that lives while it is
+  needed (`pack.ts`). The rest cannot leave: only the page's own thread can read its DOM.
+- **The player seeks in a model, and draws once.** `player-dom/page.ts` keeps the page as plain objects with what undoes each
+  change. A seek walks the model there, forward or back, and the document gets only the difference, in one go.
+
+`scripts/stress.mjs` measures it on a page of 6,000 nodes, beside the release before and rrweb. `scripts/fuzz.mjs` makes
+pages up, changes them at random, and compares each moment replayed with the page as it was, node by node.
+
 ## Rules for anyone changing the core
 
 - **Nothing of a product lives in the core.** If something is needed, add a seam.
 - **A product never edits the pinned core.** A fix goes into the core, then the product moves its pin.
+- **What a visitor's page runs is measured, and what it draws is proved.** `scripts/stress.mjs` and `scripts/fuzz.mjs`
+  after any change to the DOM recorder or its player; no slower than the release before, no page drawn wrong.
 - **Types, then a test, then the code.** Every boundary gets a span (`Effect.fn`), and the core's tests pass before a
   tag.
 - **Never write an Effect API from memory:** `node_modules/effect/AGENTS.md`, `ai-docs/src/`, `dist/*.d.ts`;
