@@ -440,7 +440,7 @@ DOM recorder or its player keeps them:
   `record_page` hands in Effect's; `record()` hands in the browser's.
 - **The recorder does the page's work once.** A change is only noted when it happens. When the page is done, what changed is
   read in one pass: a node added, moved ten times and taken out again costs nothing and sends nothing. The first picture is
-  2,000 nodes; the rest follow when the browser is idle, before anything else that is sent.
+  2,000 nodes; the rest follow when the browser is idle, before anything else that is sent, and go once all are read.
 - **Off the main thread, what can be.** A chunk of 32 kB or more is gzipped in a worker of four lines that lives while it is
   needed (`pack.ts`). The rest cannot leave: only the page's own thread can read its DOM.
 - **The player seeks in a model, and draws once.** `player-dom/page.ts` keeps the page as plain objects with what undoes each

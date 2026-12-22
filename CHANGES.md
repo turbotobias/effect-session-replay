@@ -7,9 +7,35 @@ core reads a visit an older one recorded. `adopt.mjs` prints what lies between a
 
 The owner: "Make it crazy fast … start at the fundamental level … solve performance in terms of bundle size but mostly
 in terms of cpu, ram … move it off to the main thread". Measured by `scripts/stress.mjs` (new): a page of 6,000 nodes, and
-a ten-minute visit of 12,000 changes, on a fast Mac; medians of 3, the runs interleaved.
+a ten-minute visit of 12,000 changes, on a fast Mac; medians of 5, the runs interleaved.
 
-@@TABLE@@
+| ms of the page's thread | v0.11.0 | v0.10.0 | rrweb 2.4.0 |
+| --- | --- | --- | --- |
+| Start recording | 8.7 | 18.4 | 21.2 |
+| Longest the page stands still at the start | 7.5 | 17.2 | 20.1 |
+| 1,000 cards added | 0.6 to 6.7 | 50.8 | 22.7 |
+| A table of 545 rows turned round | 3.7 | 33.7 | 22 |
+| 1,500 tips put in and taken out | 3.3 | 3.5 | 8.2 |
+| 3,000 moves of the pointer | 2.6 | 2.5 | 0.4 |
+| 400 rules inserted | 1.8 | 4.1 | 0.3 |
+| Sending it | 16.3 | 45.7 | 26.1 |
+| Three seconds of nothing, a sheet adopted | 5.6 | 182.6 | 1 |
+| Heap | 1.6 MB | 1.7 MB | 10.3 MB |
+
+| The player | v0.11.0 | v0.10.0 |
+| --- | --- | --- |
+| A jump, median | 16.4 ms | 856.5 ms |
+| A jump, worst | 30.8 ms | 1,812 ms |
+| Five seconds back | 3.5 ms | 1,588 ms |
+| A second of play | 163 ms | 162 ms |
+| Of it, the player's own script | 8.7 ms | 39.7 ms |
+| Heap | 7.8 MB | 6.5 MB |
+
+A small page on a mid phone (`scripts/cost.mjs`, a CPU 4x slower): `record()` is 1.4 kB at load and 15.3 kB once a visitor
+is recorded (24.4 and 12.1). It takes 6 ms to boot (26), 78 to 100 ms of CPU a minute (143 to 209) and 0.4 MB (1).
+
+**Not faster:** a second of play, which is the browser's own drawing. **Heavier:** the viewer, 41.3 kB (37.5), and the
+player's heap. rrweb is still ahead on the pointer's moves and on rules.
 
 How (DESIGN.md, "How it is fast"):
 - **The recorder a page downloads is plain code**, entered through one function (`record-dom/engine.ts`, `watch.ts`).
@@ -17,28 +43,30 @@ How (DESIGN.md, "How it is fast"):
   spans and logs as before.
 - **What changed is read once, when the page is done with it.** Selectors are asked once a parent, not once a node.
   Adopted styles are read when a script reaches for them, not ten times a second.
-- **The first picture is 2,000 nodes**; the rest follow in slices of 4 ms while the browser is idle, or at once when the
-  page goes.
+- **The first picture is 2,000 nodes**; the rest follow in slices of 4 to 12 ms while the browser is idle, and go as soon as
+  all are read.
 - **A chunk of 32 kB or more is gzipped in a worker** (`worker`: on in `record()` and `recording()`, off in `record_page`
   and `start_dom_recording`). A few words go as they are.
 - **The player keeps the page as plain objects**, with what takes each change back. A seek walks there, either way, and the
   frame is given the difference once.
 
 Put right, found by `scripts/fuzz.mjs` (new), which makes pages up, changes them at random and compares every moment
-replayed with the page as it was (v0.10.0 drew @@FUZZ_OLD@@ of them wrong; this one, none of @@FUZZ_NEW@@):
+replayed with the page as it was (v0.10.0 drew 64 of 144 wrong; this one, none of 2,064 on 344 pages):
 - **Recorder.** A rule a script put into a `<style>` it had just moved was drawn twice. A scroll was said of a part since
   moved, which starts at its top. A left-out part shown, hidden or resized later kept its first size, and one put back no
   longer left out was recorded no further. A popover shown again lost its scroll. A box unticked and ticked again in one go
   could be left unticked.
 - **Player.** Dialogs and popovers were stacked in the page's order, not the order they opened in; and one that a dialog had
-  closed could stay closed, or open, after a jump. A part scrolled while
-  hidden stayed at its top. Going back over a changed rule could put it elsewhere in its sheet.
+  closed could stay closed, or open, after a jump. A part scrolled while hidden stayed at its top. Going back over a changed
+  rule could put it elsewhere in its sheet.
 - **Also.** A visit that began while the last one's chunk was gzipped was forgotten by the tab. Something the recorder could
   not read is logged, and never thrown into a call of the page's.
 
 Behaviour a product may notice:
 - A big page comes as a first picture and the rest as changes of the same moment. Play it with this version's player, or
   any that reads the wire.
+- A visitor who leaves a very big page within a second of its load may take the last of it along: on a CPU 6x slower, a
+  fifth of 12,000 nodes. v0.10.0 stood still until it had them all.
 - A chunk goes 2.5 s after its first event, where a timer ran all the time.
 - A chunk of a few words is `application/json`, not gzipped; the Worker gzips it, as it did a closing page's.
 - The player tells `cast`, `drawn` and `resize` once the frame is written, in the visit's order.

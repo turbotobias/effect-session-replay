@@ -4,7 +4,7 @@ Checked 2026-12-07 on each product's pricing page, docs and repository. Prices a
 
 | | License | Where it runs | Free | Recorder, gzipped | Masked by default | Do Not Track · GPC | On the timeline | Beyond replay |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| **effect-session-replay** | Apache-2.0 | A library on your server, visits in your bucket. No database | Free; storage is yours | **24.4 kB**, +12.1 kB when recorded | Typing | ✅ · ✅ | Errors, failed requests, rage taps | — |
+| **effect-session-replay** | Apache-2.0 | A library on your server, visits in your bucket. No database | Free; storage is yours | **1.4 kB**, +15.3 kB when recorded | Typing | ✅ · ✅ | Errors, failed requests, rage taps | — |
 | [rrweb](https://github.com/rrweb-io/rrweb) | MIT | A library; you build the server and the viewer | Free | 22.6 kB (record only) | Passwords | ❌ · ❌ | With plugins, no viewer | — |
 | [PostHog](https://posthog.com/pricing) | MIT, `ee/` apart | Cloud, or ~50 services (ClickHouse, Kafka…) self-hosted, unsupported | 5,000 a month | 129.8 kB, recorder extra | Inputs | Opt-in · ❌ | Console, network | Analytics, heatmaps, funnels, mobile |
 | [OpenReplay](https://openreplay.com/pricing) | AGPL-3.0 | Cloud, or ~15 services on one VM | Self-hosted | 67.9 kB | Inputs | Opt-in · ❌ | Console, network, errors | Analytics, heatmaps, funnels, mobile |
