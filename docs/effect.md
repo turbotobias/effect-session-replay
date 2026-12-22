@@ -42,7 +42,7 @@ All three share the gate, the visit, the transport, the head, the story and the 
 
 ```jsonc
 // package.json: pin a release tag. The lockfile pins its commit.
-"effect-session-replay": "github:turbotobias/effect-session-replay#v0.11.0",
+"effect-session-replay": "github:turbotobias/effect-session-replay#v0.11.1",
 "effect": "4.1.5"             // exact peer, and the only one (@effect/ui too, for eui-log)
 ```
 
