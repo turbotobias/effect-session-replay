@@ -35,7 +35,7 @@ import {
   type TDomWords,
 } from '../domain/dom'
 
-import { mark_of } from '../story/mark'
+import { mark_of } from '../story/read'
 import { story_moments, type TStoryMoment } from '../story/model'
 import { is_fields, objects_of, type TFields, type TWire } from './wire'
 

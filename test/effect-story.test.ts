@@ -35,7 +35,8 @@ import {
 } from '../src/player-marks'
 import { error_said, hear_early, listen_said, type TEarlyTab, type TSaid } from '../src/say'
 import { collecting_story } from '../src/story/collect'
-import { mark_of, summary_of, type TStoryMark } from '../src/story/mark'
+import { summary_of, type TStoryMark } from '../src/story/mark'
+import { mark_of } from '../src/story/read'
 import { VISIT_CHUNKS, VISIT_LOG } from './fixtures/visit'
 
 beforeAll(() => {

@@ -6,12 +6,12 @@
  * page loads, carries no Schema: what it builds is checked here as the
  * Worker's Schemas will check it (`./shape.ts`, which re-exports all of this).
  *
- * Total and synchronous, so plain functions (R1).
+ * Total and synchronous, so plain functions (R1), over plain arrays and records: `effect/Array`,
+ * `Option` and `Record` would bring 6 kB of a guest's page with them (`scripts/cost.mjs --payload`).
  */
-import * as Arr from 'effect/Array'
-import * as Option from 'effect/Option'
+// effect-allow-file(no-try, no-loop): the tab's own page loads this before anything else, with no Effect in it (scripts/cost.mjs --payload)
+// @effect-diagnostics preferEffectArray:off preferEffectRecord:off preferEffectString:off the same: 6 kB of a guest's page
 import * as Predicate from 'effect/Predicate'
-import * as Record from 'effect/Record'
 
 import type { Tags, TagsSaid, TReplayHead } from './shape'
 
@@ -91,11 +91,11 @@ export type TReplayTags = typeof Tags.Type
  * `Tags` checks it: a guest's tab carries no Schema.
  */
 export const tags_of = (said: typeof TagsSaid.Type): TReplayTags | undefined => {
-  const named = Arr.flatMap(Record.toEntries(said), ([name, value]) =>
+  const named = Object.entries(said).flatMap(([name, value]) =>
     TAG_NAME.test(name) && Predicate.isString(value) ? [[name, clip(value, TAG_KEPT)] as const] : [],
   )
-  const kept = Arr.filter(named, ([, cut]) => cut !== '').slice(0, TAGS_MOST)
-  return kept.length > 0 ? Record.fromEntries(kept) : undefined
+  const kept = named.filter(([, cut]) => cut !== '').slice(0, TAGS_MOST)
+  return kept.length > 0 ? Object.fromEntries(kept) : undefined
 }
 
 /* ── A visit's pages and where it came from ──────────────────────────────── */
@@ -111,15 +111,20 @@ export const head_opened = (head: TReplayHead, path: string): TReplayHead => {
   }
 }
 
-/** The host an address is on, or nothing for one that is not an address (`URL.canParse` is too new). */
-const host_of = Option.liftThrowable((address: string): string => new URL(address).host)
+/** The host an address is on, or none for one that is not an address (`URL.canParse` is too new). */
+const host_of = (address: string): string => {
+  try {
+    return new URL(address).host
+  } catch {
+    return ''
+  }
+}
 
 /** The host a visit came from, when it came from somewhere else: empty for none, or our own. */
-export const referrer_of = (referrer: string, here: string): string =>
-  Option.match(host_of(referrer), {
-    onNone: () => '',
-    onSome: (host) => (host === here ? '' : host.slice(0, PATH_KEPT)),
-  })
+export const referrer_of = (referrer: string, here: string): string => {
+  const host = referrer === '' ? '' : host_of(referrer)
+  return host === here ? '' : host.slice(0, PATH_KEPT)
+}
 
 /* ── The header ──────────────────────────────────────────────────────────── */
 
@@ -153,16 +158,15 @@ export type TDetail = (typeof DETAILS)[number]
  * then the campaign tags, last first, then the product's own tags, last
  * first. A visit is never refused for what it says of the visitor.
  */
-export const head_header = (head: TReplayHead): string =>
-  Arr.reduce(LET_GO, said_as(head), (said, let_go) =>
-    said.text.length <= MAX_HEAD_CHARS ? said : said_as(let_go(said.head)),
-  ).text
-
-/** A head and its header's text. */
-const said_as = (head: TReplayHead): { readonly head: TReplayHead; readonly text: string } => ({
-  head,
-  text: ascii_json(head),
-})
+export const head_header = (head: TReplayHead): string => {
+  const said = { head, text: ascii_json(head) }
+  for (const let_go of LET_GO) {
+    if (said.text.length <= MAX_HEAD_CHARS) break
+    said.head = let_go(said.head)
+    said.text = ascii_json(said.head)
+  }
+  return said.text
+}
 
 /** A head without one of the browser's details. */
 const without = (head: TReplayHead, detail: TDetail): TReplayHead => {
@@ -174,29 +178,29 @@ const without = (head: TReplayHead, detail: TDetail): TReplayHead => {
 /** A head with only the first `keep` campaign tags (`UTM_KEYS`) of those it had, and none when that is none. */
 const utm_kept = (head: TReplayHead, keep: number): TReplayHead => {
   const { utm, ...bare } = head
-  const kept = Arr.flatMap(UTM_KEYS.slice(0, keep), (key) => {
+  const kept = UTM_KEYS.slice(0, keep).flatMap((key) => {
     const value = utm?.[key]
     return Predicate.isUndefined(value) ? [] : [[key, value] as const]
   })
-  return kept.length > 0 ? { ...bare, utm: Record.fromEntries(kept) } : bare
+  return kept.length > 0 ? { ...bare, utm: Object.fromEntries(kept) } : bare
 }
 
 /** A head with only the first `keep` of the product's tags, and none when that is none. */
 const tags_kept = (head: TReplayHead, keep: number): TReplayHead => {
   const { tags, ...bare } = head
-  const kept = Record.toEntries(tags ?? {}).slice(0, keep)
-  return kept.length > 0 ? { ...bare, tags: Record.fromEntries(kept) } : bare
+  const kept = Object.entries(tags ?? {}).slice(0, keep)
+  return kept.length > 0 ? { ...bare, tags: Object.fromEntries(kept) } : bare
 }
 
 /**
  * What a head too heavy lets go, one at a time, in order: the details, then
  * the campaign tags, last first, then the product's tags, last first.
  */
-const LET_GO: ReadonlyArray<(head: TReplayHead) => TReplayHead> = [
-  ...Arr.map(DETAILS, (detail) => (head: TReplayHead) => without(head, detail)),
-  ...Arr.map(UTM_KEYS, (_, at) => (head: TReplayHead) => utm_kept(head, UTM_KEYS.length - 1 - at)),
+const LET_GO: ReadonlyArray<(head: TReplayHead) => TReplayHead> = /* @__PURE__ */ (() => [
+  ...DETAILS.map((detail) => (head: TReplayHead) => without(head, detail)),
+  ...UTM_KEYS.map((_, at) => (head: TReplayHead) => utm_kept(head, UTM_KEYS.length - 1 - at)),
   ...Array.from({ length: TAGS_MOST }, (_, at) => (head: TReplayHead) => tags_kept(head, TAGS_MOST - 1 - at)),
-]
+])()
 
 /**
  * JSON with every character past ASCII escaped: what the Worker's `HeadInHeader` (`Schema.fromJsonString(ReplayHead)`)
@@ -207,6 +211,5 @@ const ascii_json = (value: TReplayHead): string =>
   // @effect-diagnostics-next-line globalJson:off a guest's tab carries no Schema: fromJsonString adds 15.3 kB gzipped to record()
   JSON.stringify(value).replace(
     /[^ -~]/g,
-    // @effect-diagnostics-next-line preferEffectString:off a match is one character, so its code is always there
     (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`,
   )

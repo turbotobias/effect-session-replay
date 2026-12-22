@@ -46,7 +46,7 @@ import {
 } from '../src/record-dom/tab'
 import { ReplayMask, ReplayShare } from '../src/seams'
 import { SAMPLE_MASK, sample_seams } from '../src/testing'
-import { gunzip, json, kept_log, until, wait } from './recorders'
+import { json, kept_log, until, wait } from './recorders'
 
 const ID = 'c'.repeat(32)
 
@@ -515,8 +515,8 @@ describe('the DOM recorder, on Effect’s clock', () => {
       const before = recording.pending()
       yield* TestClock.adjust(1)
       yield* until_sent(sent, 3)
-      const body = sent.at(-1)?.init.body
-      const text = yield* gunzip(body instanceof ArrayBuffer ? body : new ArrayBuffer(0))
+      const text = sent.at(-1)?.init.body
+      if (!Predicate.isString(text)) return assert.fail('a few words go as they are, not gzipped')
       assert.strictEqual(before, 0)
       assert.include(text, `"tag":"${ALIVE_TAG}"`, 'a page still there says so')
     }).pipe(Effect.scoped),

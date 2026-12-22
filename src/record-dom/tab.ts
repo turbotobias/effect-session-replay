@@ -9,7 +9,11 @@ import * as Effect from 'effect/Effect'
 import * as Fiber from 'effect/Fiber'
 import * as Option from 'effect/Option'
 import * as Predicate from 'effect/Predicate'
-import * as Str from 'effect/String'
+
+import { kept_text, text_kept } from './page'
+import type { TLater } from './watch'
+
+export { gzipped, new_id, selectors } from './page'
 
 /** The listeners of {@link hearing}: each added now, and how to take it off kept in `off`. */
 const listener = (off: Array<() => void>) => {
@@ -82,7 +86,7 @@ export const from_page = Effect.fnUntraced(function* <R = never>() {
   const later: TLater = (ms, then) => clock.sleep(Duration.millis(ms)).pipe(Effect.andThen(Effect.sync(then)), during)
   return { run, during, later }
 })
-export type TLater = (ms: number, then: () => void) => void
+export type { TLater } from './watch'
 
 /** `then` at most every `ms`, and once more after the last call, for where it came to rest. */
 export const throttled = (now: () => number, later: TLater, ms: number, then: () => void) => {
@@ -124,25 +128,12 @@ export const every = Effect.fnUntraced(function* <R>(ms: number, beat: Effect.Ef
   yield* beat.pipe(Effect.delay(ms), Effect.forever({ disableYield: true }), Effect.forkScoped)
 })
 
-/** Text gzipped by the browser: what every recorder sends. */
-export const gzipped = (text: string): Promise<ArrayBuffer> =>
-  new Response(new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer()
-
-/** Selectors as one, the empty ones left out: a browser refuses `''`, and `a, `. */
-export const selectors = (each: ReadonlyArray<string>): string => Arr.join(Arr.filter(each, Str.isNonEmpty), ', ')
-
-/** A new visit's id: 32 hex digits of the browser's own randomness, on a page that is not https too, where `randomUUID` is not. */
-export const new_id = (): string =>
-  Arr.join(
-    Arr.map(Arr.fromIterable(crypto.getRandomValues(new Uint8Array(16))), (byte) => byte.toString(16).padStart(2, '0')),
-    '',
-  )
-
 /** What the tab keeps under `key` between its pages (`sessionStorage`): nothing where the browser refuses, as a private window can. */
-export const kept_in = Option.liftThrowable((win: Window, key: string): string | null => win.sessionStorage.getItem(key))
+export const kept_in = (win: Window, key: string): Option.Option<string> => Option.fromNullOr(kept_text(win, key))
 
 /** Keep `text` there. Where the browser refuses, the next page starts a visit of its own: still recorded. */
-export const store_in = Option.liftThrowable((win: Window, key: string, text: string): void => win.sessionStorage.setItem(key, text))
+export const store_in = (win: Window, key: string, text: string): Option.Option<void> =>
+  text_kept(win, key, text) ? Option.some(undefined) : Option.none()
 
 /**
  * The time zone the browser resolves (`Asia/Bangkok`): none where it throws, or says no name. Asked of

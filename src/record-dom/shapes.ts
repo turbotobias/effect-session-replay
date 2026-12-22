@@ -47,6 +47,12 @@ export const RecordOptions = Schema.Struct({
    * a function that gives them. At most eight; shown on the visit, and the viewer finds by them.
    */
   tags: Schema.optionalKey(Schema.Union([RecordTags, RecordTagsNow])),
+  /**
+   * Gzip a big chunk in a worker, off your page's thread: yes by default. The worker comes from a
+   * `blob:` address, so a Content-Security-Policy needs `worker-src blob:`; without it the browser
+   * says so once a tab, and the page's own thread does it. `false` never tries.
+   */
+  worker: Schema.optionalKey(Schema.Boolean),
 })
 
 /* ── The visit and its chunks ────────────────────────────────────────────── */
@@ -76,6 +82,11 @@ export const DomOptions = Schema.Struct({
   build: Schema.optionalKey(Schema.String),
   /** Where the tab keeps its visit between pages: `DOM_VISIT_KEY` by default. */
   visit_key: Schema.optionalKey(Schema.String),
+  /**
+   * Gzip a big chunk in a worker, off the page's thread (`./pack.ts`): no, unless the product says so,
+   * as its Content-Security-Policy must let one come from a `blob:` address (`worker-src blob:`).
+   */
+  worker: Schema.optionalKey(Schema.Boolean),
   /** What the tab sends with: the browser's `fetch`; a test's own. */
   fetch: Schema.optionalKey(Schema.declare(is_send, { expected: 'a fetch' })),
   /** Is this input a person's own? The browser's `isTrusted`; a test says so for its own. */

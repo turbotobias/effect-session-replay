@@ -12,7 +12,6 @@
  * run in a guest's tab, which carries no Schema, so what they read of the wire is checked here by
  * `Predicate`, field by field.
  */
-import * as Arr from 'effect/Array'
 import * as Predicate from 'effect/Predicate'
 
 import type { DomAttribute, DomEvent, DomOffset, DomWords } from './shape'
@@ -151,7 +150,7 @@ const field_of = <A>(value: A, key: string): TWire =>
 /** The objects in a list field, or none. */
 const list_of = <A>(value: A, key: string): ReadonlyArray<object> => {
   const list = field_of(value, key)
-  return Arr.isArray(list) ? Arr.filter(list, Predicate.isObjectOrArray) : []
+  return Array.isArray(list) ? list.filter(Predicate.isObjectOrArray) : []
 }
 
 /** Did the recorder leave this serialised node out (rrweb's `blockSelector`): only its class and its size came. */
@@ -195,17 +194,17 @@ export const left_out = (): TLeftOut => {
   /** A node and all it holds, as it came: each left-out part in it, a panel. */
   const learn = (node: TWire): void => {
     if (is_left_out(node)) keep_id(panels, node)
-    Arr.forEach(list_of(node, 'childNodes'), learn)
+    for (const child of list_of(node, 'childNodes')) learn(child)
   }
   /** A node added into a left-out part, and all it holds: never sent, never drawn. */
   const bury = (node: TWire): void => {
     keep_id(inside, node)
-    Arr.forEach(list_of(node, 'childNodes'), bury)
+    for (const child of list_of(node, 'childNodes')) bury(child)
   }
   /** A change of nodes, with those of a left-out part taken out. */
   const changed = <E extends TDomEvent>(event: E): E | undefined => {
     const said = list_of(event.data, 'adds')
-    const adds = Arr.filter(said, (add) => {
+    const adds = said.filter((add) => {
       const shown = !held(field_of(add, 'parentId'))
       ;(shown ? learn : bury)(field_of(add, 'node'))
       return shown
@@ -218,9 +217,9 @@ export const left_out = (): TLeftOut => {
     const outside = (change: object): boolean => !inside.has(field_of(change, 'id'))
     const left = {
       adds,
-      removes: Arr.filter(removes, (remove) => !held(field_of(remove, 'parentId')) && outside(remove)),
-      texts: Arr.filter(texts, outside),
-      attributes: Arr.filter(attributes, outside),
+      removes: removes.filter((remove) => !held(field_of(remove, 'parentId')) && outside(remove)),
+      texts: texts.filter(outside),
+      attributes: attributes.filter(outside),
     }
     const before = said.length + removes.length + texts.length + attributes.length
     const after = left.adds.length + left.removes.length + left.texts.length + left.attributes.length
@@ -240,11 +239,10 @@ export const left_out = (): TLeftOut => {
     if (inside.size === 0) return event
     if (inside.has(data_field(event, 'id'))) return undefined
     // What a move or a selection lists, each aimed at a node.
-    const key = Arr.isArray(data_field(event, 'positions')) ? 'positions' : 'ranges'
+    const key = Array.isArray(data_field(event, 'positions')) ? 'positions' : 'ranges'
     const said = data_field(event, key)
-    if (!Arr.isArray(said)) return event
-    const left = Arr.filter(
-      list_of(event.data, key),
+    if (!Array.isArray(said)) return event
+    const left = list_of(event.data, key).filter(
       (one) => !inside.has(field_of(one, 'id')) && !inside.has(field_of(one, 'start')) && !inside.has(field_of(one, 'end')),
     )
     if (left.length === said.length) return event

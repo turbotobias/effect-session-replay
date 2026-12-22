@@ -28,13 +28,14 @@ export const PHONE = /\+?\d[\d\s().-]{7,}\d/g
 export const PHONE_DIGITS = 9
 
 /** Every letter of a text a star; its spaces stay, so the page keeps its shape. */
-export const stars = (text: string): string => text.replace(/\S/g, '*')
+export const stars = (text: string): string => text.replace(/\S+/g, (run) => '*'.repeat(run.length))
 
 /** A text with every email and phone number in it masked. */
-export const contacts_masked = (text: string): string =>
-  text
-    .replace(EMAIL_FROM_START, (_, before: string, email: string) => `${before}${stars(email)}`)
-    .replace(PHONE, (run) => (run.replace(/\D/g, '').length >= PHONE_DIGITS ? stars(run) : run))
+export const contacts_masked = (text: string): string => {
+  // Asked of every text on a page, and most hold neither: an email has its `@`, a phone number its digits.
+  const said = text.includes('@') ? text.replace(EMAIL_FROM_START, (_, before: string, email: string) => `${before}${stars(email)}`) : text
+  return said.length < PHONE_DIGITS ? said : said.replace(PHONE, (run) => (run.replace(/\D/g, '').length >= PHONE_DIGITS ? stars(run) : run))
+}
 
 /**
  * As much of an element as masking asks of it: whether it stands inside one

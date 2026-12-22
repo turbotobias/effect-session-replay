@@ -13,6 +13,7 @@ import * as Layer from 'effect/Layer'
 
 import type { TReplayTags } from '../domain/shape'
 import { cut_path } from '../story/mark'
+import { DOM_MASK, OWN_VISIT, type TDomMask, type TShareSeam, type TStorySeam } from './defaults'
 import type { ChunkComing, ChunkSaid, PlayerWords, VisitBegun } from './shapes'
 
 /** The page's address, as `ReplayPages`' default reads it: said here, so a Worker's types (no DOM) read the seams too. */
@@ -121,15 +122,7 @@ export class ReplayTransport extends Context.Service<
     Layer.succeed(ReplayTransport, { base })
 }
 
-/** Where the replay routes are mounted when nobody says (v0.7.0, `record` and `handler`): `/api/replay/:id/:seq`. */
-export const DEFAULT_ENDPOINT = '/api'
-
-/** The opt-out cookie when nobody names one (v0.7.0): a browser holding `replay=off` is never recorded. */
-export const DEFAULT_COOKIE = 'replay'
-
-/** One chunk of a tab's replay, under the transport's base. */
-export const chunk_path = (base: string, id: string, seq: number): string =>
-  `${base}/replay/${id}/${seq}`
+export { DEFAULT_COOKIE, DEFAULT_ENDPOINT, DOM_MASK, chunk_path, type TDomMask, type TShareNow, type TStorySeam } from './defaults'
 
 /** A tab's replay forgotten by the tab that made it, under the transport's base. */
 export const forget_path = (base: string, id: string, started: number): string =>
@@ -217,59 +210,14 @@ export const ReplayEvents = Context.Reference<{
 /* ── v0.2.0: the rrweb format's seams ────────────────────────────────────── */
 
 /**
- * What a product's page says to the DOM recorder (`../record-dom`) of the
- * visit it records now:
- *
- * - `Own` — the recorder keeps a visit of its own across the tab's pages, as
- *   the log's recorder does: a new one after half an hour away. The default.
- * - `Shared` — the product's visit, by its id (32 hex digits) and when it
- *   began: a page that records only while the reader shares their visit
- *   (Keawloon's chat) names the visit the rest of its pages know.
- * - `Off` — nothing is recorded now; what the tab holds unsent is dropped.
- */
-export type TShareNow =
-  | { readonly _tag: 'Own' }
-  | { readonly _tag: 'Shared'; readonly id: string; readonly started: number }
-  | { readonly _tag: 'Off' }
-
-/**
  * When the DOM recorder records: `now` says which visit, if any, and `heard`
  * runs `then` each time the product may have changed its mind (the reader
  * ticked or unticked sharing), and gives back how to stop hearing. By
  * default the recorder's own visit, always.
  */
-export const ReplayShare = Context.Reference<{
-  readonly now: () => TShareNow
-  readonly heard: (then: () => void) => () => void
-}>('effect-session-replay/ReplayShare', {
-  defaultValue: () => ({ now: () => ({ _tag: 'Own' }), heard: () => () => {} }),
+export const ReplayShare = Context.Reference<TShareSeam>('effect-session-replay/ReplayShare', {
+  defaultValue: () => OWN_VISIT,
 })
-
-/**
- * What the DOM recorder keeps from a page, beyond what it keeps from every
- * page (every field masked, every email and run of nine digits or more
- * masked wherever it stands, every frame left out):
- *
- * - `personal` — elements whose every letter is masked: a reader's own
- *   details shown back to them;
- * - `blocked` — elements left out whole, drawn by a player as hidden (a chat,
- *   a card's form);
- * - `cut` — what is cut from each chunk's JSON as it is sent: a key that
- *   stands in a link or an attribute. Never more than it cuts: the events
- *   must still read.
- */
-export type TDomMask = {
-  readonly personal: string
-  readonly blocked: string
-  readonly cut: (json: string) => string
-}
-
-/** The core's own: elements marked `data-replay-mask` and `data-replay-block`, and nothing cut. */
-export const DOM_MASK: TDomMask = {
-  personal: '[data-replay-mask]',
-  blocked: '[data-replay-block]',
-  cut: (json) => json,
-}
 
 /** What the DOM recorder masks, leaves out and cuts on the product's pages. */
 export const ReplayMask = Context.Reference<TDomMask>('effect-session-replay/ReplayMask', {
@@ -335,8 +283,6 @@ export const replay_visits = (given: Partial<TReplayVisits>): TReplayVisits => (
  * the core's `cut_path` by default, which cuts every part that looks like a key). A product whose
  * paths carry a key the core would not see gives its own (Keawloon: a booking's token).
  */
-export type TStorySeam = { readonly on: boolean; readonly cut: (path: string) => string }
-
 export const ReplayStory = /* @__PURE__ */ Context.Reference<TStorySeam>('effect-session-replay/ReplayStory', {
   defaultValue: () => ({ on: true, cut: cut_path }),
 })

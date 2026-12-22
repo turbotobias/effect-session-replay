@@ -15,6 +15,7 @@
   "license": "Apache-2.0",
   "repository": "github:turbotobias/effect-session-replay",
   "packageManager": "pnpm@10.25.0",
+  "sideEffects": false,
   "exports": {
     ".": "./src/browser/index.ts",
     "./browser": "./src/browser/index.ts",
