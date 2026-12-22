@@ -6,23 +6,25 @@
  */
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
-import { HttpRouter, type HttpServerResponse } from 'effect/http'
+import { HttpRouter } from 'effect/http'
 
 import type { TConformanceDoor, TConformanceProduct } from '../conformance'
 import type { TReplayBucket, TVisitBegun } from '../seams'
 import { WORDS_EN } from '../seams'
 import {
-  chunk_route,
-  drawn_route,
-  forget_route,
-  health_route,
-  list_route,
-  open_route,
-  probe_route,
-  watch_chunk_route,
-  watch_forget_route,
+  chunk_endpoint,
+  drawn_endpoint,
+  forget_endpoint,
+  health_endpoint,
+  list_endpoint,
+  open_endpoint,
+  probe_endpoint,
+  ReplayDoorLive,
+  watch_chunk_endpoint,
+  watch_forget_endpoint,
   watched_behind,
 } from '../server/ingest'
+import { mounted, over_seams } from '../server/door'
 import { Replays } from '../server/store'
 import { memory_bucket } from './bucket'
 import { SAMPLE_BASE, SAMPLE_DOM_WORDS, SAMPLE_MASK, SAMPLE_RULES, sample_seams, sample_visits } from './sample'
@@ -38,32 +40,35 @@ export const sample_door = (
   const begun: Array<TVisitBegun> = []
   const ended: Array<string> = []
   const forgot: Array<string> = []
-  const seams = Replays.layer.pipe(
-    Layer.provideMerge(sample_seams({ bucket, admits, told: begun, visits: sample_visits(ended, forgot) })),
+  const product = sample_seams({ bucket, admits, told: begun, visits: sample_visits(ended, forgot) })
+  const seams = Layer.mergeAll(Replays.layer, ReplayDoorLive).pipe(
+    Layer.provideMerge(product),
+    Layer.merge(watched_behind),
   )
-  const served = <E, R>(route: Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>) =>
-    route.pipe(Effect.provide(Layer.mergeAll(seams, watched_behind)))
-  const app = HttpRouter.toWebHandler(
-    HttpRouter.addAll([
-      HttpRouter.route('POST', `${SAMPLE_BASE}/replay/:id/forget`, served(forget_route)),
-      HttpRouter.route('POST', `${SAMPLE_BASE}/replay/:id/probe`, served(probe_route)),
-      HttpRouter.route('GET', `${SAMPLE_BASE}/replay/health`, served(health_route)),
-      HttpRouter.route('POST', `${SAMPLE_BASE}/admin/replays/:name/drawn`, served(drawn_route)),
-      HttpRouter.route('POST', `${SAMPLE_BASE}/replay/:id/:seq([0-9]+)`, served(chunk_route)),
-      HttpRouter.route('GET', `${SAMPLE_BASE}/admin/replays`, served(list_route)),
-      HttpRouter.route('GET', `${SAMPLE_BASE}/admin/replays/:name`, served(open_route)),
-      HttpRouter.route('GET', `${SAMPLE_BASE}/admin/replays/:name/:seq([0-9]+)`, served(watch_chunk_route)),
-      HttpRouter.route('POST', `${SAMPLE_BASE}/admin/replays/:name/forget`, served(watch_forget_route)),
-    ]),
-    { disableLogger: true },
+  const routes = HttpRouter.addAll(
+    Effect.all(
+      [
+        mounted('POST', `${SAMPLE_BASE}/replay/:id/forget`, forget_endpoint),
+        mounted('POST', `${SAMPLE_BASE}/replay/:id/probe`, probe_endpoint),
+        mounted('GET', `${SAMPLE_BASE}/replay/health`, health_endpoint),
+        mounted('POST', `${SAMPLE_BASE}/admin/replays/:name/drawn`, drawn_endpoint),
+        mounted('POST', `${SAMPLE_BASE}/replay/:id/:seq([0-9]+)`, chunk_endpoint),
+        mounted('GET', `${SAMPLE_BASE}/admin/replays`, list_endpoint),
+        mounted('GET', `${SAMPLE_BASE}/admin/replays/:name`, open_endpoint),
+        mounted('GET', `${SAMPLE_BASE}/admin/replays/:name/:seq([0-9]+)`, watch_chunk_endpoint),
+        mounted('POST', `${SAMPLE_BASE}/admin/replays/:name/forget`, watch_forget_endpoint),
+      ],
+      { concurrency: 1 },
+    ),
   )
+  const app = HttpRouter.toWebHandler(over_seams(routes, seams), { disableLogger: true })
   return {
     fetch: (request) => app.handler(request),
     bucket,
     told: () => begun.length,
     begun,
     forgot,
-    // effect-allow(no-async): the conformance run (`../conformance`) awaits a Promise; the sample's end is a push
+    // @effect-diagnostics-next-line asyncFunction:off the conformance run (`../conformance`) awaits a Promise; the sample's end is a push
     end: async (id) => void ended.push(id),
   }
 }
@@ -79,7 +84,7 @@ export const SAMPLE_PRODUCT: TConformanceProduct = {
 }
 
 /**
- * The sample product recording its pages as rrweb's events (v0.2.0), over
+ * The sample product recording its pages as rrweb's events, over
  * the buckets `bucket` makes (a fresh one in memory each, by default; a test
  * gives one over SQL).
  */

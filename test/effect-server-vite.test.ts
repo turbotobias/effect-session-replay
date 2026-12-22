@@ -1,18 +1,16 @@
 /**
- * The Vite plugin (`../src/vite`), plain JavaScript over Effect: what it says
+ * The Vite plugin (`../src/vite`): what it says
  * to a page, which addresses may watch, its hooks as Vite calls them, and the
  * dev server's middleware over a real Node server.
  */
-import { mkdtemp, rm } from 'node:fs/promises'
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
-import type { AddressInfo } from 'node:net'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import type { IncomingMessage, ServerResponse } from 'node:http'
 
 import { assert, describe, it } from '@effect/vitest'
 import * as Effect from 'effect/Effect'
+import { FetchHttpClient, HttpClient } from 'effect/http'
 
-import sessionReplay, { loopback, options_said } from '../src/vite/index.js'
+import sessionReplay, { loopback, options_said } from '../src/vite'
+import { folder, gives, serving } from './serving'
 
 type TMiddleware = (req: IncomingMessage, res: ServerResponse, next: (error?: unknown) => void) => void
 
@@ -83,10 +81,7 @@ describe('sessionReplay', () => {
 
   it.effect('serves the viewer and the routes to this machine, refuses anywhere else, and hands on the rest', () =>
     Effect.gen(function* () {
-      const root = yield* Effect.acquireRelease(
-        Effect.promise(() => mkdtemp(join(tmpdir(), 'replay-vite-'))),
-        (dir) => Effect.promise(() => rm(dir, { recursive: true, force: true })),
-      )
+      const root = yield* folder
       const said: Array<string> = []
       const used: Array<TMiddleware> = []
       const failing = { now: false }
@@ -108,36 +103,31 @@ describe('sessionReplay', () => {
       const [use] = used
       assert.isDefined(use)
       const handed: Array<unknown> = []
-      const origin = yield* Effect.acquireRelease(
-        Effect.callback<{ readonly http: Server; readonly origin: string }>((resume) => {
-          const http = createServer((req, res) =>
-            use!(req, res, (error) => {
-              handed.push(error)
-              res.statusCode = error === undefined ? 299 : 500
-              res.end()
-            }),
-          )
-          http.listen(0, '127.0.0.1', () =>
-            resume(Effect.succeed({ http, origin: `http://127.0.0.1:${(http.address() as AddressInfo).port}` })),
-          )
+      const origin = yield* serving((req, res) =>
+        use!(req, res, (error) => {
+          handed.push(error)
+          res.statusCode = error === undefined ? 299 : 500
+          res.end()
         }),
-        ({ http }) => Effect.sync(() => http.close()),
-      ).pipe(Effect.map(({ origin }) => origin))
+      )
 
-      const page = yield* Effect.promise(() => fetch(`${origin}/__session-replay/`))
+      const page = yield* HttpClient.get(`${origin}/__session-replay/`)
       assert.strictEqual(page.status, 200)
-      assert.strictEqual(page.headers.get('content-type'), 'text/html; charset=utf-8')
-      assert.include(yield* Effect.promise(() => page.text()), "viewer(document.body, { endpoint: '/__session-replay' })")
+      assert.strictEqual(page.headers['content-type'], 'text/html; charset=utf-8')
+      const html = yield* page.text
+      assert.include(html, "viewer(document.body, { endpoint: '/__session-replay' })")
 
-      const list = yield* Effect.promise(() => fetch(`${origin}/__session-replay/admin/replays`))
+      const list = yield* HttpClient.get(`${origin}/__session-replay/admin/replays`)
       assert.strictEqual(list.status, 200)
-      assert.deepStrictEqual(yield* Effect.promise(() => list.json()), { replays: [], cursor: null })
+      yield* gives(list.json, { replays: [], cursor: null })
 
-      assert.strictEqual((yield* Effect.promise(() => fetch(`${origin}/elsewhere`))).status, 299)
+      const elsewhere = yield* HttpClient.get(`${origin}/elsewhere`)
+      assert.strictEqual(elsewhere.status, 299)
       assert.deepStrictEqual(handed, [undefined])
 
       failing.now = true
-      assert.strictEqual((yield* Effect.promise(() => fetch(`${origin}/__session-replay`))).status, 500)
+      const failed = yield* HttpClient.get(`${origin}/__session-replay`)
+      assert.strictEqual(failed.status, 500)
       assert.strictEqual((handed[1] as Error).message, 'transform failed')
 
       // From anywhere else: refused, before anything is read.
@@ -153,6 +143,6 @@ describe('sessionReplay', () => {
         () => assert.fail('a refused request goes no further'),
       )
       assert.deepStrictEqual(refused, { status: 403, body: 'Replays are watched from this machine only.' })
-    }).pipe(Effect.scoped),
+    }).pipe(Effect.scoped, Effect.provide(FetchHttpClient.layer)),
   )
 })

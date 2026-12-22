@@ -5,6 +5,7 @@
  */
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
+import * as Record from 'effect/Record'
 
 import type { TGateRules } from '../gate'
 import {
@@ -60,7 +61,7 @@ export const sample_seams = (
   )
 
 /**
- * The sample's DOM pages (v0.2.0): what it masks, leaves out and cuts — a
+ * The sample's DOM pages: what it masks, leaves out and cuts — a
  * made-up key in its links (`/key/<8>`) — and its secret tag (`key`).
  */
 export const SAMPLE_MASK: TDomMask = {
@@ -75,7 +76,7 @@ export const SAMPLE_MASK: TDomMask = {
 export const sample_visits = (ended: ReadonlyArray<string>, forgot: Array<string> = []): TReplayVisits =>
   replay_visits({
     coming: (chunk) => Effect.succeed(ended.includes(chunk.id) ? 'over' : 'keep'),
-    stored: (tags) => Object.fromEntries(Object.entries(tags).filter(([name]) => name !== 'key')),
+    stored: (tags) => Record.filter(tags, (_, name) => name !== 'key'),
     forgotten: ({ name }) => Effect.sync(() => void forgot.push(name)),
   })
 

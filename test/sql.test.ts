@@ -1,5 +1,5 @@
 /**
- * `ReplayStorage`'s SqlClient half (v0.2.0) on SQLite, as a product's D1 is:
+ * `ReplayStorage`'s SqlClient half on SQLite, as a product's D1 is:
  * the store's own logic over a table of the core's — a head kept, listed a
  * page at a time newest first, opened, read back, forgotten and swept — and
  * the conformance suite green on the sample product's rrweb pages with its
@@ -7,14 +7,17 @@
  */
 import { SqliteClient } from '@effect/sql-sqlite-node'
 import { assert, describe, it } from '@effect/vitest'
+import * as Arr from 'effect/Array'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
-import { SqlClient } from 'effect/sql'
+import * as Schema from 'effect/Schema'
+import { SqlClient, SqlSchema } from 'effect/sql'
 
 import { conformance, failures } from '../src/conformance'
 import { replay_name, type TReplay } from '../src/domain/shape'
 import { REPLAY_MIGRATIONS, Replays, migrate, migration_sql, sql_bucket } from '../src/server'
 import { SAMPLE_PRODUCT, sample_dom_product } from '../src/testing'
+import { gives } from './serving'
 
 /** A database of its own, the core's tables in it. */
 const database = () => Layer.effectDiscard(migrate()).pipe(Layer.provideMerge(SqliteClient.layer({ filename: ':memory:' })))
@@ -50,7 +53,7 @@ describe('the store in SQL', () => {
     Effect.gen(function* () {
       const bucket = yield* fresh_bucket
       const replays = yield* Replays.pipe(Effect.provide(Replays.layerFrom(bucket)))
-      const ids = ['a', 'b', 'c'].map((letter) => letter.repeat(32))
+      const ids = Arr.map(['a', 'b', 'c'], (letter) => letter.repeat(32))
       for (const [at, id] of ids.entries()) {
         const name = replay_name(1_000_000 + at, id)
         yield* replays.put({ name, seq: 0, body: bytes(at), head: head(1_000_000 + at) })
@@ -58,19 +61,20 @@ describe('the store in SQL', () => {
       }
       const first = yield* replays.list(null, 2)
       assert.deepStrictEqual(
-        first.replays.map((row) => row.name),
+        Arr.map(first.replays, (row) => row.name),
         [replay_name(1_000_002, ids[2] ?? ''), replay_name(1_000_001, ids[1] ?? '')],
       )
       assert.isNotNull(first.cursor)
       const second = yield* replays.list(first.cursor, 2)
-      assert.deepStrictEqual(second.replays.map((row) => row.name), [replay_name(1_000_000, ids[0] ?? '')])
+      assert.deepStrictEqual(Arr.map(second.replays, (row) => row.name), [replay_name(1_000_000, ids[0] ?? '')])
       assert.isNull(second.cursor)
       assert.strictEqual(second.replays[0]?.chunks, 2)
       assert.strictEqual(second.replays[0]?.format, 'rrweb')
 
       const name = replay_name(1_000_001, ids[1] ?? '')
       assert.deepStrictEqual((yield* replays.open(name)).chunks, [0, 1])
-      assert.deepStrictEqual([...new Uint8Array(yield* replays.chunk(name, 1))], [31, 139, 11, 1, 2, 3])
+      const chunk = yield* replays.chunk(name, 1)
+      assert.deepStrictEqual([...new Uint8Array(chunk)], [31, 139, 11, 1, 2, 3])
       const missing = yield* Effect.flip(replays.chunk(name, 7))
       assert.strictEqual(missing.reason, 'not_found')
 
@@ -78,8 +82,9 @@ describe('the store in SQL', () => {
       assert.strictEqual((yield* replays.list(null)).replays.length, 2)
       assert.strictEqual((yield* Effect.flip(replays.open(name))).reason, 'not_found')
       // Retention: the visit that ended first goes, the newer stays.
-      assert.strictEqual(yield* replays.sweep(1_000_000 + 5_000 + 1), 1)
-      assert.deepStrictEqual((yield* replays.list(null)).replays.map((row) => row.name), [replay_name(1_000_002, ids[2] ?? '')])
+      yield* gives(replays.sweep(1_000_000 + 5_000 + 1), 1)
+      const left = yield* replays.list(null)
+      assert.deepStrictEqual(Arr.map(left.replays, (row) => row.name), [replay_name(1_000_002, ids[2] ?? '')])
     }).pipe(Effect.scoped),
   )
 
@@ -100,8 +105,12 @@ describe('the store in SQL', () => {
     Effect.gen(function* () {
       yield* migrate()
       const sql = yield* SqlClient.SqlClient
-      const tables = yield* sql<{ name: string }>`select name from sqlite_master where type = 'table' and name = 'replay_object'`
-      assert.lengthOf(tables, 1)
+      const tables = SqlSchema.findAll({
+        Request: Schema.String,
+        Result: Schema.Struct({ name: Schema.String }),
+        execute: (name) => sql`select name from sqlite_master where type = 'table' and name = ${name}`,
+      })
+      yield* gives(tables('replay_object'), [{ name: 'replay_object' }])
       assert.strictEqual(REPLAY_MIGRATIONS.length, 1)
       assert.include(migration_sql(), 'create table if not exists replay_object')
     }).pipe(Effect.provide(database())),
@@ -120,7 +129,7 @@ describe('conformance, rrweb and SQL', () => {
   it.effect('the sample product with rrweb pages, its replays in SQL: every check green', () =>
     Effect.gen(function* () {
       // A database for each door the suite opens, as a fresh Worker's would be.
-      const buckets = yield* Effect.forEach(Array.from({ length: 16 }), () => fresh_bucket)
+      const buckets = yield* Effect.forEach(Arr.range(1, 16), () => fresh_bucket, { concurrency: 1 })
       let next = 0
       const checks = yield* conformance({
         ...sample_dom_product(() => {
@@ -136,9 +145,10 @@ describe('conformance, rrweb and SQL', () => {
     }).pipe(Effect.scoped),
   )
 
-  it.effect('a product that hands the suite nothing new still answers its twenty-five (v0.5.0: the probe and the count)', () =>
+  it.effect('a product that hands the suite nothing new still answers its twenty-five', () =>
     Effect.gen(function* () {
-      assert.lengthOf(yield* conformance(SAMPLE_PRODUCT), 25)
+      const checks = yield* conformance(SAMPLE_PRODUCT)
+      assert.lengthOf(checks, 25)
     }),
   )
 })

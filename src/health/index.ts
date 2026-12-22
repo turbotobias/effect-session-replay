@@ -1,6 +1,6 @@
 /**
  * A console's player, telling its product what it found wrong with a replay
- * it drew (v0.5.0): `tell_drawn` sends the report to the product's watch wire,
+ * it drew: `tell_drawn` sends the report to the product's watch wire,
  * `POST <watch>/replays/:name/drawn` (`drawn_route`, `../server`, and
  * `marks_drawn_route`, `../server-marks`), behind the product's own
  * `ReplayWatcher`. The store keeps it beside the replays, the Worker logs it
@@ -39,7 +39,7 @@ export const tell_drawn: (path: string, report: TDrawnReport) => Effect.Effect<b
   function* (path: string, report: TDrawnReport) {
     yield* Effect.annotateCurrentSpan({ 'replay.player': report.player, 'replay.problem': report.problem })
     if (!Predicate.isFunction(Reflect.get(navigator, 'sendBeacon'))) return false
-    // effect-allow(no-json): a guest's console never loads effect/Schema (test/browser.test.ts); the report is two strings
+    // @effect-diagnostics-next-line globalJsonInEffect:off a guest's console never loads effect/Schema (test/browser.test.ts); the report is two strings
     const body = new Blob([JSON.stringify(report)], { type: 'application/json' })
     return navigator.sendBeacon(path, body)
   },

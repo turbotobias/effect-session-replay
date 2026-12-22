@@ -5,17 +5,21 @@
  */
 import { SqliteClient } from '@effect/sql-sqlite-node'
 import { assert, describe, it, layer } from '@effect/vitest'
+import * as Arr from 'effect/Array'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
+import * as Record from 'effect/Record'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 import { HttpServerRequest } from 'effect/http'
+import { SqlClient } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 
 import { browser_of, device_of, os_of, replay_name, type TReplayHead } from '../src/domain/shape'
 import { ReplayStorage, type TReplayBucket } from '../src/seams'
 import {
+  AT_ONCE,
   BlobBytes,
   BucketListing,
   BucketPage,
@@ -58,6 +62,7 @@ import {
 } from '../src/server'
 import { MarksChunks, MarksStore, same_origin } from '../src/server-marks'
 import { Kept, memory_bucket, memory_objects } from '../src/testing/bucket'
+import { gives } from './serving'
 
 const ID = 'a'.repeat(32)
 const bytes = (...values: ReadonlyArray<number>) => new Uint8Array(values).buffer
@@ -94,12 +99,12 @@ describe('ReplayObjects', () => {
       const objects = yield* ReplayObjects.pipe(Effect.provide(ReplayObjects.layerFrom(memory_bucket())))
       yield* objects.put('k/1', bytes(1, 2), { at: '5' })
       yield* objects.put('k/2', null)
-      assert.deepStrictEqual(Option.map(yield* objects.get('k/1'), seen), Option.some([1, 2]))
-      assert.isTrue(Option.isNone(yield* objects.get('none')))
+      yield* gives(Effect.map(objects.get('k/1'), Option.map(seen)), Option.some([1, 2]))
+      yield* gives(objects.get('none'), Option.none())
       const page = yield* objects.list({ prefix: 'k/', include: ['customMetadata'] })
       assert.deepStrictEqual(page.objects, [{ key: 'k/1', customMetadata: { at: '5' } }, { key: 'k/2', customMetadata: undefined }])
       yield* objects.delete(['k/1'])
-      assert.deepStrictEqual(yield* keys_under(objects, ''), ['k/2'])
+      yield* gives(keys_under(objects, ''), ['k/2'])
     }),
   )
 
@@ -110,7 +115,7 @@ describe('ReplayObjects', () => {
         Effect.provide(ReplayObjects.layer.pipe(Layer.provide(ReplayStorage.layer(bucket)))),
       )
       yield* objects.put('x', bytes(7))
-      assert.deepStrictEqual(Object.keys(bucket.objects), ['x'])
+      assert.deepStrictEqual(Record.keys(bucket.objects), ['x'])
     }),
   )
 
@@ -123,6 +128,8 @@ describe('ReplayObjects', () => {
       assert.strictEqual((yield* Effect.flip(objects.get('g'))).call, 'get')
       assert.strictEqual((yield* Effect.flip(objects.list({ prefix: 'p' }))).key, 'p')
       assert.strictEqual((yield* Effect.flip(objects.delete(['d', 'e']))).call, 'delete')
+      // Nothing to delete asks nothing of the bucket.
+      yield* objects.delete([])
     }),
   )
 
@@ -131,21 +138,21 @@ describe('ReplayObjects', () => {
       const bucket = memory_bucket()
       const under = objects_under(objects_of(bucket), 'probe/')
       yield* under.put('heads/x', null, { head: 'h' })
-      assert.deepStrictEqual(Object.keys(bucket.objects), ['probe/heads/x'])
+      assert.deepStrictEqual(Record.keys(bucket.objects), ['probe/heads/x'])
       assert.deepStrictEqual((yield* under.list({ prefix: 'heads/', include: ['customMetadata'] })).objects, [
         { key: 'heads/x', customMetadata: { head: 'h' } },
       ])
       yield* under.delete(['heads/x'])
-      assert.deepStrictEqual(Object.keys(bucket.objects), [])
+      assert.deepStrictEqual(Record.keys(bucket.objects), [])
     }),
   )
 
   it.effect('listed walks every page, as the bucket hands them over', () =>
     Effect.gen(function* () {
       const objects = memory_objects({}, 2)
-      yield* Effect.forEach(['a', 'b', 'c', 'd', 'e'], (key) => objects.put(key, null), { discard: true })
-      assert.strictEqual(yield* Stream.runCount(listed(objects, { prefix: '' })), 5)
-      assert.deepStrictEqual(yield* keys_under(objects, ''), ['a', 'b', 'c', 'd', 'e'])
+      yield* Effect.forEach(['a', 'b', 'c', 'd', 'e'], (key) => objects.put(key, null), { concurrency: 1, discard: true })
+      yield* gives(Stream.runCount(listed(objects, { prefix: '' })), 5)
+      yield* gives(keys_under(objects, ''), ['a', 'b', 'c', 'd', 'e'])
     }),
   )
 
@@ -156,21 +163,21 @@ describe('ReplayObjects', () => {
         ...memory_objects({}),
         delete: (keys) => Effect.sync(() => void calls.push(keys.length)),
       }
-      yield* delete_all(counting, Array.from({ length: DELETE_MOST * 2 + 1 }, (_, at) => `k${at}`))
+      yield* delete_all(counting, Arr.makeBy(DELETE_MOST * 2 + 1, (at) => `k${at}`))
       assert.deepStrictEqual(calls, [1000, 1000, 1])
       yield* delete_all(counting, [])
       assert.lengthOf(calls, 3)
     }),
   )
 
-  it('its listing and page are Schemas', () => {
-    assert.deepStrictEqual(Schema.decodeUnknownSync(BucketListing)({ prefix: 'p', limit: 2 }), { prefix: 'p', limit: 2 })
-    assert.throws(() => Schema.decodeUnknownSync(BucketListing)({ prefix: 'p', include: ['other'] }))
-    assert.deepStrictEqual(Schema.decodeUnknownSync(BucketPage)({ objects: [{ key: 'k' }], truncated: false }), {
-      objects: [{ key: 'k' }],
-      truncated: false,
-    })
-  })
+  it.effect('its listing and page are Schemas', () =>
+    Effect.gen(function* () {
+      yield* gives(Schema.decodeEffect(BucketListing)({ prefix: 'p', limit: 2 }), { prefix: 'p', limit: 2 })
+      yield* Effect.flip(Schema.decodeUnknownEffect(BucketListing)({ prefix: 'p', include: ['other'] }))
+      const page = { objects: [{ key: 'k' }], truncated: false }
+      yield* gives(Schema.decodeEffect(BucketPage)(page), page)
+    }),
+  )
 })
 
 describe('bucket_over and bucket_of_layer', () => {
@@ -181,21 +188,22 @@ describe('bucket_over and bucket_of_layer', () => {
       yield* Effect.promise(() => bucket.put('a', bytes(3), { customMetadata: { m: '1' } }))
       yield* Effect.promise(() => bucket.put('b', null))
       const got = yield* Effect.promise(() => bucket.get('a'))
-      assert.deepStrictEqual(seen(yield* Effect.promise(() => got!.arrayBuffer())), [3])
-      assert.isNull(yield* Effect.promise(() => bucket.get('none')))
+      yield* gives(Effect.map(Effect.promise(() => got!.arrayBuffer()), seen), [3])
+      yield* gives(Effect.promise(() => bucket.get('none')), null)
       assert.deepStrictEqual(
         (yield* Effect.promise(() => bucket.list({ prefix: '', include: ['customMetadata'] }))).objects,
         [{ key: 'a', customMetadata: { m: '1' } }, { key: 'b', customMetadata: undefined }],
       )
       yield* Effect.promise(() => bucket.delete('a'))
       yield* Effect.promise(() => bucket.delete(['b']))
-      assert.deepStrictEqual(Object.keys(kept), [])
+      assert.deepStrictEqual(Record.keys(kept), [])
     }),
   )
 
   it.effect('rejects with the ErrorBucket the call failed with', () =>
     Effect.gen(function* () {
-      const bucket = bucket_over((use) => Effect.runPromise(use(objects_of(broken))))
+      const services = yield* Effect.context<never>()
+      const bucket = bucket_over((use) => Effect.runPromiseWith(services)(use(objects_of(broken))))
       const error = yield* Effect.promise(() => bucket.put('k', null).then(() => undefined, (cause: unknown) => cause))
       assert.instanceOf(error, ErrorBucket)
     }),
@@ -207,13 +215,13 @@ describe('memory_objects', () => {
     Effect.gen(function* () {
       const kept = {}
       const objects = memory_objects(kept, 2)
-      yield* Effect.forEach(['c', 'a', 'b'], (key) => objects.put(key, bytes(1)), { discard: true })
-      assert.deepStrictEqual(yield* objects.list({ prefix: '' }), {
+      yield* Effect.forEach(['c', 'a', 'b'], (key) => objects.put(key, bytes(1)), { concurrency: 1, discard: true })
+      yield* gives(objects.list({ prefix: '' }), {
         objects: [{ key: 'a', customMetadata: undefined }, { key: 'b', customMetadata: undefined }],
         truncated: true,
         cursor: '2',
       })
-      assert.deepStrictEqual(yield* objects.list({ prefix: '', cursor: '2' }), {
+      yield* gives(objects.list({ prefix: '', cursor: '2' }), {
         objects: [{ key: 'c', customMetadata: undefined }],
         truncated: false,
       })
@@ -223,16 +231,36 @@ describe('memory_objects', () => {
   )
 })
 
+describe('a cursor of the core\'s own buckets', () => {
+  it.effect('that is not one of theirs fails the listing, and is never taken as the first page', () =>
+    Effect.gen(function* () {
+      const objects = memory_objects({ a: { body: null } })
+      yield* Effect.forEach(
+        ['heads/x', '-1', '0.5', 'NaN'],
+        (cursor) =>
+          objects.list({ prefix: '', cursor }).pipe(
+            Effect.flip,
+            Effect.map((error) => assert.strictEqual(error.call, 'list')),
+          ),
+        { concurrency: 1, discard: true },
+      )
+    }),
+  )
+})
+
 describe('health', () => {
   const report = { player: 'web', problem: 'no-page' } as const
 
-  it('keys a report by visit, player and problem; reads its time, none as 0', () => {
+  it.effect('keys a report by visit, player and problem; reads its time, or none', () =>
+    Effect.gen(function* () {
     assert.strictEqual(drawn_key('v', report), 'drawn/v/web/no-page')
-    assert.deepStrictEqual(Schema.encodeSync(DrawnMeta)({ at: 5 }), { at: '5' })
-    assert.strictEqual(heard_at({ key: 'k', customMetadata: { at: '42' } }), 42)
-    assert.strictEqual(heard_at({ key: 'k' }), 0)
+    yield* gives(Schema.encodeEffect(DrawnMeta)({ at: 5 }), { at: '5' })
+    assert.deepStrictEqual(heard_at({ key: 'k', customMetadata: { at: '42' } }), Option.some(42))
+    assert.isTrue(Option.isNone(heard_at({ key: 'k' })))
+    assert.isTrue(Option.isNone(heard_at({ key: 'k', customMetadata: { at: 'soon' } })))
     assert.strictEqual(base64_of(new Uint8Array([1, 2, 3])), 'AQID')
-  })
+    }),
+  )
 
   it.effect('keeps a report at the clock\'s now, counts since, and sweeps before', () =>
     Effect.gen(function* () {
@@ -241,10 +269,22 @@ describe('health', () => {
       yield* keep_drawn(objects, 'v1', report)
       yield* TestClock.setTime(9_000)
       yield* keep_drawn(objects, 'v2', report)
-      assert.strictEqual(yield* count_drawn(objects, 5_000), 2)
-      assert.strictEqual(yield* count_drawn(objects, 5_001), 1)
-      assert.strictEqual(yield* sweep_drawn(objects, 9_000), 1)
-      assert.deepStrictEqual(yield* keys_under(objects, ''), ['drawn/v2/web/no-page'])
+      yield* gives(count_drawn(objects, 5_000), 2)
+      yield* gives(count_drawn(objects, 5_001), 1)
+      yield* gives(sweep_drawn(objects, 9_000), 1)
+      yield* gives(keys_under(objects, ''), ['drawn/v2/web/no-page'])
+    }),
+  )
+
+  it.effect('a report whose time does not read is never counted, and goes with the first sweep', () =>
+    Effect.gen(function* () {
+      const objects = memory_objects({})
+      yield* TestClock.setTime(5_000)
+      yield* keep_drawn(objects, 'v1', report)
+      yield* objects.put('drawn/v2/web/blank', null, { at: 'soon' })
+      yield* gives(count_drawn(objects, 0), 1)
+      yield* gives(sweep_drawn(objects, 0), 1)
+      yield* gives(keys_under(objects, ''), ['drawn/v1/web/no-page'])
     }),
   )
 
@@ -253,8 +293,9 @@ describe('health', () => {
       const bucket = memory_bucket()
       const probes = prefixed(bucket, 'probe/')
       yield* Effect.promise(() => probes.put('x', bytes(1)))
-      assert.deepStrictEqual(Object.keys(bucket.objects), ['probe/x'])
-      assert.deepStrictEqual((yield* Effect.promise(() => probes.list({ prefix: '' }))).objects.map((object) => object.key), ['x'])
+      assert.deepStrictEqual(Record.keys(bucket.objects), ['probe/x'])
+      const page = yield* Effect.promise(() => probes.list({ prefix: '' }))
+      assert.deepStrictEqual(Arr.map(page.objects, (object) => object.key), ['x'])
     }),
   )
 })
@@ -275,10 +316,10 @@ describe('Replays', () => {
       yield* replays.put({ name, seq: 0, body: bytes(1), head: HEAD })
       yield* replays.put({ name, seq: 1, body: bytes(2), head: { ...HEAD, chunks: 2 } })
       const page = yield* replays.list(null)
-      assert.deepStrictEqual(page.replays.map((row) => [row.name, row.chunks]), [[name, 2]])
+      assert.deepStrictEqual(Arr.map(page.replays, (row) => [row.name, row.chunks]), [[name, 2]])
       assert.isNull(page.cursor)
       assert.deepStrictEqual((yield* replays.open(name)).chunks, [0, 1])
-      assert.deepStrictEqual(seen(yield* replays.chunk(name, 1)), [2])
+      yield* gives(Effect.map(replays.chunk(name, 1), seen), [2])
       assert.strictEqual((yield* Effect.flip(replays.chunk(name, 9))).reason, 'not_found')
       yield* replays.forget(name)
       assert.strictEqual((yield* Effect.flip(replays.open(name))).reason, 'not_found')
@@ -292,7 +333,8 @@ describe('Replays', () => {
       assert.strictEqual((yield* Effect.flip(replays.drawn('nope', { player: 'web', problem: 'blank' }))).reason, 'not_found')
       const down = yield* Replays.pipe(Effect.provide(Replays.layerFrom(broken)))
       assert.strictEqual((yield* Effect.flip(down.list(null))).reason, 'store')
-      assert.strictEqual((yield* Effect.flip(unanswered(new ErrorBucket({ call: 'get', key: 'k', cause: null })))).reason, 'store')
+      const said = yield* ErrorBucket.make({ call: 'get', key: 'k', cause: null }).pipe(unanswered, Effect.flip)
+      assert.deepStrictEqual([said.reason, said.key], ['store', 'k'])
     }).pipe(Effect.provide(Replays.layerTest())),
   )
 
@@ -302,7 +344,7 @@ describe('Replays', () => {
       yield* Effect.forEach(
         ['1', '2', '3'],
         (digit) => replays.put({ name: replay_name(HEAD.started + Number(digit), digit.repeat(32)), seq: 0, body: bytes(1), head: HEAD }),
-        { discard: true },
+        { concurrency: 1, discard: true },
       )
       const first = yield* replays.list(null, 2)
       assert.lengthOf(first.replays, 2)
@@ -320,10 +362,94 @@ describe('Replays', () => {
       yield* replays.put({ name, seq: 0, body: bytes(1), head: HEAD })
       yield* replays.probe.put({ name, seq: 0, body: bytes(1), head: HEAD })
       yield* replays.drawn(name, { player: 'web', problem: 'blank' })
-      assert.strictEqual(yield* replays.undrawn(0), 1)
-      assert.strictEqual(yield* replays.sweep(HEAD.last), 0 + 0 + 1)
-      assert.strictEqual(yield* replays.sweep(HEAD.last + 1), 2)
-      assert.deepStrictEqual(Object.keys(bucket.objects), [])
+      yield* gives(replays.undrawn(0), 1)
+      yield* gives(replays.sweep(HEAD.last), 1)
+      yield* gives(replays.sweep(HEAD.last + 1), 2)
+      assert.deepStrictEqual(Record.keys(bucket.objects), [])
+    }),
+  )
+})
+
+/** A bucket in memory that keeps the calls made of it, each taking a turn of the clock, and how many ran at once. */
+const watched_bucket = () => {
+  const calls: Array<string> = []
+  const running = { now: 0, most: 0 }
+  const inner = memory_objects({}, 1_000)
+  const counted = <A, E>(call: string, effect: Effect.Effect<A, E>) =>
+    Effect.acquireUseRelease(
+      Effect.sync(() => {
+        calls.push(call)
+        running.now += 1
+        running.most = Math.max(running.most, running.now)
+      }),
+      () => Effect.andThen(Effect.yieldNow, effect),
+      () =>
+        Effect.sync(() => {
+          running.now -= 1
+        }),
+    )
+  const objects: TReplayObjects = {
+    put: (key, body, meta) => counted(`put ${key}`, inner.put(key, body, meta)),
+    get: (key) => counted(`get ${key}`, inner.get(key)),
+    list: (listing) => counted(`list ${listing.prefix}`, inner.list(listing)),
+    delete: (keys) => counted(`delete ${Arr.join(keys, ' ')}`, inner.delete(keys)),
+  }
+  return { calls, running, objects }
+}
+
+describe('the store, its calls of the bucket', () => {
+  const names = Arr.makeBy(3, (at) => replay_name(HEAD.started + at, `${at}`.repeat(32)))
+
+  it.effect('a probe is read six chunks at a time, in the visit\'s order', () =>
+    Effect.gen(function* () {
+      const { objects, running } = watched_bucket()
+      const context = yield* Effect.context<never>()
+      const replays = yield* Replays.pipe(
+        Effect.provide(Replays.layerFrom(bucket_over((use) => Effect.runPromiseWith(context)(use(objects))))),
+      )
+      const name = replay_name(HEAD.started, ID)
+      yield* Effect.forEach(
+        Arr.range(0, 19),
+        (seq) => replays.probe.put({ name, seq, body: bytes(seq), head: { ...HEAD, chunks: seq + 1 } }),
+        { concurrency: 1, discard: true },
+      )
+      running.most = 0
+      const taken = yield* replays.probe.take(name)
+      assert.deepStrictEqual(Arr.map(taken.chunks, seen), Arr.map(Arr.range(0, 19), (seq) => [seq]))
+      assert.strictEqual(running.most, AT_ONCE)
+    }),
+  )
+
+  it.effect('a sweep deletes every chunk before any head, a thousand keys a call', () =>
+    Effect.gen(function* () {
+      const { calls, objects } = watched_bucket()
+      const context = yield* Effect.context<never>()
+      const replays = yield* Replays.pipe(
+        Effect.provide(Replays.layerFrom(bucket_over((use) => Effect.runPromiseWith(context)(use(objects))))),
+      )
+      yield* Effect.forEach(names, (name) => replays.put({ name, seq: 0, body: bytes(1), head: HEAD }), {
+        concurrency: 1,
+        discard: true,
+      })
+      yield* gives(replays.sweep(HEAD.last + 1), 3)
+      const deletes = Arr.filter(calls, (call) => call.startsWith('delete '))
+      assert.lengthOf(deletes, 2)
+      assert.match(deletes[0] ?? '', /^delete chunks\/\S+ chunks\/\S+ chunks\/\S+$/)
+      assert.match(deletes[1] ?? '', /^delete heads\/\S+ heads\/\S+ heads\/\S+$/)
+      yield* gives(keys_under(objects, ''), [])
+    }),
+  )
+
+  it.effect('a head whose tags are none a head may carry is not kept, and says so', () =>
+    Effect.gen(function* () {
+      const bucket = memory_bucket()
+      const replays = yield* Replays.pipe(Effect.provide(Replays.layerFrom(bucket)))
+      const name = replay_name(HEAD.started, ID)
+      // A product that blanks a tag, rather than leaving it out.
+      const head = { ...HEAD, tags: { user: '' } }
+      const error = yield* Effect.flip(replays.put({ name, seq: 0, body: bytes(1), head }))
+      assert.deepStrictEqual([error.reason, error.key], ['head', `heads/${name}`])
+      assert.deepStrictEqual(Record.keys(bucket.objects), [])
     }),
   )
 })
@@ -336,11 +462,11 @@ describe('MarksStore', () => {
       const store = yield* MarksStore
       yield* store.put({ id, seq: 1, body: bytes(2), format: 'tt1' })
       yield* store.put({ id, seq: 0, body: bytes(1), format: undefined })
-      assert.deepStrictEqual(yield* store.open(id), { seqs: [0, 1], format: 'tt1' })
-      assert.deepStrictEqual(seen(yield* store.chunk(id, 0)), [1])
+      yield* gives(store.open(id), { seqs: [0, 1], format: 'tt1' })
+      yield* gives(Effect.map(store.chunk(id, 0), seen), [1])
       assert.strictEqual((yield* Effect.flip(store.chunk(id, 5))).reason, 'not_found')
-      assert.strictEqual(yield* store.forget(id), 2)
-      assert.deepStrictEqual(yield* store.open(id), { seqs: [], format: 'rrweb' })
+      yield* gives(store.forget(id), 2)
+      yield* gives(store.open(id), { seqs: [], format: 'rrweb' })
       assert.strictEqual((yield* Effect.flip(store.probe.take(id))).reason, 'not_found')
       assert.isTrue(Schema.is(MarksChunks)({ seqs: [0], format: 'tt1' }))
     }).pipe(Effect.provide(MarksStore.layerTest())),
@@ -353,8 +479,8 @@ describe('MarksStore', () => {
         Effect.provide(MarksStore.layer.pipe(Layer.provide(ReplayStorage.layer(memory_bucket())))),
       )
       yield* store.drawn(id, { player: 'marks', problem: 'no-marks' })
-      assert.strictEqual(yield* store.undrawn(100), 1)
-      assert.strictEqual(yield* store.undrawn(101), 0)
+      yield* gives(store.undrawn(100), 1)
+      yield* gives(store.undrawn(101), 0)
     }),
   )
 })
@@ -369,17 +495,28 @@ describe('SQL objects', () => {
         yield* objects.put('a/1', bytes(1, 2), { head: 'h' })
         yield* objects.put('a/2', null)
         yield* objects.put('b/1', bytes(3))
-        assert.deepStrictEqual(Option.map(yield* objects.get('a/1'), seen), Option.some([1, 2]))
-        assert.isTrue(Option.isNone(yield* objects.get('a/2')))
+        yield* gives(Effect.map(objects.get('a/1'), Option.map(seen)), Option.some([1, 2]))
+        yield* gives(objects.get('a/2'), Option.none())
         const first = yield* objects.list({ prefix: 'a/', limit: 1, include: ['customMetadata'] })
         assert.deepStrictEqual(first, { objects: [{ key: 'a/1', customMetadata: { head: 'h' } }], truncated: true, cursor: 'a/1' })
         const second = yield* objects.list({ prefix: 'a/', cursor: 'a/1' })
         assert.deepStrictEqual(second, { objects: [{ key: 'a/2', customMetadata: undefined }], truncated: false })
-        const many = Array.from({ length: 200 }, (_, at) => `m/${String(at).padStart(3, '0')}`)
-        yield* Effect.forEach(many, (key) => objects.put(key, null), { discard: true })
-        assert.lengthOf(yield* keys_under(objects, 'm/'), 200)
+        const many = Arr.makeBy(200, (at) => `m/${String(at).padStart(3, '0')}`)
+        yield* Effect.forEach(many, (key) => objects.put(key, null), { concurrency: 1, discard: true })
+        yield* gives(keys_under(objects, 'm/'), many)
         yield* objects.delete(many)
-        assert.deepStrictEqual(yield* keys_under(objects, ''), ['a/1', 'a/2', 'b/1'])
+        yield* gives(keys_under(objects, ''), ['a/1', 'a/2', 'b/1'])
+      }),
+    )
+
+    it.effect('a body that is no blob is the store failing, never a chunk there is not', () =>
+      Effect.gen(function* () {
+        const objects = yield* ReplayObjects
+        const sql = yield* SqlClient.SqlClient
+        yield* sql`insert into replay_object (key, body) values ('odd', 'text')`
+        const error = yield* Effect.flip(objects.get('odd'))
+        assert.deepStrictEqual([error.call, error.key], ['get', 'odd'])
+        yield* objects.delete(['odd'])
       }),
     )
 
@@ -387,38 +524,43 @@ describe('SQL objects', () => {
       Effect.gen(function* () {
         const objects = yield* sql_objects()
         yield* objects.put('z', bytes(9))
-        assert.deepStrictEqual(Option.map(yield* objects.get('z'), seen), Option.some([9]))
+        yield* gives(Effect.map(objects.get('z'), Option.map(seen)), Option.some([9]))
       }),
     )
   })
 
-  it('reads a blob however a driver hands it back, and metadata that is not JSON of strings as none', () => {
-    const decode = Schema.decodeUnknownSync(BlobBytes)
-    assert.deepStrictEqual(seen(decode(bytes(1, 2))), [1, 2])
-    assert.deepStrictEqual(seen(decode(new Uint8Array([0, 5, 6]).subarray(1))), [5, 6])
-    assert.deepStrictEqual(seen(decode([7, 8])), [7, 8])
-    assert.throws(() => decode('text'))
-    const meta = Schema.decodeUnknownSync(MetaText)
-    assert.deepStrictEqual(meta('{"head":"x"}'), { head: 'x' })
-    assert.isNull(meta('{nope'))
-    assert.isNull(meta('{"n":1}'))
-    assert.isNull(meta(null))
-    assert.isTrue(REPLAY_MIGRATIONS.every(Schema.is(ReplayMigration)))
-  })
+  it.effect('reads a blob however a driver hands it back, and metadata that is not JSON of strings as none', () =>
+    Effect.gen(function* () {
+      const decode = Schema.decodeUnknownEffect(BlobBytes)
+      yield* gives(Effect.map(decode(bytes(1, 2)), seen), [1, 2])
+      yield* gives(Effect.map(decode(new Uint8Array([0, 5, 6]).subarray(1)), seen), [5, 6])
+      yield* gives(Effect.map(decode([7, 8]), seen), [7, 8])
+      yield* Effect.flip(decode('text'))
+      const meta = Schema.decodeEffect(MetaText)
+      yield* gives(meta('{"head":"x"}'), { head: 'x' })
+      yield* gives(meta('{nope'), null)
+      yield* gives(meta('{"n":1}'), null)
+      yield* gives(meta(null), null)
+      assert.isTrue(Arr.every(REPLAY_MIGRATIONS, Schema.is(ReplayMigration)))
+    }),
+  )
 })
 
 describe('the door', () => {
   const agent = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1'
   const plain = { device: device_of(agent), browser: browser_of(agent), os: os_of(agent) }
 
-  it('keeps of Cloudflare\'s word only what is what its name says', () => {
+  it.effect('keeps of Cloudflare\'s word only what is what its name says', () =>
+    Effect.gen(function* () {
     const said = { country: 'NO', city: ' Oslo ', region: 'Oslo', continent: 'EU', asOrganization: 'Telenor', asn: 2119, colo: 'OSL', clientTcpRtt: 12, postalCode: '0150' }
     const where = { ...plain, country: 'NO', city: 'Oslo', region: 'Oslo', continent: 'EU', network: 'Telenor', asn: 2119, colo: 'OSL', rtt_ms: 12 }
     assert.deepStrictEqual(where_of(said, agent), where)
-    assert.deepStrictEqual(where_said(Schema.decodeUnknownSync(CfSaid)(said), agent), where)
+    const cloudflare = yield* Schema.decodeEffect(CfSaid)(said)
+    assert.deepStrictEqual(where_said(cloudflare, agent), where)
     assert.deepStrictEqual(where_of({ city: 3, asn: 0.5, clientTcpRtt: 0, continent: 'europe', colo: 'osl' }, agent), { ...plain, country: '' })
     assert.deepStrictEqual(where_of(undefined, agent), { ...plain, country: '' })
-  })
+    }),
+  )
 
   it('reads `cf` off the request the platform handed over, and nothing where there is none', () => {
     const web = new Request('https://example.com/')
@@ -438,9 +580,12 @@ describe('the door', () => {
   it.effect('gzips a chunk that came plain, and keeps one that came gzipped', () =>
     Effect.gen(function* () {
       const plain_chunk = new TextEncoder().encode('[{"t":0}]')
-      const zipped = new Uint8Array(yield* gzipped(plain_chunk))
+      const zipped = yield* Effect.map(gzipped(plain_chunk), (buffer) => new Uint8Array(buffer))
       assert.deepStrictEqual([zipped[0], zipped[1]], [0x1f, 0x8b])
-      assert.deepStrictEqual(seen(yield* gzipped(zipped)), [...zipped])
+      yield* gives(Effect.map(gzipped(zipped), seen), [...zipped])
+      // A chunk that is part of a larger buffer is kept alone.
+      const part = new Uint8Array([9, 9, ...zipped]).subarray(2)
+      yield* gives(Effect.map(gzipped(part), seen), [...zipped])
     }),
   )
 

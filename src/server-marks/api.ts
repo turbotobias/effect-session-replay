@@ -16,16 +16,15 @@
  * of itself is in its address, read as `MarksAddress` by `./ingest.ts`.
  */
 import * as Schema from 'effect/Schema'
-import { HttpApi, HttpApiEndpoint, HttpApiGroup } from 'effect/http-api'
+import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from 'effect/http-api'
 
 import { ChunkBytes, DrawnReport, ReplayNotFound, ReplayUnavailable, ReplayWatcher } from '../api'
-import { HttpApiSchema } from 'effect/http-api'
 
 /**
  * Not a chunk of a marks visit: an address that does not say one
  * (`MarksAddress`), a body that is empty, or neither gzip nor a JSON array.
  */
-export class MarksRefused extends Schema.TaggedError<MarksRefused>()(
+export class MarksRefused extends Schema.TaggedError<MarksRefused, { readonly brand: unique symbol }>()(
   'MarksRefused',
   { reason: Schema.Literals(['address', 'empty', 'unreadable']) },
   { httpApiStatus: 400 },
@@ -40,8 +39,8 @@ const SeqParam = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 9_999 
 /** What a player needs before the chunks: Desk's manifest, as a site serves it. */
 export const MarksManifest = Schema.Struct({
   /** When the visit started, ms since 1970. */
-  startedAt: Schema.Number,
-  durationMs: Schema.Number,
+  startedAt: Schema.Finite,
+  durationMs: Schema.Finite,
   /** The chunks there are, by number, in order. */
   chunks: Schema.Array(Schema.Int),
   /** `tt1`, or `rrweb` for a visit recorded before (a chunk with no format). */
@@ -54,7 +53,7 @@ export const MarksManifest = Schema.Struct({
 })
 export type TMarksManifest = typeof MarksManifest.Type
 
-/** The probe's visit, read back whole (v0.5.0): its format, and every chunk's gzipped bytes in base64, in order. */
+/** The probe's visit, read back whole: its format, and every chunk's gzipped bytes in base64, in order. */
 export const MarksProbeTaken = Schema.Struct({
   format: Schema.Literals(['tt1', 'rrweb']),
   chunks: Schema.Array(Schema.String.check(Schema.isBase64())),

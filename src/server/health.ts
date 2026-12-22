@@ -1,5 +1,5 @@
 /**
- * What the Worker keeps of a replay's health (v0.5.0), in the product's own
+ * What the Worker keeps of a replay's health, in the product's own
  * bucket beside the replays, for both formats' stores (`./store.ts`,
  * `../server-marks/store.ts`):
  *
@@ -17,6 +17,7 @@
  *
  * @see ../domain/drawn.ts — the problems
  */
+import * as Arr from 'effect/Array'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
@@ -60,50 +61,48 @@ export const drawn_key = (visit: string, report: TDrawnReport): string =>
   `${DRAWN}${visit}/${report.player}/${report.problem}`
 
 /** A report's metadata: when it was heard, ms since 1970, as a string. */
-export const DrawnMeta = Schema.Struct({ at: Schema.NumberFromString })
+export const DrawnMeta = Schema.Struct({ at: Schema.FiniteFromString })
 export type TDrawnMeta = typeof DrawnMeta.Type
 
-const encode_meta = Schema.encodeSync(DrawnMeta)
 const decode_meta = Schema.decodeUnknownOption(DrawnMeta)
 
-/** When a report was heard: a report kept with no time reads as the first moment there was. */
-export const heard_at = (object: TBucketObject): number =>
-  Option.match(decode_meta(object.customMetadata), { onNone: () => 0, onSome: (meta) => meta.at })
+/** When a report was heard: none for a report whose time does not read. */
+export const heard_at = (object: TBucketObject): Option.Option<number> =>
+  Option.map(decode_meta(object.customMetadata), (meta) => meta.at)
 
 /** Keep what a player heard of a visit, now. */
-export const keep_drawn = Effect.fn('replays.drawn.put')(function* (
+export const keep_drawn = Effect.fn('replay.drawn.keep')(function* (
   objects: TReplayObjects,
   visit: string,
   report: TDrawnReport,
 ): Effect.fn.Return<void, ErrorBucket> {
   const at = yield* Clock.currentTimeMillis
   yield* Effect.annotateCurrentSpan({ 'replay.player': report.player, 'replay.problem': report.problem })
-  yield* objects.put(drawn_key(visit, report), null, encode_meta({ at }))
+  yield* objects.put(drawn_key(visit, report), null, { at: String(at) } satisfies typeof DrawnMeta.Encoded)
 })
 
 /** Every report kept, as the bucket hands them over. */
 const drawn_kept = (objects: TReplayObjects) => listed(objects, { prefix: DRAWN, include: ['customMetadata'] })
 
-/** How many reports were heard since `since`. */
-export const count_drawn = Effect.fn('replays.drawn.count')(function* (
+/** How many reports were heard since `since`. One whose time does not read is not counted, and said on the span. */
+export const count_drawn = Effect.fn('replay.drawn.count')(function* (
   objects: TReplayObjects,
   since: number,
 ): Effect.fn.Return<number, ErrorBucket> {
-  const heard = yield* drawn_kept(objects).pipe(
-    Stream.filter((object) => heard_at(object) >= since),
-    Stream.runCount,
-  )
-  yield* Effect.annotateCurrentSpan({ 'replay.undrawn': heard })
+  const reports = yield* Stream.runCollect(drawn_kept(objects))
+  const times = Arr.getSomes(Arr.map(reports, heard_at))
+  const heard = Arr.filter(times, (at) => at >= since).length
+  yield* Effect.annotateCurrentSpan({ 'replay.undrawn': heard, 'replay.unread': reports.length - times.length })
   return heard
 })
 
-/** Retention: every report heard before `before` goes. How many went. */
-export const sweep_drawn = Effect.fn('replays.drawn.sweep')(function* (
+/** Retention: every report heard before `before` goes, and every one whose time does not read. How many went. */
+export const sweep_drawn = Effect.fn('replay.drawn.sweep')(function* (
   objects: TReplayObjects,
   before: number,
 ): Effect.fn.Return<number, ErrorBucket> {
   const old = yield* drawn_kept(objects).pipe(
-    Stream.filter((object) => heard_at(object) < before),
+    Stream.filter((object) => !Option.exists(heard_at(object), (at) => at >= before)),
     Stream.map((object) => object.key),
     Stream.runCollect,
   )

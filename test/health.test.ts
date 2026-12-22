@@ -1,9 +1,13 @@
 /**
- * Did a replay draw (v0.5.0): each format's check names what is wrong, the gate records the
+ * Did a replay draw: each format's check names what is wrong, the gate records the
  * nightly probe, and the store keeps the probe's visit apart and what the players heard.
  */
 import { assert, describe, it } from '@effect/vitest'
+import * as Arr from 'effect/Array'
+import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
+import * as Order from 'effect/Order'
+import * as Record from 'effect/Record'
 
 import { page_problem } from '../src/domain/drawn'
 import type { TLogChunk } from '../src/domain/log'
@@ -16,6 +20,7 @@ import { marks_drawn_problem, marks_problem, stage_of } from '../src/player-mark
 import { DRAWN, PROBES, Replays } from '../src/server'
 import { MarksStore } from '../src/server-marks'
 import { memory_bucket, SAMPLE_BASE, sample_door, SAMPLE_RULES } from '../src/testing'
+import { gives, json_of } from './serving'
 
 /** A drawn document, as the checks read one. */
 const doc = (elements: number) => ({ documentElement: {}, body: { childElementCount: elements } })
@@ -100,45 +105,58 @@ describe('the nightly probe, at the gate', () => {
 
 describe('what a player heard, at the door', () => {
   const ID = 'c'.repeat(32)
-  const name = replay_name(Date.now(), ID)
-  const report = (door: ReturnType<typeof sample_door>, body: unknown, at = name) =>
-    door.fetch(
-      new Request(`http://sample.test${drawn_path(`${SAMPLE_BASE}/admin`, at)}`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(body),
-      }),
+  const name = replay_name(1_760_000_000_000, ID)
+  /** A report sent to `door`: the status it is answered with. */
+  const report = Effect.fnUntraced(function* (door: ReturnType<typeof sample_door>, body: unknown, at = name) {
+    const said = yield* json_of(body)
+    const answer = yield* Effect.promise(() =>
+      door.fetch(
+        new Request(`http://sample.test${drawn_path(`${SAMPLE_BASE}/admin`, at)}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: said,
+        }),
+      ),
     )
-  const health = async (door: ReturnType<typeof sample_door>): Promise<unknown> =>
-    (await door.fetch(new Request(`http://sample.test${SAMPLE_BASE}/replay/health`))).json()
-
-  it('is kept once a replay, player and problem, counted, and says nothing of the visit', async () => {
-    const door = sample_door()
-    assert.strictEqual((await report(door, { player: 'web', problem: 'blank' })).status, 204)
-    assert.strictEqual((await report(door, { player: 'web', problem: 'blank' })).status, 204)
-    assert.strictEqual((await report(door, { player: 'thumb', problem: 'blank' })).status, 204)
-    const said = await health(door)
-    assert.strictEqual(Reflect.get(Object(said), 'undrawn'), 2)
-    assert.deepStrictEqual(Object.keys(Object(said)).toSorted(), ['since', 'undrawn'])
-    const keys = (await door.bucket.list({ prefix: DRAWN })).objects.map((object) => object.key)
-    assert.deepStrictEqual(keys.toSorted(), [`${DRAWN}${name}/thumb/blank`, `${DRAWN}${name}/web/blank`])
+    return answer.status
   })
 
-  it('refuses what is not a report: a problem no player names, a player that is not a name', async () => {
-    const door = sample_door()
-    assert.strictEqual((await report(door, { player: 'web', problem: 'sad' })).status, 400)
-    assert.strictEqual((await report(door, { player: '<b>', problem: 'blank' })).status, 400)
-    assert.strictEqual((await report(door, { player: 'web', problem: 'blank' }, 'nobody')).status, 400)
-    assert.lengthOf((await door.bucket.list({ prefix: '' })).objects, 0)
-  })
+  it.live('is kept once a replay, player and problem, counted, and says nothing of the visit', () =>
+    Effect.gen(function* () {
+      const door = sample_door()
+      yield* gives(report(door, { player: 'web', problem: 'blank' }), 204)
+      yield* gives(report(door, { player: 'web', problem: 'blank' }), 204)
+      yield* gives(report(door, { player: 'thumb', problem: 'blank' }), 204)
+      const answer = yield* Effect.promise(() => door.fetch(new Request(`http://sample.test${SAMPLE_BASE}/replay/health`)))
+      const said: object = yield* Effect.promise(() => answer.json())
+      assert.strictEqual(Reflect.get(said, 'undrawn'), 2)
+      assert.deepStrictEqual(Arr.sort(Record.keys({ ...said }), Order.String), ['since', 'undrawn'])
+      const kept = yield* Effect.promise(() => door.bucket.list({ prefix: DRAWN }))
+      assert.deepStrictEqual(Arr.sort(Arr.map(kept.objects, (object) => object.key), Order.String), [
+        `${DRAWN}${name}/thumb/blank`,
+        `${DRAWN}${name}/web/blank`,
+      ])
+    }),
+  )
+
+  it.effect('refuses what is not a report: a problem no player names, a player that is not a name', () =>
+    Effect.gen(function* () {
+      const door = sample_door()
+      yield* gives(report(door, { player: 'web', problem: 'sad' }), 400)
+      yield* gives(report(door, { player: '<b>', problem: 'blank' }), 400)
+      yield* gives(report(door, { player: 'web', problem: 'blank' }, 'nobody'), 400)
+      assert.lengthOf((yield* Effect.promise(() => door.bucket.list({ prefix: '' }))).objects, 0)
+    }),
+  )
 })
 
 describe('the store, for the probe and the reports', () => {
-  it.effect('keeps a probe’s visit apart, gives it back once, and sweeps what a probe left behind', () =>
+  it.live('keeps a probe’s visit apart, gives it back once, and sweeps what a probe left behind', () =>
     Effect.gen(function* () {
       const bucket = memory_bucket()
       const replays = yield* Replays.pipe(Effect.provide(Replays.layerFrom(bucket)))
-      const started = Date.now() - 40 * 86_400_000
+      const now = yield* Clock.currentTimeMillis
+      const started = now - 40 * 86_400_000
       const name = replay_name(started, 'd'.repeat(32))
       const head = {
         started,
@@ -161,8 +179,8 @@ describe('the store, for the probe and the reports', () => {
       assert.lengthOf((yield* replays.list(null)).replays, 0)
       assert.isTrue((yield* Effect.promise(() => bucket.list({ prefix: PROBES }))).objects.length > 0)
       yield* replays.drawn(name, { player: 'web', problem: 'no-page' })
-      assert.strictEqual(yield* replays.undrawn(0), 1)
-      assert.strictEqual(yield* replays.sweep(Date.now() + 1), 2)
+      yield* gives(replays.undrawn(0), 1)
+      yield* gives(Effect.flatMap(Clock.currentTimeMillis, (later) => replays.sweep(later + 1)), 2)
       assert.lengthOf((yield* Effect.promise(() => bucket.list({ prefix: '' }))).objects, 0)
     }),
   )

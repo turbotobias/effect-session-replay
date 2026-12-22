@@ -29,8 +29,8 @@
     },
     "./viewer": "./src/viewer/index.ts",
     "./vite": {
-      "types": "./src/vite/index.d.ts",
-      "default": "./src/vite/index.js"
+      "types": "./src/vite/index.ts",
+      "default": "./dist/vite.js"
     },
     "./domain": "./src/domain/index.ts",
     "./marks": "./src/marks/index.ts",

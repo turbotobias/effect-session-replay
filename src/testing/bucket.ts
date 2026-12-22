@@ -4,14 +4,16 @@
  * `memory_bucket` is the same as R2's Promise shape, as a product's tests
  * hand it around.
  */
+import * as Arr from 'effect/Array'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
 import * as Predicate from 'effect/Predicate'
+import * as Record from 'effect/Record'
 import * as Schema from 'effect/Schema'
 
 import type { TReplayBucket } from '../seams'
-import { BucketMeta, bucket_of_layer, ReplayObjects, type TReplayObjects } from '../server/bucket'
+import { BucketMeta, bucket_of_layer, LIST_MOST, page_of, ReplayObjects, type TReplayObjects } from '../server/bucket'
 
 /** What a bucket in memory holds of one object: its bytes (none, for a head) and its metadata. */
 export const Kept = Schema.Struct({
@@ -19,9 +21,6 @@ export const Kept = Schema.Struct({
   meta: Schema.optionalKey(BucketMeta),
 })
 export type TKept = typeof Kept.Type
-
-/** How many keys a listing in memory hands back when it is not told: R2's own default. */
-const LIST_DEFAULT = 1000
 
 /**
  * Objects in memory, in `objects` (a test reads it as it is), ordered by key
@@ -34,26 +33,19 @@ export const memory_objects = (objects: Record<string, TKept>, page = 2): TRepla
       objects[key] = Predicate.isUndefined(meta) ? { body } : { body, meta }
     }),
   get: (key) => Effect.sync(() => Option.fromNullishOr(objects[key]?.body)),
-  list: ({ prefix, limit, cursor, include }) =>
-    Effect.sync(() => {
-      const keys = Object.keys(objects)
-        .filter((key) => key.startsWith(prefix))
-        .sort()
-      const from = Option.match(Option.fromUndefinedOr(cursor), { onNone: () => 0, onSome: Number })
-      const size = Math.min(limit ?? LIST_DEFAULT, page)
-      const truncated = from + size < keys.length
-      return {
-        objects: keys.slice(from, from + size).map((key) => ({
+  list: (listing) =>
+    Effect.suspend(() => page_of(Record.keys(objects), listing, Math.min(listing.limit ?? LIST_MOST, page))).pipe(
+      Effect.map(({ taken, rest }) => ({
+        objects: Arr.map(taken, (key) => ({
           key,
-          customMetadata: include?.includes('customMetadata') ? objects[key]?.meta : undefined,
+          customMetadata: listing.include?.includes('customMetadata') === true ? objects[key]?.meta : undefined,
         })),
-        truncated,
-        ...(truncated ? { cursor: String(from + size) } : {}),
-      }
-    }),
+        ...rest,
+      })),
+    ),
   delete: (keys) =>
     Effect.sync(() => {
-      keys.forEach((key) => {
+      Arr.forEach(keys, (key) => {
         delete objects[key]
       })
     }),

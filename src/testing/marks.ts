@@ -5,11 +5,14 @@
  * wire under `/api/watch`. What the core's tests and the marks conformance run
  * send to; a product's own door is the same few routes behind its own seams.
  */
+import * as Arr from 'effect/Array'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
+import * as Num from 'effect/Number'
 import * as Option from 'effect/Option'
-import { HttpRouter, HttpServerRequest, type HttpServerResponse } from 'effect/http'
+import * as Record from 'effect/Record'
+import { HttpRouter, HttpServerRequest } from 'effect/http'
 
 import { ReplayForbidden, ReplayWatcher } from '../api'
 import type { TMarksConformanceDoor, TMarksConformanceProduct } from '../conformance-marks'
@@ -23,12 +26,13 @@ import {
 } from '../seams'
 import {
   marks_chunk_route,
-  marks_drawn_route,
+  marks_drawn_endpoint,
   marks_health_route,
-  marks_manifest_route,
+  marks_manifest_endpoint,
   marks_probe_route,
-  marks_watch_chunk_route,
+  marks_watch_chunk_endpoint,
 } from '../server-marks/ingest'
+import { mounted, over_seams, refused } from '../server/door'
 import { MarksStore } from '../server-marks/store'
 import { memory_bucket } from './bucket'
 import { SAMPLE_BASE, SAMPLE_RULES, sample_seams } from './sample'
@@ -81,7 +85,7 @@ export const sample_watcher: Layer.Layer<ReplayWatcher> = Layer.succeed(
   ReplayWatcher.of(
     Effect.fn('sample.watcher')(function* (endpoint) {
       const request = yield* HttpServerRequest.HttpServerRequest
-      if (request.headers['authorization'] !== SAMPLE_WATCHER_KEY) return yield* new ReplayForbidden()
+      if (request.headers['authorization'] !== SAMPLE_WATCHER_KEY) return yield* refused(ReplayForbidden.make(), 'not_let_in')
       return yield* endpoint
     }),
   ),
@@ -103,23 +107,24 @@ export const sample_marks_door = (
     Layer.succeed(ReplayMarksEvents, { begun: (visit) => Effect.sync(() => void begun.push(visit)) }),
     sample_watcher,
   ).pipe(Layer.provideMerge(sample_seams({ bucket, admits })))
-  const served = <E, R>(route: Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>) =>
-    route.pipe(Effect.provide(seams))
-  const app = HttpRouter.toWebHandler(
-    HttpRouter.addAll([
-      HttpRouter.route('POST', `${SAMPLE_BASE}/replays`, served(marks_chunk_route)),
-      HttpRouter.route('POST', `${SAMPLE_BASE}/replays/probe`, served(marks_probe_route)),
-      HttpRouter.route('GET', `${SAMPLE_BASE}/replays/health`, served(marks_health_route)),
-      HttpRouter.route('POST', `${SAMPLE_WATCH}/replays/:id/drawn`, served(marks_drawn_route)),
-      HttpRouter.route('GET', `${SAMPLE_WATCH}/replays/:id`, served(marks_manifest_route)),
-      HttpRouter.route('GET', `${SAMPLE_WATCH}/replays/:id/chunks/:seq`, served(marks_watch_chunk_route)),
-    ]),
-    { disableLogger: true },
+  const routes = HttpRouter.addAll(
+    Effect.all(
+      [
+        Effect.succeed(HttpRouter.route('POST', `${SAMPLE_BASE}/replays`, marks_chunk_route)),
+        Effect.succeed(HttpRouter.route('POST', `${SAMPLE_BASE}/replays/probe`, marks_probe_route)),
+        Effect.succeed(HttpRouter.route('GET', `${SAMPLE_BASE}/replays/health`, marks_health_route)),
+        mounted('POST', `${SAMPLE_WATCH}/replays/:id/drawn`, marks_drawn_endpoint),
+        mounted('GET', `${SAMPLE_WATCH}/replays/:id`, marks_manifest_endpoint),
+        mounted('GET', `${SAMPLE_WATCH}/replays/:id/chunks/:seq`, marks_watch_chunk_endpoint),
+      ],
+      { concurrency: 1 },
+    ),
   )
+  const app = HttpRouter.toWebHandler(over_seams(routes, seams), { disableLogger: true })
   return {
     fetch: (request) => app.handler(request),
     bucket,
-    kept: () => Object.values(visits.rows).reduce((sum, row) => sum + row.chunks, 0),
+    kept: () => Num.sumAll(Arr.map(Record.values(visits.rows), (row) => row.chunks)),
     told: () => begun.length,
     rows: visits.rows,
     begun,

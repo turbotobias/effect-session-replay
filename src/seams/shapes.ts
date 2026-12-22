@@ -89,14 +89,14 @@ export const MarksKept = Schema.Struct({
 /** What the product keeps of a visit that a player needs before its chunks. */
 export const MarksAbout = Schema.Struct({
   /** When it started, ms since 1970. */
-  started: Schema.Number,
+  started: Schema.Finite,
   /** When its newest chunk came. */
-  updated: Schema.Number,
+  updated: Schema.Finite,
   /** Ms from its start to its last event. */
-  duration: Schema.Number,
+  duration: Schema.Finite,
   /** The window, as the visit started, when said. */
-  width: Schema.NullOr(Schema.Number),
-  height: Schema.NullOr(Schema.Number),
+  width: Schema.NullOr(Schema.Finite),
+  height: Schema.NullOr(Schema.Finite),
 })
 
 /**

@@ -21,7 +21,7 @@ export const Tab = Schema.Struct({
   cookie: Schema.String,
   agent: Schema.String,
   /** The brands a Chromium browser names itself by; nothing in one that has none. */
-  brands: Schema.UndefinedOr(Schema.Array(Schema.String)),
+  brands: Schema.String.pipe(Schema.Array, Schema.UndefinedOr),
   automated: Schema.Boolean,
   /** Global Privacy Control, or Do Not Track. */
   asked_not: Schema.Boolean,

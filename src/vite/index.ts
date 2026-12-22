@@ -1,5 +1,5 @@
 /**
- * effect-session-replay in a Vite app, in one line (v0.7.0; named as Vite's plugins are from v0.8.0):
+ * effect-session-replay in a Vite app, in one line:
  *
  * ```js
  * import sessionReplay from 'effect-session-replay/vite'
@@ -12,61 +12,57 @@
  * - **In a build**, nothing is added unless you name an `endpoint`: then the built pages record to
  *   your server's replay routes there (`effect-session-replay/handler`, `effect-session-replay/node`).
  *
- * Plain JavaScript, so Node loads it as it is; the routes are `effect-session-replay/node`'s middleware as
- * built for Node (`dist/`), over a folder (`folder_bucket`).
+ * Node runs it as it is: the package's `vite` export is this file built to JavaScript (`dist/`). The routes are
+ * `../node`'s middleware, over a folder (`folder_bucket`).
  */
+// @effect-diagnostics-next-line nodeBuiltinImport:off Vite's config runs in Node, and @effect/platform-node is no dependency of the package
 import { resolve } from 'node:path'
 
+import * as Arr from 'effect/Array'
 import * as Effect from 'effect/Effect'
 import * as MutableRef from 'effect/MutableRef'
 import * as Predicate from 'effect/Predicate'
+import * as Record from 'effect/Record'
 import * as Schema from 'effect/Schema'
+import * as Str from 'effect/String'
+import type { HtmlTagDescriptor, Plugin, ViteDevServer } from 'vite'
 
-import { folder_bucket, middleware } from '../../dist/node.js'
+import type { TRecordOptions } from '../browser'
+import { ErrorMiddleware, folder_bucket, middleware, response_sent } from '../node'
 
 export { folder_bucket }
+
+export type TReplayViteOptions = Omit<TRecordOptions, 'endpoint'> & {
+  /** Where the built pages send: your server's replay routes (`effect-session-replay/handler`). None: a build records nothing. */
+  readonly endpoint?: `/${string}` | ''
+  /** Where the dev server keeps its visits, from the project's root: `.session-replay` by default. */
+  readonly dir?: string
+}
 
 /** Where the dev server keeps and plays its visits. */
 const DEV_PATH = '/__session-replay'
 
-/**
- * A value as JSON, as a page's script reads it.
- *
- * @type {(value: unknown) => string}
- */
+/** A value as JSON, as a page's script reads it. */
+// @effect-diagnostics-next-line schemaSync:off a page's tag is made in Vite's own hook, where a throw is how Vite shows a bad option
 const json = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown))
 
-/**
- * One option as JavaScript: a pattern as the `RegExp` it is, anything else as JSON.
- *
- * @param {unknown} value
- * @returns {string}
- */
-const value_said = (value) =>
-  value instanceof RegExp ? `new RegExp(${json(value.source)},${json(value.flags)})` : json(value)
+/** The options a page's `record` is given, as a line of JavaScript: a pattern as the `RegExp` it is, anything else as JSON. */
+// effect-allow(no-unknown): whatever a page's options hold, said as JSON
+export const options_said = (options: Readonly<Record<string, unknown>>): string => {
+  const given = Arr.filter(Record.toEntries(options), ([, value]) => Predicate.isNotUndefined(value))
+  const said = Arr.map(given, ([name, value]) => {
+    const as_js = value instanceof RegExp ? `new RegExp(${json(value.source)},${json(value.flags)})` : json(value)
+    return `${json(name)}:${as_js}`
+  })
+  return `{${Arr.join(said, ',')}}`
+}
 
-/**
- * The options a page's `record` is given, as a line of JavaScript.
- *
- * @param {Readonly<Record<string, unknown>>} options
- * @returns {string}
- */
-export const options_said = (options) =>
-  `{${Object.entries(options)
-    .filter(([, value]) => Predicate.isNotUndefined(value))
-    .map(([name, value]) => `${json(name)}:${value_said(value)}`)
-    .join(',')}}`
-
-/**
- * The tag that records a page, at the end of its head: Vite bundles it with the page.
- *
- * @param {Readonly<Record<string, unknown>>} options
- */
-const recorder_tag = (options) => ({
+/** The tag that records a page, at the end of its head: Vite bundles it with the page. */
+const recorder_tag = (options: TRecordOptions): HtmlTagDescriptor => ({
   tag: 'script',
   attrs: { type: 'module' },
   children: `import { record } from 'effect-session-replay'\nrecord(${options_said(options)})`,
-  injectTo: /** @type {const} */ ('head'),
+  injectTo: 'head',
 })
 
 /** The page `/__session-replay/` serves: the core's viewer over the dev server's own visits. */
@@ -87,40 +83,32 @@ const VIEWER_PAGE = `<!doctype html>
 </html>
 `
 
-/**
- * Is this address the machine itself? None (a socket already gone) is taken as it.
- *
- * @param {string | undefined} address
- * @returns {boolean}
- */
-export const loopback = (address) =>
+/** Is this address the machine itself? None (a socket already gone) is taken as it. */
+export const loopback = (address: string | undefined): boolean =>
   Predicate.isUndefined(address) || address === '::1' || address.startsWith('127.') || address === '::ffff:127.0.0.1'
 
-/**
- * The viewer's page, through Vite's own transform (its client, its modules), written to Node's response.
- *
- * @type {(server: import('vite').ViteDevServer, res: import('node:http').ServerResponse) => Effect.Effect<void, import('effect/Cause').UnknownError>}
- */
-const viewer_page = Effect.fn('replay.vite.viewer', { kind: 'server' })(function* (server, res) {
-  const html = yield* Effect.tryPromise(() => server.transformIndexHtml(`${DEV_PATH}/`, VIEWER_PAGE))
-  yield* Effect.annotateCurrentSpan({ 'replay.bytes': html.length })
-  res.setHeader('content-type', 'text/html; charset=utf-8')
-  res.end(html)
+/** The viewer's page, through Vite's own transform (its client, its modules), written to Node's response. */
+const viewer_page = Effect.fn('replay.vite.viewer', { kind: 'server' })(function* (
+  server: ViteDevServer,
+  res: Parameters<typeof response_sent>[0],
+) {
+  const html = yield* Effect.tryPromise({
+    try: () => server.transformIndexHtml(`${DEV_PATH}/`, VIEWER_PAGE),
+    catch: (cause) => ErrorMiddleware.make({ step: 'answer', cause }),
+  })
+  yield* response_sent(res, new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8' } }))
 })
 
 /**
  * The plugin. Every option but `endpoint` and `dir` is `record`'s (`effect-session-replay`), and goes to the
  * page as it is (a function cannot: `tags` is for `record` itself); `dir` is where the dev server
- * keeps visits (`.session-replay` by default). Named as Vite's own plugins are: a camelCase factory, and
- * `vite-plugin-…` as the plugin's name in Vite's errors and its inspector.
- *
- * @param {import('./index').TReplayViteOptions} [options]
- * @returns {import('vite').Plugin}
+ * keeps visits. Named as Vite's own plugins are: a camelCase factory, and `vite-plugin-…` as the
+ * plugin's name in Vite's errors and its inspector.
  */
-export function sessionReplay(options = {}) {
+export function sessionReplay(options: TReplayViteOptions = {}): Plugin {
   const { endpoint, dir = '.session-replay', ...recorded } = options
-  /** The project's root, as Vite resolves it. */
-  const root = MutableRef.make(process.cwd())
+  /** The project's root, as Vite resolves it: where Node runs, until it has. */
+  const root = MutableRef.make('.')
   /** Whether this is a build, not the dev server. */
   const building = MutableRef.make(false)
   return {
@@ -141,7 +129,7 @@ export function sessionReplay(options = {}) {
         watch: () => true,
       })
       server.middlewares.use((req, res, next) => {
-        const path = (req.url ?? '/').split('?')[0] ?? '/'
+        const [path] = Str.split(req.url ?? '/', '?')
         if (path !== DEV_PATH && !path.startsWith(`${DEV_PATH}/`)) return next()
         const page = path === DEV_PATH || path === `${DEV_PATH}/`
         if ((page || path.startsWith(`${DEV_PATH}/admin/`)) && !loopback(req.socket.remoteAddress)) {
@@ -156,19 +144,16 @@ export function sessionReplay(options = {}) {
       server.printUrls = () => {
         printed()
         const local = server.resolvedUrls?.local[0]
-        if (Predicate.isNotUndefined(local)) {
+        if (Predicate.isNotUndefined(local))
           server.config.logger.info(`  ➜  Replays: ${new URL(`${DEV_PATH.slice(1)}/`, local).href}`)
-        }
       }
     },
     transformIndexHtml: {
       order: 'pre',
       handler: (_html, context) => {
         if (context.path === DEV_PATH || context.path.startsWith(`${DEV_PATH}/`)) return []
-        if (MutableRef.get(building)) {
-          return Predicate.isUndefined(endpoint) ? [] : [recorder_tag({ ...recorded, endpoint })]
-        }
-        return [recorder_tag({ ...recorded, endpoint: DEV_PATH })]
+        if (!MutableRef.get(building)) return [recorder_tag({ ...recorded, endpoint: DEV_PATH })]
+        return Predicate.isUndefined(endpoint) ? [] : [recorder_tag({ ...recorded, endpoint })]
       },
     },
   }

@@ -38,21 +38,21 @@ import { PLAYER_NAME, REPLAY_PROBLEMS } from '../domain/drawn'
  * read. (A path or a head that does not decode is answered 400 before a
  * handler runs.)
  */
-export class ReplayRefused extends Schema.TaggedError<ReplayRefused>()(
+export class ReplayRefused extends Schema.TaggedError<ReplayRefused, { readonly brand: unique symbol }>()(
   'ReplayRefused',
   { reason: Schema.Literals(['head', 'ahead', 'empty', 'unreadable']) },
   { httpApiStatus: 400 },
 ) {}
 
 /** A chunk past `MAX_CHUNK_BYTES`, by what the tab said of it or by what came. */
-export class ReplayTooLarge extends Schema.TaggedError<ReplayTooLarge>()(
+export class ReplayTooLarge extends Schema.TaggedError<ReplayTooLarge, { readonly brand: unique symbol }>()(
   'ReplayTooLarge',
   {},
   { httpApiStatus: 413 },
 ) {}
 
 /** An address past what the product's gate admits (`ReplayGate.admits`). */
-export class ReplayTooMany extends Schema.TaggedError<ReplayTooMany>()(
+export class ReplayTooMany extends Schema.TaggedError<ReplayTooMany, { readonly brand: unique symbol }>()(
   'ReplayTooMany',
   {},
   { httpApiStatus: 429 },
@@ -61,30 +61,30 @@ export class ReplayTooMany extends Schema.TaggedError<ReplayTooMany>()(
 /**
  * The visit is over, as the product's `ReplayVisits` says (past its caps,
  * ended, a robot's): nothing more of it is kept, and the DOM recorder stops.
- * (v0.2.0; never answered unless a product says so.)
+ * Never answered unless a product says so.
  */
-export class ReplayOver extends Schema.TaggedError<ReplayOver>()(
+export class ReplayOver extends Schema.TaggedError<ReplayOver, { readonly brand: unique symbol }>()(
   'ReplayOver',
   {},
   { httpApiStatus: 410 },
 ) {}
 
 /** No replay by that name, or no such chunk of it. */
-export class ReplayNotFound extends Schema.TaggedError<ReplayNotFound>()(
+export class ReplayNotFound extends Schema.TaggedError<ReplayNotFound, { readonly brand: unique symbol }>()(
   'ReplayNotFound',
   {},
   { httpApiStatus: 404 },
 ) {}
 
 /** The bucket did not answer: a tab tries its next chunk, not this one again. */
-export class ReplayUnavailable extends Schema.TaggedError<ReplayUnavailable>()(
+export class ReplayUnavailable extends Schema.TaggedError<ReplayUnavailable, { readonly brand: unique symbol }>()(
   'ReplayUnavailable',
   {},
   { httpApiStatus: 502 },
 ) {}
 
 /** Somebody the product's console does not let watch. */
-export class ReplayForbidden extends Schema.TaggedError<ReplayForbidden>()(
+export class ReplayForbidden extends Schema.TaggedError<ReplayForbidden, { readonly brand: unique symbol }>()(
   'ReplayForbidden',
   {},
   { httpApiStatus: 403 },
@@ -93,7 +93,7 @@ export class ReplayForbidden extends Schema.TaggedError<ReplayForbidden>()(
 /* ── Middleware ──────────────────────────────────────────────────────────── */
 
 /**
- * The chunk's door, the core's own (`../server`'s `ReplayDoor.layer`): before
+ * The chunk's door, the core's own (`../server`'s `ReplayDoorLive`): before
  * the body is read, a browser marked as the owner's is answered 204 as though
  * kept, and a chunk that says it is too large or a head too heavy is refused.
  */
@@ -136,7 +136,7 @@ export const DrawnReport = Schema.Struct({
   problem: Schema.Literals(REPLAY_PROBLEMS),
 })
 
-/** The probe's visit, read back whole (v0.5.0): its row, and every chunk's gzipped bytes in base64, in order. */
+/** The probe's visit, read back whole: its row, and every chunk's gzipped bytes in base64, in order. */
 export const ProbeTaken = Schema.Struct({
   replay: Replay,
   chunks: Schema.Array(Schema.String.check(Schema.isBase64())),
@@ -161,7 +161,7 @@ export class IngestApi extends HttpApiGroup.make('ingest').add(
     success: HttpApiSchema.NoContent,
     error: [ReplayTooMany, ReplayUnavailable],
   }),
-  // The nightly probe reads its own visit back, once (v0.5.0): only ever one a `probe` browser sent.
+  // The nightly probe reads its own visit back, once: only ever one a `probe` browser sent.
   HttpApiEndpoint.post('probe', '/replay/:id/probe', {
     params: { id: IdParam },
     query: { started: Schema.Int },
@@ -178,7 +178,7 @@ export class IngestApi extends HttpApiGroup.make('ingest').add(
 export class WatchApi extends HttpApiGroup.make('watch')
   .add(
     HttpApiEndpoint.get('list', '/replays', {
-      // `story` (v0.4.0): only visits whose story says it — `problem`, `error`, `rage`, `reached:<step>`… (`story_filter_of`).
+      // `story`: only visits whose story says it — `problem`, `error`, `rage`, `reached:<step>`… (`story_filter_of`).
       query: { cursor: Schema.optional(Schema.String), story: Schema.optional(Schema.String.check(Schema.isMaxLength(60))) },
       success: ReplayList,
       error: ReplayUnavailable,

@@ -1,5 +1,5 @@
 /**
- * The server's half on Node (v0.7.0): replays kept in a folder on your own disk, and the routes as
+ * The server's half on Node: replays kept in a folder on your own disk, and the routes as
  * middleware for Express, Connect, Fastify's middie or Node's own `http`.
  *
  * ```ts
@@ -14,23 +14,29 @@
  *
  * @see ../handler — the same routes as a `fetch` handler, and what each one is
  */
+// @effect-diagnostics-next-line nodeBuiltinImport:off this file is Node's edge, and @effect/platform-node is no dependency of the package
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+// @effect-diagnostics-next-line nodeBuiltinImport:off the types Node's middleware is handed, erased as it is built
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { join } from 'node:path'
 
+import * as Arr from 'effect/Array'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
 import * as Predicate from 'effect/Predicate'
+import * as Record from 'effect/Record'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 
 import { handler, type THandlerOptions } from '../handler'
 import type { TReplayBucket } from '../seams'
 import {
+  AT_ONCE,
   BucketMeta,
   bucket_of_layer,
   ErrorBucket,
+  LIST_MOST,
+  page_of,
   ReplayObjects,
   type TBucketCall,
   type TBucketMeta,
@@ -39,85 +45,86 @@ import {
 
 export { handler, memory_bucket, routes, type THandlerOptions } from '../handler'
 
-/** What a listing hands back when it is not told how many: R2's own default. */
-const LIST_DEFAULT = 1000
-
 /** A key's metadata as its file keeps it: JSON of strings. */
 const MetaFile = Schema.fromJsonString(BucketMeta)
 const encode_meta = Schema.encodeEffect(MetaFile)
-const decode_meta = Schema.decodeUnknownEffect(MetaFile)
+const decode_meta = Schema.decodeEffect(MetaFile)
 
 /** The folder's own note to git: never commit what it keeps. */
 const GITIGNORE = "# effect-session-replay's visits, never committed\n*\n"
+
+/** Did the disk say there is no such file? Any other failure is one. */
+const is_absent = (error: ErrorBucket): boolean =>
+  Predicate.hasProperty(error.cause, 'code') && error.cause.code === 'ENOENT'
 
 /**
  * `ReplayObjects` in a folder: each object a file named by its key, its
  * metadata beside it. The folder, and its note to git, are made first.
  */
-export const folder_objects = Effect.fn('replay.folder')(function* (dir: string) {
-  const file = (key: string) => join(dir, encodeURIComponent(key))
+export const folder_objects = Effect.fn('replay.folder.open')(function* (dir: string) {
+  const file = (key: string) => `${dir}/${encodeURIComponent(key)}`
   const fs =
     (call: TBucketCall, key: string) =>
     <A>(attempt: () => Promise<A>): Effect.Effect<A, ErrorBucket> =>
-      Effect.tryPromise({ try: attempt, catch: (cause) => new ErrorBucket({ call, key, cause }) })
+      Effect.tryPromise({ try: attempt, catch: (cause) => ErrorBucket.make({ call, key, cause }) })
 
-  yield* fs('put', dir)(() => mkdir(dir, { recursive: true }))
-  yield* fs('put', '.gitignore')(() => writeFile(join(dir, '.gitignore'), GITIGNORE))
   yield* Effect.annotateCurrentSpan({ 'replay.dir': dir })
+  yield* fs('put', dir)(() => mkdir(dir, { recursive: true }))
+  yield* fs('put', '.gitignore')(() => writeFile(`${dir}/.gitignore`, GITIGNORE))
 
-  /** A key's metadata, as its file says it: `{}` for a file that cannot be read, as R2 has none. */
-  const meta_of = (key: string): Effect.Effect<TBucketMeta, ErrorBucket> =>
-    Effect.tryPromise(() => readFile(`${file(key)}.json`, 'utf8')).pipe(
-      Effect.orElseSucceed(() => '{}'),
-      Effect.flatMap(decode_meta),
-      Effect.mapError((cause) => new ErrorBucket({ call: 'read', key, cause })),
+  /** A key's file, read whole: none for one the folder does not hold. */
+  const read = (call: TBucketCall, key: string, kind: 'bin' | 'json') =>
+    fs(call, key)(() => readFile(`${file(key)}.${kind}`)).pipe(
+      Effect.asSome,
+      Effect.catchIf(is_absent, () => Effect.succeedNone),
     )
+
+  /** A key's metadata, as its file says it: empty for a key that has none. */
+  const meta_of = Effect.fnUntraced(function* (key: string): Effect.fn.Return<TBucketMeta, ErrorBucket> {
+    const said = yield* read('read', key, 'json')
+    if (Option.isNone(said)) return {}
+    return yield* Effect.mapError(decode_meta(said.value.toString('utf8')), (cause) =>
+      ErrorBucket.make({ call: 'read', key, cause }),
+    )
+  })
 
   const objects: TReplayObjects = {
     put: Effect.fn('replay.folder.put')(function* (key, body, meta) {
-      yield* Effect.annotateCurrentSpan({ 'replay.key': key, 'replay.bytes': body?.byteLength ?? 0 })
-      const said = yield* encode_meta(meta ?? {}).pipe(Effect.mapError((cause) => new ErrorBucket({ call: 'put', key, cause })))
-      yield* fs('put', key)(() =>
-        writeFile(
-          `${file(key)}.bin`,
-          Option.match(Option.fromNullOr(body), { onNone: () => new Uint8Array(), onSome: (bytes) => new Uint8Array(bytes) }),
-        ),
-      )
+      const bytes = Option.match(Option.fromNullOr(body), {
+        onNone: () => new Uint8Array(),
+        onSome: (given) => new Uint8Array(given),
+      })
+      yield* Effect.annotateCurrentSpan({ 'replay.key': key, 'replay.bytes': bytes.byteLength })
+      const said = yield* Effect.mapError(encode_meta(meta ?? {}), (cause) => ErrorBucket.make({ call: 'put', key, cause }))
+      yield* fs('put', key)(() => writeFile(`${file(key)}.bin`, bytes))
       yield* fs('put', key)(() => writeFile(`${file(key)}.json`, said))
     }),
 
     get: Effect.fn('replay.folder.get')(function* (key) {
       yield* Effect.annotateCurrentSpan({ 'replay.key': key })
-      // A file that cannot be read is one the folder does not hold.
-      const bytes = yield* Effect.option(fs('get', key)(() => readFile(`${file(key)}.bin`)))
-      return Option.map(bytes, (read) => new Uint8Array(read).buffer)
+      const bytes = yield* read('get', key, 'bin')
+      return Option.map(bytes, (found) => new Uint8Array(found).buffer)
     }),
 
-    list: Effect.fn('replay.folder.list')(function* ({ prefix, limit, cursor, include }) {
-      const names = yield* fs('list', prefix)(() => readdir(dir))
+    list: Effect.fn('replay.folder.list')(function* (listing) {
+      const names = yield* fs('list', listing.prefix)(() => readdir(dir))
       const keys = yield* Effect.try({
         try: () =>
-          names
-            .filter((name) => name.endsWith('.bin'))
-            .map((name) => decodeURIComponent(name.slice(0, -4)))
-            .filter((key) => key.startsWith(prefix))
-            .sort(),
-        catch: (cause) => new ErrorBucket({ call: 'list', key: prefix, cause }),
+          Arr.map(
+            Arr.filter(names, (name) => name.endsWith('.bin')),
+            (name) => decodeURIComponent(name.slice(0, -4)),
+          ),
+        catch: (cause) => ErrorBucket.make({ call: 'list', key: listing.prefix, cause }),
       })
-      const from = Option.match(Option.fromUndefinedOr(cursor), { onNone: () => 0, onSome: Number })
-      const taken = keys.slice(from, from + (limit ?? LIST_DEFAULT))
-      const truncated = from + taken.length < keys.length
-      const metadata = include?.includes('customMetadata') ?? false
+      const { taken, rest } = yield* page_of(keys, listing, listing.limit ?? LIST_MOST)
+      yield* Effect.annotateCurrentSpan({ 'replay.prefix': listing.prefix, 'replay.keys': taken.length })
+      if (listing.include?.includes('customMetadata') !== true) return { objects: Arr.map(taken, (key) => ({ key })), ...rest }
       const objects = yield* Effect.forEach(
         taken,
-        (key) =>
-          metadata
-            ? Effect.map(meta_of(key), (customMetadata) => ({ key, customMetadata }))
-            : Effect.succeed({ key }),
-        { concurrency: 'unbounded' },
+        (key) => Effect.map(meta_of(key), (customMetadata) => ({ key, customMetadata })),
+        { concurrency: AT_ONCE },
       )
-      yield* Effect.annotateCurrentSpan({ 'replay.prefix': prefix, 'replay.keys': objects.length })
-      return { objects, truncated, ...(truncated ? { cursor: String(from + taken.length) } : {}) }
+      return { objects, ...rest }
     }),
 
     delete: Effect.fn('replay.folder.delete')(function* (keys) {
@@ -129,7 +136,7 @@ export const folder_objects = Effect.fn('replay.folder')(function* (dir: string)
             fs('delete', key)(() => rm(`${file(key)}.bin`, { force: true })),
             fs('delete', key)(() => rm(`${file(key)}.json`, { force: true })),
           ),
-        { discard: true },
+        { concurrency: AT_ONCE, discard: true },
       )
     }),
   }
@@ -141,25 +148,37 @@ export const folder_objects = Effect.fn('replay.folder')(function* (dir: string)
  * metadata beside it. The folder ignores itself in git; it is made at the first call.
  */
 export const folder_bucket = (dir: string): TReplayBucket =>
-  bucket_of_layer(Layer.effect(ReplayObjects, folder_objects(dir)))
+  folder_objects(dir).pipe(Layer.effect(ReplayObjects), bucket_of_layer)
+
+/**
+ * The replay routes could not answer: what Node's `next` is handed. At which
+ * step: as the request's body was read (`read`), as the routes answered
+ * (`answer`), or as the answer was written (`send`).
+ */
+export class ErrorMiddleware extends Schema.TaggedError<ErrorMiddleware, { readonly brand: unique symbol }>()(
+  'ErrorMiddleware',
+  { step: Schema.Literals(['read', 'answer', 'send']), cause: Schema.Defect() },
+) {}
+
+/** What a Node framework hands middleware to go on with: an error, or nothing for the next route. */
+export type TNext = (error?: ErrorMiddleware) => void
 
 /** One of Node's header values as the web says it: several joined by commas, as HTTP does. */
 const header_value = (value: string | ReadonlyArray<string>): string =>
-  Predicate.isString(value) ? value : value.join(', ')
+  Predicate.isString(value) ? value : Arr.join(value, ', ')
 
 /** Node's request body as a web stream of its bytes. */
 const body_of = (req: IncomingMessage): ReadableStream<Uint8Array> =>
-  Stream.toReadableStream(
-    Stream.fromAsyncIterable(req, (cause) => new ErrorBucket({ call: 'read', key: req.url ?? '/', cause })).pipe(
-      Stream.filter(Predicate.isUint8Array),
-    ),
+  Stream.fromAsyncIterable(req, (cause) => ErrorMiddleware.make({ step: 'read', cause })).pipe(
+    Stream.filter(Predicate.isUint8Array),
+    Stream.toReadableStream(),
   )
 
 /** Node's request as a web `Request`. */
 export const web_request = (req: IncomingMessage & { readonly originalUrl?: string }): Request => {
   const url = new URL(req.originalUrl ?? req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`)
   const headers = new Headers(
-    Object.entries(req.headers).flatMap(([name, value]): Array<[string, string]> =>
+    Arr.flatMap(Record.toEntries(req.headers), ([name, value]): Array<[string, string]> =>
       Predicate.isUndefined(value) || name.startsWith(':') ? [] : [[name, header_value(value)]],
     ),
   )
@@ -175,11 +194,18 @@ export const web_request = (req: IncomingMessage & { readonly originalUrl?: stri
 
 /** A web `Response` written to Node's: its status, its headers, then its body whole. */
 export const response_sent = Effect.fn('replay.node.send')(function* (res: ServerResponse, response: Response) {
-  res.statusCode = response.status
-  response.headers.forEach((value, name) => res.setHeader(name, value))
-  const body = yield* Effect.tryPromise(() => response.arrayBuffer())
+  // effect-allow(no-unknown): whatever the body or Node's response threw
+  const failed = (cause: unknown) => ErrorMiddleware.make({ step: 'send', cause })
+  const body = yield* Effect.tryPromise({ try: () => response.arrayBuffer(), catch: failed })
   yield* Effect.annotateCurrentSpan({ 'http.status': response.status, 'replay.bytes': body.byteLength })
-  res.end(new Uint8Array(body))
+  yield* Effect.try({
+    try: () => {
+      res.statusCode = response.status
+      response.headers.forEach((value, name) => res.setHeader(name, value))
+      res.end(new Uint8Array(body))
+    },
+    catch: failed,
+  })
 })
 
 /** A web `Response` written to Node's. */
@@ -187,43 +213,42 @@ export const send_response = (res: ServerResponse, response: Response): Promise<
   // effect-allow(no-run): a Promise for a caller outside Effect, who awaits the response written
   Effect.runPromise(response_sent(res, response))
 
-/** The replay routes could not answer: what Node's `next` is handed. */
-export class ErrorMiddleware extends Schema.TaggedError<ErrorMiddleware>()('ErrorMiddleware', {
-  cause: Schema.Defect(),
-}) {}
+/** On to the next route, or to Node's error handler; with no `next`, a 404 or a 500, as Node's own `http` gives. */
+const gone_on = (res: ServerResponse, next: TNext | undefined, error: Option.Option<ErrorMiddleware>) =>
+  Effect.sync(() =>
+    Option.match(Option.fromUndefinedOr(next), {
+      onSome: (go_on) => go_on(Option.getOrUndefined(error)),
+      onNone: () => {
+        res.statusCode = Option.isNone(error) ? 404 : 500
+        res.end()
+      },
+    }),
+  )
 
-/** What a Node framework hands middleware to go on with: an error, or nothing for the next route. */
-export type TNext = (error?: ErrorMiddleware) => void
-
-/** One request through the replay routes: answered, or handed on (or a 404, or a 500, with no `next`). */
-const answered = Effect.fn('replay.node.middleware', { kind: 'server' })(
+/** One request through the replay routes: answered, or handed on. What fails is said, and handed on too. */
+const answered = Effect.fn('replay.node.answer', { kind: 'server' })(
   function* (
     replay: (request: Request) => Promise<Response | undefined>,
     req: IncomingMessage,
     res: ServerResponse,
     next: TNext | undefined,
   ) {
-    const on = (error: Option.Option<ErrorMiddleware>) =>
-      Option.match(Option.fromUndefinedOr(next), {
-        onSome: (go_on) => go_on(Option.getOrUndefined(error)),
-        onNone: () => {
-          res.statusCode = Option.isNone(error) ? 404 : 500
-          res.end()
-        },
-      })
     const answer = yield* Effect.tryPromise({
       try: () => replay(web_request(req)),
-      catch: (cause) => new ErrorMiddleware({ cause }),
-    }).pipe(Effect.tapError((error) => Effect.sync(() => on(Option.some(error)))))
-    yield* Option.match(Option.fromUndefinedOr(answer), {
-      onNone: () => Effect.sync(() => on(Option.none())),
-      onSome: (response) =>
-        response_sent(res, response).pipe(
-          Effect.ignore({ log: 'Warn', message: 'replay response could not be written to Node' }),
-        ),
+      catch: (cause) => ErrorMiddleware.make({ step: 'answer', cause }),
     })
+    if (Predicate.isUndefined(answer)) return yield* gone_on(res, next, Option.none())
+    yield* response_sent(res, answer)
   },
-  Effect.catchTag('ErrorMiddleware', (error) => Effect.logWarning('replay middleware could not answer', error.cause)),
+  (answering, _replay, _req, res, next) =>
+    Effect.catchTag(answering, 'ErrorMiddleware', (error) =>
+      Effect.andThen(
+        Effect.logWarning('replay middleware could not answer', error.cause).pipe(
+          Effect.annotateLogs({ 'replay.step': error.step }),
+        ),
+        gone_on(res, next, Option.some(error)),
+      ),
+    ),
 )
 
 /**
