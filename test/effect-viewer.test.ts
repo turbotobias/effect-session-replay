@@ -13,7 +13,7 @@ import * as Logger from 'effect/Logger'
 import * as TestClock from 'effect/testing/TestClock'
 
 import type { TReplay } from '../src/domain/shape'
-import type { TDomEvent } from '../src/player-dom'
+import { ErrorReplayChunk, type TDomEvent } from '../src/player-dom'
 import { ErrorReplayViewer, FOLLOW_LAG_MS, clock, viewer, viewing, type TViewerOptions } from '../src/viewer'
 import { asking } from '../src/viewer/ask'
 import { FRAME_VISIT } from './fixtures/frame'
@@ -389,6 +389,50 @@ describe('viewing', () => {
     }),
   )
 
+  it.effect('says a visit none of whose chunks reads, opened or followed, and plays nothing for it', () =>
+    Effect.gen(function* () {
+      const { fetch, paths } = routes({
+        chunks: { [NAME]: [[], []] },
+        instead: (path) => (path.startsWith(`/${NAME}/`) ? Promise.resolve(new Response('not JSON')) : undefined),
+      })
+      const root = mounted()
+      const viewer = yield* viewing(root, { fetch, link: false })
+      yield* Effect.promise(() => viewer.open(NAME))
+      assert.strictEqual(drawn_in(root).find('.screen').textContent, 'This visit could not be read.')
+      assert.isNull(root.shadowRoot?.querySelector('.fit') ?? null)
+      yield* Effect.promise(() => viewer.follow(NAME))
+      assert.include(drawn_in(root).find('.note').textContent ?? '', 'could not be read.')
+      // What was got and does not read is not asked for again.
+      const asked_chunks = () => times(paths(), `/${NAME}/0`)
+      const before = asked_chunks()
+      yield* TestClock.adjust(3_000)
+      yield* settle
+      assert.strictEqual(asked_chunks(), before)
+      viewer.destroy()
+    }),
+  )
+
+  it.effect('keeps playing the chunks that read, and says one that does not as it is followed, once', () =>
+    Effect.gen(function* () {
+      const { fetch, chunks } = routes({
+        instead: (path) => (/\/[12]$/.test(path) ? Promise.resolve(new Response('not JSON')) : undefined),
+      })
+      const root = mounted()
+      const viewer = yield* viewing(root, { fetch, link: false })
+      yield* Effect.promise(() => viewer.follow(NAME))
+      const notes = () => Arr.map(drawn_in(root).all('.note'), (one) => one.textContent)
+      assert.deepStrictEqual(notes(), [])
+      for (const _ of Arr.range(1, 2)) {
+        chunks[NAME]?.push([])
+        yield* TestClock.adjust(1_500)
+        yield* settle
+        assert.deepStrictEqual(notes(), ['Part of this visit could not be read.'])
+      }
+      assert.isNotNull(root.shadowRoot?.querySelector('.fit'))
+      viewer.destroy()
+    }),
+  )
+
   it.effect('draws the list last asked for, though one asked for before answers after it', () =>
     Effect.gen(function* () {
       const late = Promise.withResolvers<Response>()
@@ -463,25 +507,29 @@ describe('an ask that got nothing', () => {
     }).pipe(Effect.provide(hearing().layer)),
   )
 
-  it.effect('counts a chunk whose bytes did not come as missed, and one that does not read as empty; each said in the console', () => {
+  it.effect('leaves out a chunk whose bytes did not come, to be asked for again, and one that does not read, for good; each said in the console', () => {
     const { said, layer } = hearing()
     return Effect.gen(function* () {
       const cut = Object.assign(new Response('['), { arrayBuffer: () => Promise.reject(new TypeError('cut off')) })
       const { fetch } = routes({
-        chunks: { [NAME]: [FRAME_VISIT, [], []] },
+        chunks: { [NAME]: [FRAME_VISIT, [], [], []] },
         instead: (path) => {
+          if (path === `/${NAME}/3`) return Promise.resolve(new Response('not JSON'))
           if (path === `/${NAME}/1`) return Promise.resolve(cut)
           // Gzip by its first bytes, and nothing it can be unzipped to.
           return path === `/${NAME}/2` ? Promise.resolve(new Response(new Uint8Array([0x1f, 0x8b, 1, 2]))) : undefined
         },
       })
       const got = yield* asking({ fetch }).open(NAME)
-      assert.deepStrictEqual([got.chunks, got.missed, got.events.length], [[0, 2], 1, FRAME_VISIT.length])
+      assert.deepStrictEqual([got.chunks, got.missed, got.unread, got.events.length], [[0, 2, 3], 1, 2, FRAME_VISIT.length])
+      const errors = Arr.flatMap(said, (message) => (Arr.isArray(message) && message[1] instanceof ErrorReplayViewer ? [message[1]] : []))
+      assert.lengthOf(said, 3)
       assert.sameDeepMembers(
-        Arr.map(said, (message) => (Arr.isArray(message) && message[1] instanceof ErrorReplayViewer ? [message[1].reason, message[1].asked] : message)),
+        Arr.map(errors, (error) => [error.reason, error.asked, error.cause instanceof ErrorReplayChunk ? [error.cause.reason, error.cause.seq, error.cause.bytes] : 'its bytes']),
         [
-          ['no-bytes', `${LIST}/${NAME}/1`],
-          ['unreadable', `${LIST}/${NAME}/2`],
+          ['no-bytes', `${LIST}/${NAME}/1`, 'its bytes'],
+          ['unreadable', `${LIST}/${NAME}/2`, ['unzip', 2, 4]],
+          ['unreadable', `${LIST}/${NAME}/3`, ['json', 3, 8]],
         ],
       )
     }).pipe(Effect.provide(layer))

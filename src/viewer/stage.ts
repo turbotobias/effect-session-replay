@@ -25,6 +25,9 @@ export const FOLLOW_MS = 1_500
 /** How far behind a followed visit plays: more than a chunk's wait in the tab (2.5 s) and an ask. */
 export const FOLLOW_LAG_MS = 4_500
 
+const UNREAD = 'This visit could not be read.'
+const PART_UNREAD = 'Part of this visit could not be read.'
+
 /** A stage in this Scope, `forget` among its controls. */
 export const staging = Effect.fnUntraced(function* (ask: TAsk, listening: TEdge['listening'], forget: HTMLElement) {
   const screen = el('div', { class: 'screen' })
@@ -75,8 +78,11 @@ export const staging = Effect.fnUntraced(function* (ask: TAsk, listening: TEdge[
     story.replaceChildren(...Arr.map(moments, moment_of))
   }
 
-  /** Something wrong with the open visit, said over it until it closes. */
-  const note = (said: string) => stage.prepend(el('div', { class: 'note', role: 'alert' }, said))
+  /** Something wrong with the open visit, said over it until it closes; nothing takes it away. */
+  const note = (...said: ReadonlyArray<string>) => {
+    stage.querySelector('.note')?.remove()
+    stage.prepend(...Arr.map(said, (words) => el('div', { class: 'note', role: 'alert' }, words)))
+  }
 
   /** Did the replay draw? Asked once it has had {@link CHECK_MS}: when not, said, and told to the routes. */
   const check = Effect.fn('replay.viewer.check')(function* (name: string, made: TDomPlayer, events: ReadonlyArray<TDomEvent>) {
@@ -115,6 +121,7 @@ export const staging = Effect.fnUntraced(function* (ask: TAsk, listening: TEdge[
       const fresh = Arr.map(got.events, (event) => censor(event))
       const events = visit_events([before, fresh])
       yield* Ref.set(kept, { events, have: new Set([...have, ...got.chunks]) })
+      if (got.unread > 0) note(PART_UNREAD)
       if (fresh.length === 0) return
       Arr.forEach(fresh, (event) => made.add(event))
       draw_story(events, made.total())
@@ -130,11 +137,13 @@ export const staging = Effect.fnUntraced(function* (ask: TAsk, listening: TEdge[
   const draw = Effect.fn('replay.viewer.draw')(function* (name: string, follows: boolean) {
     blank(screen, 'Loading…')
     const read = yield* Effect.result(ask.open(name))
-    if (Result.isFailure(read)) return blank(screen, 'This visit could not be read.')
-    const { chunks, missed } = read.success
+    if (Result.isFailure(read)) return blank(screen, UNREAD)
+    const { chunks, missed, unread } = read.success
+    // What a followed visit missed it asks for again.
+    const lost = follows ? unread : unread + missed
     const censor = censorer()
     const events = Arr.map(read.success.events, (event) => censor(event))
-    if (events.length === 0 && !follows) return blank(screen, missed > 0 ? 'This visit could not be read.' : 'Nothing of this visit was kept.')
+    if (events.length === 0 && !follows) return blank(screen, lost > 0 ? UNREAD : 'Nothing of this visit was kept.')
     const box = el('div', { class: 'fit' })
     screen.replaceChildren(box)
     const made = dom_player(events, { root: box, rules: [...censor_rules()], skip: true, tail: { color: '#2563eb', width: 3, duration: 600 } })
@@ -147,18 +156,16 @@ export const staging = Effect.fnUntraced(function* (ask: TAsk, listening: TEdge[
         live.classList.remove('on')
         track.replaceChildren(range)
         story.replaceChildren()
-        stage.querySelectorAll('.note').forEach((said) => said.remove())
+        note()
         made.destroy()
       }),
     )
     made.on('resize', ({ width, height }) => fit(box, width, height))
     made.speed(Number(speed.value))
     draw_story(events, made.total())
+    if (lost > 0) note(PART_UNREAD)
     if (follows) yield* keep_up(name, made, censor, events, chunks)
-    else {
-      made.play(0)
-      if (missed > 0) note('Part of this visit could not be read.')
-    }
+    else made.play(0)
     if (events.length > 0) yield* Effect.forkScoped(check(name, made, events))
     yield* tick
     yield* tick.pipe(Effect.delay(TICK_MS), Effect.forever, Effect.forkScoped)

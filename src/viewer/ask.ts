@@ -13,7 +13,7 @@ import * as Predicate from 'effect/Predicate'
 
 import type { TReplayProblem } from '../domain/drawn'
 import type { TReplayList, TReplayOpened } from '../domain/shape'
-import { chunk_events, visit_events, type TDomEvent } from '../player-dom'
+import { chunk_events, visit_events } from '../player-dom'
 import type { DEFAULT_ENDPOINT } from '../seams'
 
 /** Where the viewer asks, and how. */
@@ -98,20 +98,19 @@ export const asking = (options: TAskOptions) => {
   const json = <A>(asked: string, is: (value: unknown) => value is A) =>
     read(asked, 'unreadable', (response) => response.json()).pipe(Effect.filterOrFail(is, failed(asked, 'unreadable')))
 
-  /** One chunk, by its events; none for one not got, which may be asked for again. Got and not readable, it holds no events, for good. */
+  /**
+   * One chunk: its events, or none of it and why said in the console. `again` when it was not got, so
+   * asking again may get it; one that was got and does not read never will.
+   */
   const chunk = (name: string, seq: number) => {
     const asked = at(name, `/${seq}`)
     return read(asked, 'no-bytes', (response) => response.arrayBuffer()).pipe(
+      Effect.flatMap((bytes) => Effect.mapError(chunk_events(bytes, seq), failed(asked, 'unreadable'))),
       told,
-      Effect.flatMap((bytes) =>
-        chunk_events(bytes).pipe(
-          Effect.mapError(failed(asked, 'unreadable')),
-          told,
-          Effect.orElseSucceed((): ReadonlyArray<TDomEvent> => []),
-        ),
-      ),
-      Effect.map((events) => ({ seq, events })),
-      Effect.option,
+      Effect.match({
+        onSuccess: (events) => ({ seq, again: false, read: [events] }),
+        onFailure: ({ reason }) => ({ seq, again: reason !== 'unreadable', read: [] }),
+      }),
     )
   }
 
@@ -120,15 +119,19 @@ export const asking = (options: TAskOptions) => {
       yield* Effect.annotateCurrentSpan({ problems })
       return yield* json(`${base}${problems ? '?story=problem' : ''}`, is_list)
     }, told),
-    /** A visit, by those of its chunks not yet `have`: their events in time's order, which chunks were got, and how many could not be. */
+    /**
+     * A visit, by those of its chunks not yet `have`: their events in time's order, the `chunks` there is
+     * no asking again for, how many were not got (`missed`), and how many were and do not read (`unread`).
+     */
     open: Effect.fn('replay.viewer.ask_visit')(function* (name: string, have: ReadonlySet<number> = new Set()) {
       const opened = yield* json(at(name), is_opened)
       const wanted = Arr.filter(opened.chunks, (seq) => !have.has(seq))
       const asked = yield* Effect.forEach(wanted, (seq) => chunk(name, seq), { concurrency: AT_ONCE })
-      const got = Arr.getSomes(asked)
-      const missed = wanted.length - got.length
-      yield* Effect.annotateCurrentSpan({ name, chunks: opened.chunks.length, fresh: got.length, missed })
-      return { events: visit_events(Arr.map(got, (one) => one.events)), chunks: Arr.map(got, (one) => one.seq), missed }
+      const read = Arr.flatMap(asked, (one) => one.read)
+      const chunks = Arr.flatMap(asked, (one) => (one.again ? [] : [one.seq]))
+      const [missed, unread] = [wanted.length - chunks.length, chunks.length - read.length]
+      yield* Effect.annotateCurrentSpan({ name, chunks: opened.chunks.length, fresh: read.length, missed, unread })
+      return { events: visit_events(read), chunks, missed, unread }
     }, told),
     forget: Effect.fn('replay.viewer.ask_forget')(function* (name: string) {
       yield* answer(at(name, '/forget'), { method: 'POST' })
