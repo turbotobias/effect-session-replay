@@ -20,11 +20,13 @@
  *
  * @see ./mark.ts — the marks and their summary
  */
+import * as Arr from 'effect/Array'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Option from 'effect/Option'
 import * as Predicate from 'effect/Predicate'
 import * as Scope from 'effect/Scope'
+import * as Str from 'effect/String'
 
 import { error_said, listen_said, type TSaid } from '../say'
 import {
@@ -32,12 +34,13 @@ import {
   MARKS_A_PAGE,
   NO_ANSWER,
   RAGE_MS,
-  RAGE_PX,
   RAGE_TAPS,
   SLOW_MS,
+  burst_of,
   cut_path,
   words_kept,
   type TStoryMark,
+  type TTap,
 } from './mark'
 
 /** A field: what is tapped in it names nothing, and a tap there is never dead (it may open what a page cannot see). */
@@ -104,9 +107,9 @@ const address_of = (input: RequestInfo | URL): string =>
 
 /** A request's method, as `fetch` was given it: `GET` when it says none. */
 const method_of = (input: RequestInfo | URL, init: RequestInit | undefined): string =>
-  (init?.method ?? (Predicate.hasProperty(input, 'method') && Predicate.isString(input.method) ? input.method : 'GET'))
-    .toUpperCase()
-    .slice(0, 10)
+  Str.toUpperCase(
+    init?.method ?? (Predicate.hasProperty(input, 'method') && Predicate.isString(input.method) ? input.method : 'GET'),
+  ).slice(0, 10)
 
 /**
  * An element's words as they read: each child element's apart. `textContent` runs them together, so a
@@ -116,16 +119,14 @@ const method_of = (input: RequestInfo | URL, init: RequestInit | undefined): str
  */
 export const spaced_text = (node: Node, most = 200): string => {
   const walk = (at: Node, text: string): string =>
-    Array.from(at.childNodes).reduce(
-      (said, child) =>
-        said.length >= most
-          ? said
-          : child.nodeType === TEXT_NODE
-            ? said + (child.nodeValue ?? '')
-            : child.nodeType === ELEMENT_NODE
-              ? `${walk(child, `${said} `)} `
-              : said,
-      text,
+    Arr.reduce(at.childNodes, text, (said, child) =>
+      said.length >= most
+        ? said
+        : child.nodeType === TEXT_NODE
+          ? said + (child.nodeValue ?? '')
+          : child.nodeType === ELEMENT_NODE
+            ? `${walk(child, `${said} `)} `
+            : said,
     )
   return walk(node, '')
 }
@@ -154,7 +155,7 @@ function listening(
   options?: AddEventListenerOptions,
 ): Effect.Effect<void, never, Scope.Scope> {
   return Effect.acquireRelease(
-    // effect-allow(no-listener): added in an acquireRelease, so its Scope takes it off (docs/effect-rules.md); Stream.fromEventListener would cost a guest's tab its kilobytes
+    // effect-allow(no-listener): added in an acquireRelease, so its Scope takes it off; Stream.fromEventListener would cost a recorded tab 2.9 kB (scripts/cost.mjs, record)
     Effect.sync(() => target.addEventListener(type, heard, options)),
     () => Effect.sync(() => target.removeEventListener(type, heard, options)),
   )
@@ -175,8 +176,8 @@ export const collecting_story = Effect.fn('replay.story.collect')(function* (opt
   const unnamed = options.unnamed === '' ? FIELDS : `${FIELDS}, ${options.unnamed}`
   const counts_rage = options.rage ?? true
   const trusted = options.trusted ?? ((event: Event) => event.isTrusted)
-  /** The taps of a burst on one spot: when, and where. */
-  const no_taps: ReadonlyArray<readonly [number, number, number]> = []
+  /** The taps of a burst on one spot. */
+  const no_taps: ReadonlyArray<TTap> = []
   /** What the collector counts as the page goes: marks kept, requests seen, taps, the tab left. */
   const state = { marked: 0, stopped: false, requests: 0, recent: no_taps, watching: 0, away: 0 }
   const errors_seen: Record<string, number> = {}
@@ -219,7 +220,7 @@ export const collecting_story = Effect.fn('replay.story.collect')(function* (opt
     const promise = original.call(win, input, init)
     const ours = Option.filter(
       url_of(address_of(input), win.location.href),
-      (url) => !state.stopped && url.origin === win.location.origin && !options.own.some((path) => url.pathname.startsWith(path)),
+      (url) => !state.stopped && url.origin === win.location.origin && !Arr.some(options.own, (path) => url.pathname.startsWith(path)),
     )
     if (Option.isNone(ours)) return promise
     const url = ours.value
@@ -345,7 +346,7 @@ export const collecting_story = Effect.fn('replay.story.collect')(function* (opt
         state.away === before.away &&
         lately.elsewhere === before.elsewhere
       if (!watched.reacted && same)
-        add({ k: 'dead', at, x, y, tag: control.tagName.toLowerCase().slice(0, 20), text: tapped_words(target, control) })
+        add({ k: 'dead', at, x, y, tag: Str.toLowerCase(control.tagName).slice(0, 20), text: tapped_words(target, control) })
     }, DEAD_MS)
   }
 
@@ -357,12 +358,12 @@ export const collecting_story = Effect.fn('replay.story.collect')(function* (opt
     const at = now()
     const x = Math.round(event.clientX)
     const y = Math.round(event.clientY)
-    const recent = state.recent.filter(([when, rx, ry]) => at - when < RAGE_MS && Math.hypot(rx - x, ry - y) < RAGE_PX)
-    if (recent.length === 0) burst_start()
-    state.recent = [...recent, [at, x, y]]
+    state.recent = burst_of(state.recent, [at, x, y])
+    const first = state.recent.length === 1
+    if (first) burst_start()
     if (counts_rage && state.recent.length === RAGE_TAPS && !burst_changed()) add({ k: 'rage', at, x, y })
     // One watch for a burst on one spot: its first tap's.
-    if (state.recent.length === 1) watch_dead(at, x, y, target)
+    if (first) watch_dead(at, x, y, target)
   }
   const on_away = () => {
     state.away += 1
@@ -370,22 +371,23 @@ export const collecting_story = Effect.fn('replay.story.collect')(function* (opt
 
   /* A share sheet, a print: what the page did that it cannot see. */
   const nav = win.navigator
-  // A browser without a share sheet has none: `fromNullishOr` reads it so.
-  // oxlint-disable-next-line typescript/unbound-method -- the page's own, called as `own.call(nav, …)` and put back as it was
-  const share = Option.fromNullishOr(nav.share)
-  const shared = Option.map(share, (own) => (data?: ShareData) => {
-    lately.elsewhere += 1
-    return own.call(nav, data)
-  })
-  if (Option.isSome(share) && Option.isSome(shared))
+  // oxlint-disable-next-line typescript/unbound-method -- the page's own, called as `share.call(nav, …)` and put back as it was
+  const share = nav.share
+  // A browser without a share sheet has none.
+  if (Predicate.isNotNullish(share)) {
+    const shared = (data?: ShareData) => {
+      lately.elsewhere += 1
+      return share.call(nav, data)
+    }
     yield* replacing(
       () => {
-        nav.share = shared.value
+        nav.share = shared
       },
       () => {
-        if (nav.share === shared.value) nav.share = share.value
+        if (nav.share === shared) nav.share = share
       },
     )
+  }
   // oxlint-disable-next-line typescript/unbound-method -- the page's own, called as `print.call(win)` and put back as it was
   const print = win.print
   const printed = () => {
@@ -412,23 +414,21 @@ export const collecting_story = Effect.fn('replay.story.collect')(function* (opt
   const load_mark = (ms: number) => add({ k: 'load', at: now(), path: cut(options.path()), ms: Math.round(ms) })
   const load_said = (): boolean => {
     const entry = win.performance.getEntriesByType?.('navigation')[0]
-    const end = Predicate.hasProperty(entry, 'loadEventEnd') ? entry.loadEventEnd : 0
-    if (!Predicate.isNumber(end) || end <= 0) return false
-    load_mark(end)
+    // 0 is the browser's own: not yet.
+    if (!Predicate.hasProperty(entry, 'loadEventEnd') || !Predicate.isNumber(entry.loadEventEnd) || entry.loadEventEnd <= 0) return false
+    load_mark(entry.loadEventEnd)
     return true
   }
   const on_load = () => win.setTimeout(load_said, 0)
   // The tab's own: a test's window brings its own, and a browser too old has none.
   const observer_type: typeof PerformanceObserver | undefined = Reflect.get(win, 'PerformanceObserver')
   const paints = Option.filter(Option.fromNullishOr(observer_type), (type) => type.supportedEntryTypes?.includes('paint') === true)
-  const first_paint = (entries: ReadonlyArray<PerformanceEntry>): boolean =>
-    Option.match(Option.fromNullishOr(entries.find((one) => one.name === 'first-contentful-paint')), {
-      onNone: () => false,
-      onSome: (entry) => {
-        if (!hidden_first && state.away === 0) load_mark(entry.startTime)
-        return true
-      },
-    })
+  const first_paint = (entries: ReadonlyArray<PerformanceEntry>): boolean => {
+    const [entry] = Arr.filter(entries, (one) => one.name === 'first-contentful-paint')
+    if (Predicate.isUndefined(entry)) return false
+    if (!hidden_first && state.away === 0) load_mark(entry.startTime)
+    return true
+  }
   if (Option.isSome(paints) && !first_paint(win.performance.getEntriesByType('paint'))) {
     const observer = new paints.value((list: PerformanceObserverEntryList) => {
       if (first_paint(list.getEntries())) paint_unwatch()
@@ -460,7 +460,7 @@ export const collecting_story = Effect.fn('replay.story.collect')(function* (opt
 export const collect_story = (options: TStoryCollect): TStoryCollector => {
   const scope = Scope.makeUnsafe()
   // effect-allow(no-run): the edge — a recorder with no Scope starts its page's story here; everything it sets up is synchronous
-  Effect.runSync(Scope.provide(collecting_story(options), scope))
+  Effect.runSync(collecting_story(options).pipe(Scope.provide(scope)))
   return {
     // effect-allow(no-run): the edge — `stop` is the plain function a recorder calls; every finalizer is synchronous
     stop: () => Effect.runSync(Scope.close(scope, Exit.void)),

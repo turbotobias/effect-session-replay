@@ -3,16 +3,19 @@
  * calls (`viewer`), in a happy-dom page over a fake `fetch`: the list and what it says when the
  * routes say no, a visit opened by its row and kept in the address, the check that it drew, a
  * visit forgotten, a link opened, and a followed visit asked for every 1.5 s on the TestClock,
- * 4.5 s behind with its Live button, until `destroy` ends it.
+ * 4.5 s behind with its Live button, until `destroy` ends it; and why an ask got nothing.
  */
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import { afterAll, afterEach, assert, beforeAll, describe, it } from '@effect/vitest'
+import * as Arr from 'effect/Array'
 import * as Effect from 'effect/Effect'
+import * as Logger from 'effect/Logger'
 import * as TestClock from 'effect/testing/TestClock'
 
 import type { TReplay } from '../src/domain/shape'
 import type { TDomEvent } from '../src/player-dom'
-import { FOLLOW_LAG_MS, clock, viewer, viewing, type TViewerOptions } from '../src/viewer'
+import { ErrorReplayViewer, FOLLOW_LAG_MS, clock, viewer, viewing, type TViewerOptions } from '../src/viewer'
+import { asking } from '../src/viewer/ask'
 import { FRAME_VISIT } from './fixtures/frame'
 
 beforeAll(() => {
@@ -57,25 +60,32 @@ const routes = (options: {
   readonly status?: number
   readonly replays?: ReadonlyArray<TReplay>
   readonly chunks?: Record<string, Array<ReadonlyArray<TDomEvent>>>
+  /** What a path is answered with instead, where it says: called once for each request. */
+  readonly instead?: (path: string) => Promise<Response> | undefined
 }) => {
   const asked: Array<TAsked> = []
   const chunks = options.chunks ?? { [NAME]: [FRAME_VISIT] }
-  const fetch: NonNullable<TViewerOptions['fetch']> = async (input, init) => {
-    const path = decodeURIComponent(input.replace(/^\/api\/admin\/replays/, ''))
-    asked.push({ path, method: init.method ?? 'GET', body: typeof init.body === 'string' ? init.body : '' })
+  const answer = (path: string): Response => {
     if (options.status !== undefined) return new Response('no', { status: options.status })
     if (path === '' || path === '?story=problem') return Response.json({ replays: options.replays ?? [replay(NAME)], cursor: null })
     const [, name = '', rest] = /^\/([^/]+)(?:\/(.+))?$/.exec(path) ?? []
     const kept = chunks[name] ?? []
-    if (rest === undefined) return Response.json({ replay: replay(name), chunks: kept.map((_, seq) => seq) })
+    if (rest === undefined) return Response.json({ replay: replay(name), chunks: Arr.map(kept, (_, seq) => seq) })
     if (rest === 'forget' || rest === 'drawn') return new Response(null, { status: 204 })
-    return new Response(JSON.stringify(kept[Number(rest)] ?? []))
+    return Response.json(kept[Number(rest)] ?? [])
   }
-  return { asked, fetch, chunks, paths: () => asked.map((one) => one.path) }
+  const fetch: NonNullable<TViewerOptions['fetch']> = (input, init) => {
+    const path = decodeURIComponent(input.replace(/^\/api\/admin\/replays/, ''))
+    asked.push({ path, method: init.method ?? 'GET', body: typeof init.body === 'string' ? init.body : '' })
+    return options.instead?.(path) ?? Promise.resolve(answer(path))
+  }
+  return { asked, fetch, chunks, paths: () => Arr.map(asked, (one) => one.path) }
 }
 
 /** Real time for the fake routes' promises to settle: the TestClock moves only what Effect waits for. */
-const settle = Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 30)))
+const settle = TestClock.withLive(Effect.sleep(30))
+/** How many of some paths are this one. */
+const times = (paths: ReadonlyArray<string>, path: string) => Arr.filter(paths, (one) => one === path).length
 
 const drawn_in = (root: HTMLElement) => {
   const shadow = root.shadowRoot
@@ -98,7 +108,7 @@ const click = (element: Element) => element.dispatchEvent(new MouseEvent('click'
 
 describe('clock', () => {
   it('says a length of time as a clock does', () => {
-    assert.deepStrictEqual([0, 999, 65_000, 3_725_000, -5].map(clock), ['0:00', '0:01', '1:05', '1:02:05', '0:00'])
+    assert.deepStrictEqual(Arr.map([0, 999, 65_000, 3_725_000, -5], clock), ['0:00', '0:01', '1:05', '1:02:05', '0:00'])
     assert.strictEqual(FOLLOW_LAG_MS, 4_500)
   })
 })
@@ -115,7 +125,7 @@ describe('viewing', () => {
       yield* Effect.promise(() => viewer.refresh())
       const { find, all } = drawn_in(root)
       assert.deepStrictEqual(
-        all('.row').map((row) => row.dataset['name']),
+        Arr.map(all('.row'), (row) => row.dataset['name']),
         [NAME, OTHER],
       )
       assert.strictEqual(find('.count, .top .muted').textContent, '2')
@@ -129,7 +139,7 @@ describe('viewing', () => {
       find_box.dispatchEvent(new Event('input'))
       yield* settle
       assert.deepStrictEqual(
-        all('.row').map((row) => row.hidden),
+        Arr.map(all('.row'), (row) => row.hidden),
         [true, false],
       )
       const only = find<HTMLInputElement>('input[type=checkbox]')
@@ -214,12 +224,12 @@ describe('viewing', () => {
       yield* settle
       assert.include(drawn_in(root).find('.note').textContent ?? '', 'This replay drew nothing (no-picture)')
       assert.deepStrictEqual(
-        asked.filter((one) => one.path.endsWith('/drawn')),
-        [{ path: `/${NAME}/drawn`, method: 'POST', body: JSON.stringify({ player: 'viewer', problem: 'no-picture' }) }],
+        Arr.filter(asked, (one) => one.path.endsWith('/drawn')),
+        [{ path: `/${NAME}/drawn`, method: 'POST', body: '{"player":"viewer","problem":"no-picture"}' }],
       )
       yield* TestClock.adjust(10_000)
       assert.lengthOf(
-        asked.filter((one) => one.path.endsWith('/drawn')),
+        Arr.filter(asked, (one) => one.path.endsWith('/drawn')),
         1,
       )
     }),
@@ -236,7 +246,7 @@ describe('viewing', () => {
       const live = find('button.live')
       assert.isTrue(live.classList.contains('on'))
       assert.strictEqual(live.getAttribute('aria-pressed'), 'true')
-      const asked_visit = () => paths().filter((path) => path === `/${NAME}`).length
+      const asked_visit = () => times(paths(), `/${NAME}`)
       assert.strictEqual(asked_visit(), 1)
       // Nothing new: asked again after 1.5 s, and nothing more is fetched.
       yield* TestClock.adjust(1_499)
@@ -250,7 +260,7 @@ describe('viewing', () => {
       yield* TestClock.adjust(1_500)
       yield* settle
       assert.strictEqual(asked_visit(), 3)
-      assert.strictEqual(paths().filter((path) => path === `/${NAME}/0`).length, 1)
+      assert.strictEqual(times(paths(), `/${NAME}/0`), 1)
       assert.include(paths(), `/${NAME}/1`)
       // Play leaves the live edge; Live goes back to it.
       click(find('button.play'))
@@ -279,7 +289,7 @@ describe('viewing', () => {
       const following = viewer.follow()
       yield* settle
       assert.include(drawn_in(root).find('.screen').textContent ?? '', 'Waiting for a visit…')
-      const lists = () => paths().filter((path) => path === '').length
+      const lists = () => times(paths(), '')
       const first = lists()
       yield* TestClock.adjust(1_500)
       yield* settle
@@ -289,6 +299,123 @@ describe('viewing', () => {
       yield* Effect.promise(() => following)
       assert.include(paths(), `/${NAME}`)
       assert.isTrue(drawn_in(root).find('button.live').classList.contains('on'))
+      viewer.destroy()
+    }),
+  )
+
+  it.effect('says why there is no visit to follow, and stops waiting for one once a visit is opened', () =>
+    Effect.gen(function* () {
+      const { fetch, paths } = routes({ instead: (path) => (path === '' ? Promise.resolve(new Response('no', { status: 403 })) : undefined) })
+      const root = mounted()
+      const viewer = yield* viewing(root, { fetch, link: false })
+      const following = viewer.follow()
+      yield* settle
+      assert.include(drawn_in(root).find('.screen').textContent ?? '', 'Not signed in')
+      yield* Effect.promise(() => viewer.open(NAME))
+      yield* Effect.promise(() => following)
+      const lists = times(paths(), '')
+      yield* TestClock.adjust(6_000)
+      yield* settle
+      assert.strictEqual(times(paths(), ''), lists)
+      assert.isNotNull(root.shadowRoot?.querySelector('.fit'))
+      viewer.destroy()
+    }),
+  )
+
+  it.effect('follows a visit with nothing yet: no word of a replay that drew nothing until something came', () =>
+    Effect.gen(function* () {
+      const kept: Array<ReadonlyArray<TDomEvent>> = []
+      const { fetch, paths } = routes({ chunks: { [NAME]: kept } })
+      const root = mounted()
+      const viewer = yield* viewing(root, { fetch, link: false })
+      yield* Effect.promise(() => viewer.follow(NAME))
+      const reports = () => times(paths(), `/${NAME}/drawn`)
+      for (const _ of Arr.range(1, 4)) {
+        yield* TestClock.adjust(1_500)
+        yield* settle
+      }
+      assert.strictEqual(reports(), 0)
+      assert.isNull(root.shadowRoot?.querySelector('.note') ?? null)
+      // A page and no picture of it came: played from the live edge, and checked once it had its time.
+      kept.push([{ type: 4, timestamp: T, data: { href: 'https://sample.test/', width: 390, height: 844 } }])
+      yield* TestClock.adjust(1_500)
+      yield* settle
+      assert.strictEqual(drawn_in(root).find('button.live').getAttribute('aria-pressed'), 'true')
+      assert.strictEqual(reports(), 0)
+      yield* TestClock.adjust(2_500)
+      yield* settle
+      assert.strictEqual(reports(), 1)
+      viewer.destroy()
+    }),
+  )
+
+  it.effect('asks again for a chunk of a followed visit it did not get, and once only for one it did', () =>
+    Effect.gen(function* () {
+      const down = { is: true }
+      const { fetch, paths } = routes({
+        instead: (path) => (path === `/${NAME}/0` && down.is ? Promise.resolve(new Response('no', { status: 503 })) : undefined),
+      })
+      const root = mounted()
+      const viewer = yield* viewing(root, { fetch, link: false })
+      yield* Effect.promise(() => viewer.follow(NAME))
+      const chunk = () => times(paths(), `/${NAME}/0`)
+      assert.strictEqual(chunk(), 1)
+      down.is = false
+      yield* TestClock.adjust(1_500)
+      yield* settle
+      assert.strictEqual(chunk(), 2)
+      yield* TestClock.adjust(1_500)
+      yield* settle
+      assert.strictEqual(chunk(), 2)
+      assert.include(drawn_in(root).find('.time').textContent ?? '', '/ 0:02')
+      viewer.destroy()
+    }),
+  )
+
+  it.effect('says when part of a visit could not be read, until another is opened', () =>
+    Effect.gen(function* () {
+      const { fetch } = routes({
+        chunks: { [NAME]: [FRAME_VISIT, []], [OTHER]: [FRAME_VISIT] },
+        instead: (path) => (path === `/${NAME}/1` ? Promise.resolve(new Response('no', { status: 503 })) : undefined),
+      })
+      const root = mounted()
+      const viewer = yield* viewing(root, { fetch, link: false })
+      yield* Effect.promise(() => viewer.open(NAME))
+      assert.include(drawn_in(root).find('.note').textContent ?? '', 'Part of this visit could not be read.')
+      yield* Effect.promise(() => viewer.open(OTHER))
+      assert.isNull(root.shadowRoot?.querySelector('.note') ?? null)
+      assert.isNotNull(root.shadowRoot?.querySelector('.fit'))
+      viewer.destroy()
+    }),
+  )
+
+  it.effect('draws the list last asked for, though one asked for before answers after it', () =>
+    Effect.gen(function* () {
+      const late = Promise.withResolvers<Response>()
+      const lists = { asked: 0 }
+      const { fetch } = routes({
+        replays: [replay(OTHER)],
+        instead: (path) => {
+          if (path !== '') return undefined
+          lists.asked += 1
+          return lists.asked === 1 ? late.promise : undefined
+        },
+      })
+      const root = mounted()
+      const viewer = yield* viewing(root, { fetch, link: false })
+      yield* settle
+      assert.strictEqual(lists.asked, 1)
+      yield* Effect.promise(() => viewer.refresh())
+      late.resolve(Response.json({ replays: [replay(NAME)], cursor: null }))
+      yield* settle
+      assert.strictEqual(lists.asked, 2)
+      const { find, all } = drawn_in(root)
+      assert.deepStrictEqual(
+        Arr.map(all('.row'), (row) => row.dataset['name']),
+        [OTHER],
+      )
+      const button = find('.top button')
+      assert.deepStrictEqual([button.textContent, button.getAttribute('aria-busy')], ['Refresh', 'false'])
       viewer.destroy()
     }),
   )
@@ -310,6 +437,64 @@ describe('viewing', () => {
       assert.strictEqual(root.shadowRoot?.childNodes.length, 0)
     }),
   )
+})
+
+describe('an ask that got nothing', () => {
+  const LIST = '/api/admin/replays'
+  /** What the page's console was told, and the layer that hears it. */
+  const hearing = () => {
+    const said: Array<unknown> = []
+    return { said, layer: Logger.layer([Logger.make(({ message }) => void said.push(message))]) }
+  }
+
+  it.effect('says why: no answer, a refusal, or an answer that is not the routes’', () =>
+    Effect.gen(function* () {
+      const list = (answer: () => Promise<Response>) => Effect.flip(asking({ fetch: answer }).list(false))
+      const offline = new TypeError('Failed to fetch')
+      const none = yield* list(() => Promise.reject(offline))
+      assert.deepStrictEqual([none.reason, none.asked, none.status, none.cause], ['no-answer', LIST, 0, offline])
+      const refused = yield* list(() => Promise.resolve(new Response('no', { status: 403 })))
+      assert.deepStrictEqual([refused.reason, refused.asked, refused.status, refused.cause], ['refused', LIST, 403, undefined])
+      const page = yield* list(() => Promise.resolve(new Response('<html>Sign in</html>')))
+      assert.deepStrictEqual([page.reason, page.status], ['unreadable', 0])
+      assert.instanceOf(page.cause, SyntaxError)
+      const other = yield* list(() => Promise.resolve(Response.json({ ok: true })))
+      assert.deepStrictEqual([other.reason, other.cause], ['unreadable', { ok: true }])
+    }).pipe(Effect.provide(hearing().layer)),
+  )
+
+  it.effect('counts a chunk whose bytes did not come as missed, and one that does not read as empty; each said in the console', () => {
+    const { said, layer } = hearing()
+    return Effect.gen(function* () {
+      const cut = Object.assign(new Response('['), { arrayBuffer: () => Promise.reject(new TypeError('cut off')) })
+      const { fetch } = routes({
+        chunks: { [NAME]: [FRAME_VISIT, [], []] },
+        instead: (path) => {
+          if (path === `/${NAME}/1`) return Promise.resolve(cut)
+          // Gzip by its first bytes, and nothing it can be unzipped to.
+          return path === `/${NAME}/2` ? Promise.resolve(new Response(new Uint8Array([0x1f, 0x8b, 1, 2]))) : undefined
+        },
+      })
+      const got = yield* asking({ fetch }).open(NAME)
+      assert.deepStrictEqual([got.chunks, got.missed, got.events.length], [[0, 2], 1, FRAME_VISIT.length])
+      assert.sameDeepMembers(
+        Arr.map(said, (message) => (Arr.isArray(message) && message[1] instanceof ErrorReplayViewer ? [message[1].reason, message[1].asked] : message)),
+        [
+          ['no-bytes', `${LIST}/${NAME}/1`],
+          ['unreadable', `${LIST}/${NAME}/2`],
+        ],
+      )
+    }).pipe(Effect.provide(layer))
+  })
+
+  it.effect('says in the console that a report of a replay that drew nothing was refused', () => {
+    const { said, layer } = hearing()
+    return Effect.gen(function* () {
+      const error = yield* Effect.flip(asking({ fetch: routes({ status: 500 }).fetch }).drawn(NAME, 'blank'))
+      assert.deepStrictEqual([error.reason, error.status, error.asked], ['refused', 500, `${LIST}/${NAME}/drawn`])
+      assert.lengthOf(said, 1)
+    }).pipe(Effect.provide(layer))
+  })
 })
 
 describe('viewer', () => {

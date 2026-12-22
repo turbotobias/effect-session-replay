@@ -14,39 +14,29 @@
  * @see ./format.ts — the events
  * @see ../server-marks — where a chunk is kept
  */
-import * as Effect from 'effect/Effect'
+import * as Arr from 'effect/Array'
 import * as Schema from 'effect/Schema'
+import * as Str from 'effect/String'
 
 import { StorySummary } from '../domain/story'
+import { Whole, maybe, or } from './fields'
 import { MARKS_FORMAT, MARKS_MAX_CHUNKS, MAX_MS, Text } from './format'
 
-/** Odd values are left out, not refused, since they come with the recording itself. */
-const maybe = <S extends Schema.Top>(schema: S) =>
-  Schema.optionalKey(Schema.catchDecoding<S>(() => Effect.succeedNone)(schema))
-
-/** Missing or odd, it is `fallback`. */
-const or = <S extends Schema.Top>(schema: S, fallback: S['Type'] & S['Encoded']) =>
-  Schema.withDecodingDefault<Schema.middlewareDecoding<S, S['DecodingServices']>>(Effect.succeed(fallback))(
-    Schema.catchDecoding<S>(() => Effect.succeedSome(fallback))(schema),
-  )
-
-const Int = (minimum: number, maximum: number) =>
-  Schema.Number.check(Schema.isInt(), Schema.isBetween({ minimum, maximum }))
-const Between = (minimum: number, maximum: number) => Schema.Number.check(Schema.isBetween({ minimum, maximum }))
+const Between = (minimum: number, maximum: number) => Schema.Finite.check(Schema.isBetween({ minimum, maximum }))
 
 /** What the page knows of the device and of how they came, sent with a recording's first chunk. */
 export const MarksClient = Schema.Struct({
   time_zone: maybe(Text(60)),
   languages: maybe(Schema.Array(Text(35)).check(Schema.isMaxLength(5))),
   /** The whole screen's size, in CSS pixels. */
-  screen: maybe(Schema.Tuple([Int(0, 20_000), Int(0, 20_000)])),
+  screen: maybe(Schema.Tuple([Whole(0, 20_000), Whole(0, 20_000)])),
   pixel_ratio: maybe(Between(0.1, 10)),
-  touch_points: maybe(Int(0, 32)),
+  touch_points: maybe(Whole(0, 32)),
   dark: maybe(Schema.Boolean),
   reduced_motion: maybe(Schema.Boolean),
   /** Opened from the home screen, as an app. */
   standalone: maybe(Schema.Boolean),
-  cores: maybe(Int(0, 1024)),
+  cores: maybe(Whole(0, 1024)),
   /** Gigabytes, rounded, and only in Chromium. */
   memory: maybe(Between(0, 1024)),
   /** `4g`, `3g`: what Chromium thinks of the connection. */
@@ -72,7 +62,7 @@ export const MarksClient = Schema.Struct({
 })
 export type TMarksClient = typeof MarksClient.Type
 
-const count = or(Int(0, 100_000), 0)
+const count = or(Whole(0, 100_000), 0)
 
 /** What they did so far, sent with every chunk: the tally's summary (`./tally.ts`). */
 export const MarksSummary = Schema.Struct({
@@ -80,19 +70,19 @@ export const MarksSummary = Schema.Struct({
   /** Bursts of 3 or more clicks on one spot within a second, which says something did not work. */
   rage: count,
   /** Time they moved, scrolled, clicked or typed, without gaps over 10 seconds. */
-  active_ms: or(Int(0, MAX_MS), 0),
+  active_ms: or(Whole(0, MAX_MS), 0),
   input: or(Schema.Literals(['mouse', 'touch', '']), ''),
   /** 1 opened the chat, 2 wrote in it. */
   chat: or(Schema.Literals([0, 1, 2]), 0),
   /** Sites they left for, through links. */
   left_for: or(Schema.Array(Text(100)).check(Schema.isMaxLength(20)), []),
   /** How far down a page they got, at most, in %. */
-  depth: or(Int(0, 100), 0),
+  depth: or(Whole(0, 100), 0),
   copies: count,
   /** Times they switched to another tab or app. */
   hidden: count,
   /** Each page and how long they were on it. */
-  pages: or(Schema.Array(Schema.Tuple([Text(200), Int(0, MAX_MS)])).check(Schema.isMaxLength(50)), []),
+  pages: or(Schema.Array(Schema.Tuple([Text(200), Whole(0, MAX_MS)])).check(Schema.isMaxLength(50)), []),
   /**
    * What the visit's story says so far (v0.4.0, `effect-session-replay/story`): errors, requests failed and
    * slow, rage (the tally's own) and dead taps, the slowest load, the product's steps reached. What a
@@ -102,7 +92,8 @@ export const MarksSummary = Schema.Struct({
 })
 export type TMarksSummary = typeof MarksSummary.Type
 
-const Whole = (minimum: number, maximum: number) =>
+/** A whole number, as an address says it. */
+const Said = (minimum: number, maximum: number) =>
   Schema.NumberFromString.check(Schema.isInt(), Schema.isBetween({ minimum, maximum }))
 
 /** A language as a page or a browser says it (`en`, `nb`, `zh-Hant-TW`). */
@@ -116,32 +107,29 @@ const LANGUAGE = /^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8}){0,6}$/
 export const MarksAddress = Schema.Struct({
   /** The visit: a UUID, made by the tab. */
   id: Schema.String.check(Schema.isUUID()),
-  seq: Whole(0, MARKS_MAX_CHUNKS - 1),
+  seq: Said(0, MARKS_MAX_CHUNKS - 1),
   /** Ms from the recording's start to this chunk's last event. */
-  d: Whole(0, MAX_MS),
+  d: Said(0, MAX_MS),
   /** Every page so far, `/,/en/me` (`paths_of`). */
   paths: Schema.String.check(Schema.isMaxLength(4000)),
   /** What they did so far. */
-  s: maybe(Schema.fromJsonString(MarksSummary)),
+  s: MarksSummary.pipe(Schema.fromJsonString, maybe),
   /** The recording's format; rrweb's chunks, before, had none. */
   f: maybe(Schema.Literal(MARKS_FORMAT)),
   /** The page's language, as the product says it (`ReplayMarksTags.language`). */
   lang: maybe(Schema.String.check(Schema.isMaxLength(35), Schema.isPattern(LANGUAGE))),
   /** The window, as the visit started. */
-  w: maybe(Whole(1, 10_000)),
-  h: maybe(Whole(1, 10_000)),
+  w: maybe(Said(1, 10_000)),
+  h: maybe(Said(1, 10_000)),
   /** The host they came from, when another site's. */
   ref: maybe(Schema.String.check(Schema.isMaxLength(200))),
-  e: maybe(Schema.fromJsonString(MarksClient)),
+  e: MarksClient.pipe(Schema.fromJsonString, maybe),
 })
 export type TMarksAddress = typeof MarksAddress.Type
 
 /** `/,/en/me` → the paths, those that are paths, at most 50. */
 export const paths_of = (paths: string): Array<string> =>
-  paths
-    .split(',')
-    .filter((path) => /^\/\S{0,200}$/.test(path))
-    .slice(0, 50)
+  Arr.filter(Str.split(paths, ','), (path) => /^\/\S{0,200}$/.test(path)).slice(0, 50)
 
 /** Where a visit's chunks go, under the transport's base: the address carries the rest. */
 export const marks_path = (base: string): string => `${base}/replays`
@@ -160,6 +148,7 @@ export const marks_prefix = (id: string): string => `${id}/`
 
 /** A chunk's number from its key under `marks_prefix(id)`, or null for a key that is not one. */
 export const marks_seq_of = (id: string, key: string): number | null => {
-  const rest = key.slice(marks_prefix(id).length)
-  return key.startsWith(marks_prefix(id)) && /^\d{1,5}$/.test(rest) ? Number(rest) : null
+  const prefix = marks_prefix(id)
+  const seq = key.slice(prefix.length)
+  return key.startsWith(prefix) && /^\d{1,5}$/.test(seq) ? Number(seq) : null
 }

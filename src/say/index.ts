@@ -8,13 +8,13 @@
  * `hear_early()` keeps the page's own script errors from its first moment, before the recorder's
  * chunk has loaded: a product calls it once its gate lets the tab record (`effect-session-replay/gate`).
  *
- * It carries no Effect but `Predicate` (a few hundred bytes for any page, recorded or not), so the
- * rest is plain: its clock is the page's own, its listeners its own, each given back by `stop`.
+ * It carries no Effect but `Predicate`: 1.7 kB for any page, recorded or not, where `effect/Array` or
+ * `effect/Option` would make it 8. So the rest is plain: "none" is `null`, its clock the page's own,
+ * its listeners its own, each given back by `stop`.
  *
  * @see ../story — the recorder's half: what it collects, and how each format keeps it
  */
 import * as Predicate from 'effect/Predicate'
-
 
 /** A step's name: lowercase words joined by `-`, at most 40 characters. A product's, never a guest's words. */
 export const STEP_NAME = /^[a-z][a-z0-9-]{0,39}$/
@@ -38,7 +38,7 @@ declare global {
 }
 
 /** The page's clock, as a plain function a page calls says it: ms since 1970. */
-// effect-allow(no-date): the edge — said by a page outside any Effect, and this module carries none (its header)
+// @effect-diagnostics-next-line globalDate:off the edge: said by a page outside any Effect, and this module carries none (its header)
 const now = (): number => Date.now()
 
 const said = (item: TSaid): void => {
@@ -67,6 +67,7 @@ export const listen_said = (ear: (said: TSaid, waited: boolean) => void): (() =>
   globalThis.__effect_session_replay_said = undefined
   const heard = (said: TSaid) => ear(said, false)
   globalThis.__effect_session_replay_ear = heard
+  // @effect-diagnostics-next-line preferEffectArray:off effect/Array would load 6.3 kB with every page that says a step, recorded or not (its header)
   waiting.forEach((item) => ear(item, true))
   return () => {
     if (globalThis.__effect_session_replay_ear === heard) globalThis.__effect_session_replay_ear = undefined
@@ -87,9 +88,9 @@ type TRejection = { readonly reason: unknown }
 
 const is_rejection = (event: TErrorEvent | TRejection): event is TRejection => Predicate.hasProperty(event, 'reason')
 
-/** An address's path on `origin`, or nothing when it is another site's (or no address). */
+/** An address's path on `origin`, without its query and fragment; none when it is another site's (or no address). */
 const ours = (address: string, origin: string): string | null =>
-  address.startsWith(`${origin}/`) ? (address.slice(origin.length).split(/[?#]/)[0] ?? null) : null
+  address.startsWith(`${origin}/`) ? address.slice(origin.length).replace(/[?#].*$/s, '') : null
 
 /**
  * What a browser says of itself, never of a script (v0.8.3): `ResizeObserver loop completed with
@@ -97,19 +98,11 @@ const ours = (address: string, origin: string): string | null =>
  */
 const BROWSER_SAYS = /^(?:Uncaught )?(?:Error: )?ResizeObserver loop/i
 
-/** An address without its query and fragment. */
-const bare = (address: string): string => address.split(/[?#]/)[0] ?? address
-
-/** A line of a stack, as `path:line:column` when it names a script of ours. */
-const line_where = (line: string, origin: string): string | null => {
-  const at = line.indexOf(`${origin}/`)
-  const found = at === -1 ? null : /^([^\s?#)]+)(?:[?#][^\s:)]*)?:(\d+):(\d+)/.exec(line.slice(at + origin.length))
+/** The first place in a stack that names a script of ours, as `path:line:column`. */
+const stack_where = (stack: string, origin: string): string | null => {
+  const found = new RegExp(`${origin.replace(/[^\w]/g, '\\$&')}(/[^\\s?#)]*)(?:[?#][^\\s:)]*)?:(\\d+):(\\d+)`).exec(stack)
   return Predicate.isNull(found) ? null : `${found[1]}:${found[2]}:${found[3]}`
 }
-
-/** The first line of a stack that names a script of ours, as `path:line:column`. */
-const stack_where = (stack: string, origin: string): string | null =>
-  stack.split('\n').reduce<string | null>((found, line) => found ?? line_where(line, origin), null)
 
 /**
  * A script error, when it is ours: thrown by a script from the page's own `origin`, by its file,
@@ -128,15 +121,15 @@ export const error_said = (
   at: number,
   page = '',
 ): TSaid | null => {
-  // The page's own path on `origin`, or "" where it is not given: never a script's file.
-  const own = ours(bare(page), origin) ?? ''
+  // The page's own path, where it is given: never a script's file.
+  const own = ours(page, origin)
   if (is_rejection(event)) {
     const reason = event.reason
     if (!Predicate.isError(reason) || !Predicate.isString(reason.stack)) return null
     if (reason.name === 'AbortError') return null
     if (BROWSER_SAYS.test(reason.message)) return null
     const where = stack_where(reason.stack, origin)
-    if (Predicate.isNull(where) || (own !== '' && where.startsWith(`${own}:`))) return null
+    if (Predicate.isNull(where) || (Predicate.isNotNull(own) && where.startsWith(`${own}:`))) return null
     return { k: 'error', at, what: `${reason.name}: ${reason.message}`.slice(0, 300), where }
   }
   const message = event.message ?? ''
@@ -165,9 +158,6 @@ const tab_here = (): TEarlyTab | undefined => {
     : undefined
 }
 
-/** What `hear_early` hears. */
-const HEARD = ['error', 'unhandledrejection'] as const
-
 /**
  * Keep the page's own script errors from now on, until the recorder takes over (`listen_said`
  * hears what waited). What `stop` gives back. Call it once the gate lets the tab record.
@@ -179,7 +169,12 @@ export const hear_early = (win: TEarlyTab | undefined = tab_here()): (() => void
     const item = error_said(event, win.location.origin, now(), win.location.href)
     if (Predicate.isNotNull(item)) said(item)
   }
-  // effect-allow(no-listener): the edge — a page calls this before any Effect has loaded, and this module carries none; `stop` removes both
-  HEARD.forEach((type) => win.addEventListener(type, heard))
-  return () => HEARD.forEach((type) => win.removeEventListener(type, heard))
+  // effect-allow(no-listener): the edge: a page calls this before any Effect has loaded, and this module carries none; `stop` removes both
+  win.addEventListener('error', heard)
+  // effect-allow(no-listener): as above
+  win.addEventListener('unhandledrejection', heard)
+  return () => {
+    win.removeEventListener('error', heard)
+    win.removeEventListener('unhandledrejection', heard)
+  }
 }

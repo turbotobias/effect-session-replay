@@ -9,9 +9,14 @@
  *
  * Plain values and functions (R1), and no Schema: a console's player loads it.
  */
+import * as Arr from 'effect/Array'
 import * as Option from 'effect/Option'
+import * as Order from 'effect/Order'
+import * as Record from 'effect/Record'
+import * as Str from 'effect/String'
 
-import { NO_ANSWER, is_problem, request_failed, type TStoryMark, type TStorySummary } from './mark'
+import { STEP_NAME } from '../say'
+import { NO_ANSWER, is_problem, request_failed, type TStoryMark, type TStoryOf, type TStorySummary } from './mark'
 
 /** One mark on a player's line, at its moment in that player's clock. */
 // effect-allow(prefer-schema): a player's own value, never decoded, which a console's player loads, and it carries no Schema (this file's header)
@@ -19,17 +24,19 @@ export type TStoryMoment = { readonly at: number; readonly mark: TStoryMark; rea
 
 /** The moments of a visit's marks, in time's order, each said whether it is a problem. */
 export const story_moments = (marks: ReadonlyArray<{ readonly at: number; readonly mark: TStoryMark }>): ReadonlyArray<TStoryMoment> =>
-  marks
-    .map(({ at, mark }) => ({ at, mark, problem: is_problem(mark) }))
-    .toSorted((a, b) => a.at - b.at)
+  Arr.sortWith(
+    Arr.map(marks, ({ at, mark }) => ({ at, mark, problem: is_problem(mark) })),
+    (moment) => moment.at,
+    Order.Number,
+  )
 
 /** The first problem at or after `from` (the visit's start by default): what "skip to the first problem" jumps to. */
 export const first_problem = (moments: ReadonlyArray<TStoryMoment>, from = Number.NEGATIVE_INFINITY): TStoryMoment | undefined =>
-  moments.find((moment) => moment.problem && moment.at >= from)
+  Option.getOrUndefined(Arr.findFirst(moments, (moment) => moment.problem && moment.at >= from))
 
 /** The next problem after `at`: what a "next problem" control jumps to. */
 export const next_problem = (moments: ReadonlyArray<TStoryMoment>, at: number): TStoryMoment | undefined =>
-  moments.find((moment) => moment.problem && moment.at > at)
+  Option.getOrUndefined(Arr.findFirst(moments, (moment) => moment.problem && moment.at > at))
 
 /** A little before a mark, so the jump shows what led to it. */
 export const LEAD_MS = 1_500
@@ -131,26 +138,32 @@ const fill = (said: string, values: Readonly<Record<string, string>>) =>
 /** Seconds, as a mark says them: `1.4 s`, `12 s`. */
 export const seconds_said = (ms: number): string => (ms < 10_000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.round(ms / 1000)} s`)
 
+/** What a product calls its steps, by their names. */
+type TStepWords = Readonly<Record<string, string>>
+
 /** A step, in the product's words: its own name when it gives none. */
-export const step_said = (name: string, steps: Readonly<Record<string, string>> = {}): string => steps[name] ?? name
+export const step_said = (name: string, steps: TStepWords = {}): string => Option.getOrElse(Record.get(steps, name), () => name)
+
+/** A request's mark in the words for how it went: no answer, a failed one, or a slow one. */
+const request_said = (mark: TStoryOf<'request'>, words: Pick<TStoryTold, 'no_answer' | 'failed' | 'slow'>): string =>
+  fill(mark.status === NO_ANSWER ? words.no_answer : request_failed(mark) ? words.failed : words.slow, {
+    method: mark.method,
+    path: mark.path,
+    status: String(mark.status),
+    s: seconds_said(mark.ms),
+  })
 
 /** A mark, as the console's words say it. */
 export const story_said = (
   mark: TStoryMark,
   words: TStoryWords = STORY_WORDS_EN,
-  steps: Readonly<Record<string, string>> = {},
+  steps: TStepWords = {},
 ): string => {
   switch (mark.k) {
     case 'error':
       return fill(words.error, { what: mark.what })
-    case 'request': {
-      const values = { method: mark.method, path: mark.path, status: String(mark.status), s: seconds_said(mark.ms) }
-      return mark.status === NO_ANSWER
-        ? fill(words.no_answer, values)
-        : request_failed(mark)
-          ? fill(words.failed, values)
-          : fill(words.slow, values)
-    }
+    case 'request':
+      return request_said(mark, words)
     case 'rage':
       return words.rage
     case 'dead':
@@ -168,14 +181,8 @@ export const story_told = (mark: TStoryMark, words: TStoryWords = STORY_WORDS_EN
   switch (mark.k) {
     case 'error':
       return fill(told.error, { what: mark.what, where: mark.where === '' ? '?' : mark.where })
-    case 'request': {
-      const values = { method: mark.method, path: mark.path, status: String(mark.status), s: seconds_said(mark.ms) }
-      return mark.status === NO_ANSWER
-        ? fill(told.no_answer, values)
-        : request_failed(mark)
-          ? fill(told.failed, values)
-          : fill(told.slow, values)
-    }
+    case 'request':
+      return request_said(mark, told)
     case 'rage':
       return told.rage
     case 'dead':
@@ -204,7 +211,11 @@ export type TStoryFilter =
   | { readonly _tag: 'Reached'; readonly step: string }
   | { readonly _tag: 'LeftAt'; readonly step: string }
 
-const PLAIN: Readonly<Record<string, TStoryFilter>> = {
+/** The filters that name no step. */
+type TPlainFilter = Exclude<TStoryFilter, { readonly step: string }>
+
+/** Each by its word in an address: one without a word does not compile. */
+const PLAIN: { readonly [F in TPlainFilter as Lowercase<F['_tag']>]: F } = {
   problem: { _tag: 'Problem' },
   error: { _tag: 'Error' },
   failed: { _tag: 'Failed' },
@@ -215,26 +226,40 @@ const PLAIN: Readonly<Record<string, TStoryFilter>> = {
 
 /** A filter from an address's word; none for one that is not. */
 export const story_filter_of = (said: string | null | undefined): TStoryFilter | undefined =>
-  Option.getOrUndefined(
-    Option.flatMap(Option.fromNullishOr(said), (word) => Option.orElse(Option.fromUndefinedOr(PLAIN[word]), () => step_filter(word))),
+  Option.fromNullishOr(said).pipe(
+    Option.flatMap((word) => Option.orElse(Record.get<string, TStoryFilter>(PLAIN, word), () => step_filter(word))),
+    Option.getOrUndefined,
   )
 
 /** A step's filter, from its word: `reached:booked`, `left:deposit-asked`. */
-const step_filter = (word: string): Option.Option<TStoryFilter> =>
-  Option.map(
-    Option.fromNullishOr(/^(reached|left):([a-z][a-z0-9-]{0,39})$/.exec(word)),
-    (step): TStoryFilter => (step[1] === 'reached' ? { _tag: 'Reached', step: step[2] ?? '' } : { _tag: 'LeftAt', step: step[2] ?? '' }),
-  )
+const step_filter = (word: string): Option.Option<TStoryFilter> => {
+  const [way, step = '', ...rest] = Str.split(word, ':')
+  if (rest.length > 0 || !STEP_NAME.test(step)) return Option.none()
+  return way === 'reached' ? Option.some({ _tag: 'Reached', step }) : way === 'left' ? Option.some({ _tag: 'LeftAt', step }) : Option.none()
+}
 
 /** A filter as an address says it: what {@link story_filter_of} reads back. */
-export const story_filter_said = (filter: TStoryFilter): string =>
-  filter._tag === 'Reached' ? `reached:${filter.step}` : filter._tag === 'LeftAt' ? `left:${filter.step}` : filter._tag.toLowerCase()
+export const story_filter_said = (filter: TStoryFilter): string => {
+  switch (filter._tag) {
+    case 'Reached':
+      return `reached:${filter.step}`
+    case 'LeftAt':
+      return `left:${filter.step}`
+    case 'Problem':
+    case 'Error':
+    case 'Failed':
+    case 'Slow':
+    case 'Rage':
+    case 'Dead':
+      return Str.toLowerCase(filter._tag)
+  }
+}
 
 /** A filter, in the console's words. */
 export const story_filter_named = (
   filter: TStoryFilter,
   words: TStoryWords = STORY_WORDS_EN,
-  steps: Readonly<Record<string, string>> = {},
+  steps: TStepWords = {},
 ): string => {
   switch (filter._tag) {
     case 'Problem':
@@ -280,7 +305,7 @@ const summary_matches = (summary: TStorySummary, filter: TStoryFilter): boolean 
     case 'Reached':
       return summary.steps.includes(filter.step)
     case 'LeftAt':
-      return summary.steps.at(-1) === filter.step
+      return Option.contains(Arr.last(summary.steps), filter.step)
   }
 }
 

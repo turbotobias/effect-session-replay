@@ -5,6 +5,7 @@
  * and a moment in the player's words.
  */
 import { describe, expect, it } from 'vitest'
+import * as Arr from 'effect/Array'
 
 import type { TMarkEvent } from '../src/marks'
 import {
@@ -40,10 +41,10 @@ const visit: ReadonlyArray<TMarkEvent> = [
 describe('the marks player', () => {
   it('reads a visit from its chunks, in time’s order, and counts it', () => {
     const read = marks_visit_of([visit.slice(5), visit.slice(0, 5), 'not a chunk'])
-    expect(read.events.map((event) => event.t)).toEqual(visit.map((event) => event.t))
-    expect(read.pages.map((each) => each.path)).toEqual(['/', '/en/me'])
+    expect(Arr.map(read.events, (event) => event.t)).toEqual(Arr.map(visit, (event) => event.t))
+    expect(Arr.map(read.pages, (each) => each.path)).toEqual(['/', '/en/me'])
     expect(read.summary.clicks).toBe(1)
-    expect(read.moments.map((moment) => moment.kind)).toEqual(['hidden', 'back'])
+    expect(Arr.map(read.moments, (moment) => moment.kind)).toEqual(['hidden', 'back'])
   })
 
   it('finds the last time at or before a moment', () => {
@@ -111,18 +112,22 @@ describe('the marks player', () => {
   it('lays the pages and moments on one line, a page before a moment at the same time', () => {
     const read = marks_visit_of([visit])
     const line = line_of(read.pages, read.moments)
-    expect(line.map((item) => item.type)).toEqual(['page', 'moment', 'moment', 'page'])
-    expect(line_of([{ path: '/', at: 3000, ms: 1, depth: null }], [{ at: 3000, kind: 'chat' }]).map((i) => i.type)).toEqual([
-      'page',
-      'moment',
-    ])
+    expect(Arr.map(line, (item) => item.type)).toEqual(['page', 'moment', 'moment', 'page'])
+    const at_once = line_of([{ path: '/', at: 3000, ms: 1, depth: null }], [{ at: 3000, kind: 'chat' }])
+    expect(Arr.map(at_once, (item) => item.type)).toEqual(['page', 'moment'])
+  })
+
+  it('keeps pages passed through at one moment in the order they came', () => {
+    const passed = Arr.map(['/a', '/b', '/c'], (path) => ({ path, at: 3000, ms: 0, depth: null }))
+    const line = line_of(passed, [{ at: 3000, kind: 'chat' }, { at: 100, kind: 'copy' }])
+    expect(Arr.map(line, (item) => (item.type === 'page' ? item.page.path : item.moment.kind))).toEqual(['copy', '/a', '/b', '/c', 'chat'])
   })
 
   it('reads the pages from the summary until the recording loads', () => {
     expect(summary_pages(null)).toEqual([])
     const summary = marks_visit_of([visit]).summary
     expect(
-      summary_pages({ ...summary, pages: [['/', 3000], ['/en/me', 2000]] }).map((each) => [each.path, each.at, each.ms]),
+      Arr.map(summary_pages({ ...summary, pages: [['/', 3000], ['/en/me', 2000]] }), (each) => [each.path, each.at, each.ms]),
     ).toEqual([
       ['/', 0, 3000],
       ['/en/me', 3000, 2000],

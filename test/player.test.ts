@@ -5,6 +5,10 @@
  * visit (`fixtures/visit.ts`).
  */
 import { assert, describe, it } from '@effect/vitest'
+import * as Arr from 'effect/Array'
+import * as Option from 'effect/Option'
+import * as Order from 'effect/Order'
+import * as Schema from 'effect/Schema'
 
 import {
   PRESS_MS,
@@ -25,15 +29,19 @@ const T = 1_793_000_000_000
 const ATLAS = '/App/AtlasPage'
 const RACE = '/App/EventPage[/e/morning-ten]/EventView'
 
+/** All a value holds, as text, to look for what it must not. */
+const text_of = (value: unknown): string =>
+  Option.getOrThrow(Schema.encodeUnknownOption(Schema.fromJsonString(Schema.Unknown))(value))
+
 describe('a visit read as one log', () => {
   it('is its chunks in order, every `~same` filled and every redacted value a stand-in', () => {
     const log = visit_log_of(VISIT_CHUNKS)
     assert.strictEqual(
       log.frames.length,
-      VISIT_CHUNKS.reduce((sum, chunk) => sum + chunk.frames.length, 0),
+      Arr.reduce(VISIT_CHUNKS, 0, (sum, chunk) => sum + chunk.frames.length),
     )
     assert.strictEqual(log.build, VISIT_BUILD)
-    const text = JSON.stringify(log.frames)
+    const text = text_of(log.frames)
     assert.notInclude(text, '~same')
     assert.notInclude(text, '~redacted')
     assert.include(text, STAND_IN)
@@ -49,7 +57,7 @@ describe('a visit read as one log', () => {
     assert.strictEqual(part_name(RACE), 'EventView')
     assert.strictEqual(part_name('/App'), 'App')
     assert.deepStrictEqual(
-      parts_of(VISIT_LOG).map((part) => part.name),
+      Arr.map(parts_of(VISIT_LOG), (part) => part.name),
       ['App', 'AtlasPage', 'FilterChips', 'RaceList', 'EventView'],
     )
   })
@@ -98,19 +106,23 @@ describe('a part’s state at a moment', () => {
 describe('the line and the window', () => {
   it('is each message by its tag, each page, press and the tab left, in order', () => {
     const moments = moments_of(VISIT_LOG)
-    const at = moments.map((moment) => moment.at)
-    assert.deepStrictEqual(
-      at,
-      at.toSorted((a, b) => a - b),
-    )
-    const said = moments.map((moment) => moment.what)
+    const at = Arr.map(moments, (moment) => moment.at)
+    assert.deepStrictEqual(at, Arr.sort(at, Order.Number))
+    const said = Arr.map(moments, (moment) => moment.what)
     assert.include(said, 'FilterChips · PressedChip')
     assert.include(said, 'AtlasPage · ChangedQuery')
     assert.include(said, '/e/morning-ten')
     assert.include(said, 'Left the tab')
     assert.include(said, 'Back to the tab')
     // A message's tag, never what it carried.
-    assert.notInclude(JSON.stringify(moments), 'ridge-twenty')
+    assert.notInclude(text_of(moments), 'ridge-twenty')
+  })
+
+  it('leaves out a message that does not say when, which has no place on the line', () => {
+    const update = { _tag: 'Update', path: '/A', message: { _tag: 'Pressed' } }
+    assert.deepStrictEqual(moments_of({ build: '', side: [], frames: [update, { ...update, at: 7 }] }), [
+      { at: 7, what: 'A · Pressed', kind: 'message' },
+    ])
   })
 
   it('is the window as last sampled, a press drawn for a moment, and the tab out of sight', () => {
