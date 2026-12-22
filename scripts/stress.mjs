@@ -340,6 +340,9 @@ const visit_of = () => {
   return events
 }
 
+/** How long a visit is played to be measured: two seconds said a third more or less from run to run. */
+const PLAYED_S = 8
+
 const play_run = async (browser, which) => {
   const { context, page, cdp } = await opened(browser, '<!doctype html><body><div id="stage"></div></body>', scripts[which])
   await page.evaluate((json) => (globalThis.events_json = json), JSON.stringify(visit))
@@ -377,9 +380,13 @@ const play_run = async (browser, which) => {
     await page.evaluate(() => globalThis.stress.player().play(100_000))
     await page.waitForTimeout(200)
     const before = await metrics(cdp)
-    await page.waitForTimeout(2000)
+    await page.waitForTimeout(PLAYED_S * 1000)
     const after = await metrics(cdp)
-    seen['a second of play'] = ((after.TaskDuration - before.TaskDuration) * 1000) / 2
+    const each = (name) => ((after[name] - before[name]) * 1000) / PLAYED_S
+    // All of it, then the player's own part: the rest is the browser laying out and styling what changed.
+    seen['a second of play'] = each('TaskDuration')
+    seen['of it, script'] = each('ScriptDuration')
+    seen['of it, layout and style'] = each('LayoutDuration') + each('RecalcStyleDuration')
     await page.evaluate(() => globalThis.stress.player().pause())
     await cdp.send('HeapProfiler.collectGarbage')
     seen.heap_kb = ((await metrics(cdp)).JSHeapUsedSize - heap) / 1000
@@ -390,20 +397,21 @@ const play_run = async (browser, which) => {
   return seen
 }
 
-/* ── The runs, interleaved ───────────────────────────────────────────────── */
+/* ── The runs, interleaved, their order turned round each time: the machine's own speed drifts by half ── */
 
 const visit = ONLY === 'record' ? [] : visit_of()
 const browser = await chromium.launch()
 const runs = { record: {}, play: {} }
 for (let at = 0; at < (PROFILE === null ? RUNS : 1); at += 1) {
+  const in_turn = (names) => (at % 2 === 0 ? names : names.toReversed())
   if (ONLY !== 'play')
-    for (const which of PROFILE === null ? ['none', ...Object.keys(recorders)] : [PROFILE]) {
+    for (const which of PROFILE === null ? in_turn(['none', ...Object.keys(recorders)]) : [PROFILE]) {
       const seen = await record_run(browser, which)
       if (PROFILE === null) Object.assign(seen, await record_run(browser, which, true))
       ;(runs.record[which] ??= []).push(seen)
     }
   if (ONLY !== 'record')
-    for (const which of PROFILE === null ? Object.keys(scripts) : [PROFILE]) (runs.play[which] ??= []).push(await play_run(browser, which))
+    for (const which of PROFILE === null ? in_turn(Object.keys(scripts)) : [PROFILE]) (runs.play[which] ??= []).push(await play_run(browser, which))
 }
 await browser.close()
 if (PROFILE !== null) process.exit(0)

@@ -3,6 +3,49 @@
 Every change to the core gets a line here (DESIGN.md, "Rules for anyone changing the core"). The log only grows: a console on a newer
 core reads a visit an older one recorded. `adopt.mjs` prints what lies between a product's pin and the new one.
 
+## v0.11.0 — 2026-12-22 · The DOM recorder and its player rebuilt for speed
+
+The owner: "Make it crazy fast … start at the fundamental level … solve performance in terms of bundle size but mostly
+in terms of cpu, ram … move it off to the main thread". Measured by `scripts/stress.mjs` (new): a page of 6,000 nodes, and
+a ten-minute visit of 12,000 changes, on a fast Mac; medians of 3, the runs interleaved.
+
+@@TABLE@@
+
+How (DESIGN.md, "Ten times less work"):
+- **The recorder a page downloads is plain code**, entered through one function (`record-dom/engine.ts`, `watch.ts`).
+  `record()` hands it the browser's clock and `fetch`; `record_page` and `recording()` hand it Effect's, with the same
+  spans and logs as before.
+- **What changed is read once, when the page is done with it.** Selectors are asked once a parent, not once a node.
+  Adopted styles are read when a script reaches for them, not ten times a second.
+- **The first picture is 2,000 nodes**; the rest follow in slices of 4 ms while the browser is idle, or at once when the
+  page goes.
+- **A chunk of 32 kB or more is gzipped in a worker** (`worker`: on in `record()` and `recording()`, off in `record_page`
+  and `start_dom_recording`). A few words go as they are.
+- **The player keeps the page as plain objects**, with what takes each change back. A seek walks there, either way, and the
+  frame is given the difference once.
+
+Put right, found by `scripts/fuzz.mjs` (new), which makes pages up, changes them at random and compares every moment
+replayed with the page as it was (v0.10.0 drew @@FUZZ_OLD@@ of them wrong; this one, none of @@FUZZ_NEW@@):
+- **Recorder.** A rule a script put into a `<style>` it had just moved was drawn twice. A scroll was said of a part since
+  moved, which starts at its top. A left-out part shown, hidden or resized later kept its first size. A popover shown again
+  lost its scroll.
+- **Player.** Dialogs and popovers were stacked in the page's order, not the order they opened in. A part scrolled while
+  hidden stayed at its top. Going back over a changed rule could put it elsewhere in its sheet.
+- **Also.** A visit that began while the last one's chunk was gzipped was forgotten by the tab. Something the recorder could
+  not read is logged, and never thrown into a call of the page's.
+
+Behaviour a product may notice:
+- A big page comes as a first picture and the rest as changes of the same moment. Play it with this version's player, or
+  any that reads the wire.
+- A chunk goes 2.5 s after its first event, where a timer ran all the time.
+- A chunk of a few words is `application/json`, not gzipped; the Worker gzips it, as it did a closing page's.
+- The player tells `cast`, `drawn` and `resize` once the frame is written, in the visit's order.
+
+The wire, the stored log and every export are unchanged. The marks recorder and the Effect UI recorder are not rebuilt:
+they cost what they did (`scripts/bench.mjs`).
+
+A product must: nothing. A product that turns `worker` on under a Content-Security-Policy adds `blob:` to `worker-src`.
+
 ## v0.10.0 — 2026-12-22 · Checked by Effect's own checker, every failure said, and the recorders faster again
 
 The owner: "take a deep pass on this entire project and make sure it's all optimized appropriately for using and

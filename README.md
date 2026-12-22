@@ -120,6 +120,7 @@ export default defineConfig({ plugins: [sessionReplay()] })
 | | `block` | `[data-replay-block]` | Parts left out, drawn as an empty box |
 | | `cookie` | `'replay'` | A browser with `replay=off` is never recorded |
 | | `build` | none | Your build's name, shown on the visit |
+| | `worker` | `true` | Big pages compressed off the main thread. Your CSP's `worker-src` needs `blob:` |
 | **Server** | `bucket` | required | `folder_bucket(dir)`, an R2 binding, `memory_bucket()`, or your own |
 | | `watch` | nobody | `(request) => boolean`: who may list, play and forget visits |
 | | `admits` | everyone | `(ip) => boolean`: a rate limit for tabs that send |
