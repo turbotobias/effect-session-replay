@@ -131,8 +131,7 @@ export type TMarksAddress = typeof MarksAddress.Type
 export const paths_of = (paths: string): Array<string> =>
   Arr.filter(Str.split(paths, ','), (path) => /^\/\S{0,200}$/.test(path)).slice(0, 50)
 
-/** Where a visit's chunks go, under the transport's base: the address carries the rest. */
-export const marks_path = (base: string): string => `${base}/replays`
+export { marks_path } from './plain'
 
 /** The nightly probe's own visit, read back once (v0.5.0), under the door's base. */
 export const marks_probe_path = (base: string, id: string): string => `${base}/replays/probe?id=${id}`

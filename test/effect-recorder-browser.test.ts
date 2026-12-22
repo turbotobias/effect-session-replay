@@ -12,6 +12,7 @@ import * as Schema from 'effect/Schema'
 
 import { DOM_VISIT_KEY, visit_kept } from '../src/record-dom'
 import { RecordOptions } from '../src/record-dom/shapes'
+import { hear_touch } from '../src/record-dom/touch'
 import { record, recording } from '../src/browser'
 import { kept_log, until, wait } from './recorders'
 
@@ -123,6 +124,62 @@ describe('recording, in a tab', () => {
       document.cookie = 'rp_mask=; max-age=0; path=/'
     }),
   )
+})
+
+describe('a person’s first touch', () => {
+  beforeAll(() => {
+    GlobalRegistrator.register({ url: 'https://sample.test/menu', width: 390, height: 844 })
+  })
+  afterAll(() => GlobalRegistrator.unregister())
+  /** An event a browser would make of a person's own input. */
+  const trusted = (event: Event) => Object.defineProperty(event, 'isTrusted', { value: true })
+  const early = (cookie: string, touch: () => void) =>
+    Effect.gen(function* () {
+      sessionStorage.clear()
+      document.cookie = `${cookie}=probe; path=/`
+      document.body.innerHTML = '<p>The menu</p>'
+      const posted = vi.spyOn(window, 'fetch').mockImplementation(() => Promise.resolve(new Response(null, { status: 204 })))
+      const stop = record({ cookie, worker: false })
+      // The engine is still on its way.
+      assert.isNull(sessionStorage.getItem(DOM_VISIT_KEY))
+      touch()
+      const visit = yield* begun
+      yield* wait(50)
+      const sent = posted.mock.calls.length
+      stop()
+      posted.mockRestore()
+      document.cookie = `${cookie}=; max-age=0; path=/`
+      return { proved: Option.getOrUndefined(visit)?.proved, sent }
+    })
+
+  it.live('before the recorder has come: the visit is theirs, and its picture goes at once', () =>
+    Effect.gen(function* () {
+      const { proved, sent } = yield* early('rp_tap', () => window.dispatchEvent(trusted(new PointerEvent('pointerdown', { pointerType: 'touch' }))))
+      assert.isTrue(proved)
+      assert.isAbove(sent, 0)
+    }),
+  )
+  it.live('is not a script’s own event, nor the move a browser makes of a scroll', () =>
+    Effect.gen(function* () {
+      const { proved, sent } = yield* early('rp_none', () => {
+        window.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'touch' }))
+        window.dispatchEvent(trusted(new PointerEvent('pointermove', { pointerType: 'touch' })))
+      })
+      assert.isFalse(proved)
+      assert.strictEqual(sent, 0)
+    }),
+  )
+  it('is heard once, and not after it is asked to stop', () => {
+    const { touched, stop } = hear_touch()
+    assert.isFalse(touched())
+    stop()
+    window.dispatchEvent(trusted(new Event('keydown')))
+    assert.isFalse(touched())
+    const again = hear_touch()
+    window.dispatchEvent(trusted(new Event('wheel')))
+    again.stop()
+    assert.isTrue(again.touched())
+  })
 })
 
 describe('what record() can be told (RecordOptions)', () => {

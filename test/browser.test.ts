@@ -69,10 +69,10 @@ export { C, type D } from '../c'`,
     expect(Arr.filter(outside, ({ specifier }) => specifier.startsWith('effect/Schema'))).toEqual([])
   })
 
-  // `record()` is in every page a visitor opens, and its engine on every page recorded: 1.4 kB and 15 kB
-  // gzipped, where Effect's runtime alone is 20 (`scripts/cost.mjs --payload`).
-  it('carries none of Effect to a page that calls record(), but its guards', () => {
-    for (const entry of ['browser/record.ts', 'record-dom/engine.ts']) {
+  // `record()` and `record_marks()` are in every page a visitor opens, and an engine on every page recorded:
+  // 1.4 kB and at most 15 kB gzipped, where Effect's runtime alone is 20 (`scripts/cost.mjs --payload`).
+  it('carries none of Effect to a page that calls record() or record_marks(), but its guards', () => {
+    for (const entry of ['browser/record.ts', 'record-dom/engine.ts', 'browser/marks.ts', 'browser/marks-page.ts']) {
       const { outside } = reached([entry])
       expect(Arr.filter(outside, ({ specifier }) => specifier !== 'effect/Predicate')).toEqual([])
     }

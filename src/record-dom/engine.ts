@@ -38,6 +38,7 @@ import { STORY_NONE, story_counted, summary_of, type TStoryMark } from '../story
 import { packer } from './pack'
 import { kept_text, new_id, selectors, text_kept } from './page'
 import type { DomChunk, DomVisit } from './shapes'
+import { is_touch, on_touch } from './touch'
 import { watch, type TLater, type TWatch } from './watch'
 
 export { cut_path } from '../story/mark'
@@ -227,6 +228,8 @@ export type TEngineOptions = {
   readonly worker: boolean
   /** Is this input a person's own? */
   readonly person: (event: Event) => boolean
+  /** Had a person touched the page before this came (`./touch.ts`)? */
+  readonly touched: () => boolean
   /** Do this send, and say what came of it: it starts before this returns, and never rejects. */
   readonly sending: (send: () => Promise<TSent>) => void
   readonly not_captured: (why: TNotCaptured) => void
@@ -257,9 +260,6 @@ type TCurrent = {
   /** Its page watched: none before its picture is taken. */
   page: TWatch | null
 }
-
-/** A person's own input, any of which proves one is here. */
-const PROOFS = ['pointerdown', 'pointermove', 'touchstart', 'keydown', 'wheel'] as const
 
 /** Record this page, until `stop`. Browser only: it reads the tab's `window`, `document` and storage. */
 export const record_dom = (options: TEngineOptions): TEngine => {
@@ -293,6 +293,10 @@ export const record_dom = (options: TEngineOptions): TEngine => {
   let closed = false
   /** A chunk's timer runs. */
   let going = false
+  /** Was a person here before the recorder: asked of the first visit, which is theirs. */
+  let touched = options.touched
+  /** What takes the ear for a person's touch off the page. */
+  let unhear = () => {}
 
   /** The visit with what it is now: its page named, its size, its tags. */
   const updated = (visit: TDomVisit, events: number, last: number): TDomVisit => {
@@ -430,7 +434,10 @@ export const record_dom = (options: TEngineOptions): TEngine => {
     }
     // Ended while its picture was taken: too long a visit.
     if (started.over) return started.page.stop()
-    if (!visit.proved) hear_proof()
+    if (started.visit.proved) return
+    if (touched()) prove(started)
+    else unhear = on_touch(heard)
+    touched = () => false
   }
 
   /** Ask the product which visit to record, and record it: what it says now, against what is recorded. */
@@ -456,24 +463,19 @@ export const record_dom = (options: TEngineOptions): TEngine => {
     if (kept) was.page?.custom(STORY_TAG, mark)
   }
 
-  /** A person's own input: the visit is theirs from now on, and what was held goes. Heard until then, and no longer. */
-  const how = { capture: true, passive: true }
-  const proved = (event: Event) => {
-    const was = current
-    if (was !== null && !was.visit.proved) {
-      if (!options.person(event)) return
-      if (event instanceof PointerEvent && event.type === 'pointermove' && event.pointerType !== 'mouse') return
-      was.visit = { ...was.visit, proved: true }
-      keep(was.visit)
-      flush(false)
+  /** A person is here: the visit is theirs from now on, and what was held goes. */
+  function prove(was: TCurrent): void {
+    was.visit = { ...was.visit, proved: true }
+    keep(was.visit)
+    flush(false)
+  }
+  /** A person's own input, heard until the visit is somebody's, and no longer. */
+  function heard(event: Event): void {
+    if (current !== null && !current.visit.proved) {
+      if (!options.person(event) || !is_touch(event)) return
+      prove(current)
     }
-    unhear_proof()
-  }
-  function hear_proof(): void {
-    for (const type of PROOFS) window.addEventListener(type, proved, how)
-  }
-  function unhear_proof(): void {
-    for (const type of PROOFS) window.removeEventListener(type, proved, how)
+    unhear()
   }
 
   const hidden = () => {
@@ -517,7 +519,7 @@ export const record_dom = (options: TEngineOptions): TEngine => {
       if (closed) return
       window.removeEventListener('pagehide', leaving)
       document.removeEventListener('visibilitychange', hidden)
-      unhear_proof()
+      unhear()
       unheard()
       untold?.()
       end(true)

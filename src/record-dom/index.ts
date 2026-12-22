@@ -165,6 +165,7 @@ export const start_dom_recording = /* @__PURE__ */ Effect.fn('replay.dom.start')
         // @effect-diagnostics-next-line globalFetch:off HttpClient is 20 kB gzipped of a guest's page (scripts/cost.mjs --payload); each send has its own span
         fetch: options.fetch ?? ((input, init) => fetch(input, init)),
         person: options.person ?? ((event) => event.isTrusted),
+        touched: options.touched ?? (() => false),
         sending: (send) => void run(sending(send)),
         not_captured: (why) => void run(Effect.logWarning('replay: this page is not recorded', new ErrorReplayCapture(why))),
         missed: (cause) => void run(Effect.logWarning('replay: a change was not recorded', cause)),

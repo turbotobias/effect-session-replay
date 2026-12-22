@@ -416,7 +416,8 @@ describe('a chunk', () => {
       // What was typed is the placeholder, in the message and in the Model after it.
       const typed = updates[2]
       assert.deepStrictEqual(Reflect.get(Object(typed?.message), 'value'), { '~redacted': true })
-      assert.deepStrictEqual(Reflect.get(Object(typed?.model), 'words'), { '~redacted': true })
+      // The Model says only what moved: the words, not the count.
+      assert.deepStrictEqual(typed?.model, { '~moved': { words: { '~redacted': true } } })
 
       // A player's way: the state after each press, from the frames alone, the words stood in.
       const played = yield* Effect.forEach(filled(frames), (frame) => read_frame(stand_ins(frame)), { concurrency: 1 })

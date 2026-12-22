@@ -26,9 +26,9 @@ import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 
 import { Whole } from './fields'
+import { MARKS_FORMAT, MAX_MS } from './plain'
 
-/** The format of what the marks recorder writes: in its first event, each chunk's address and each chunk kept. */
-export const MARKS_FORMAT = 'tt1'
+export { MARKS_FORMAT, MARKS_MAX_CHUNKS, MAX_MS, MAX_RECORDING_MS } from './plain'
 
 /**
  * What a visit kept by a marks product can be in: `tt1`, or rrweb's events,
@@ -36,15 +36,6 @@ export const MARKS_FORMAT = 'tt1'
  * (a chunk with no format).
  */
 export type TMarksFormat = typeof MARKS_FORMAT | 'rrweb'
-
-/** A recording stops at 30 minutes. */
-export const MAX_RECORDING_MS = 30 * 60 * 1000
-
-/** What a summary allows: up to 4 hours, as recordings before allowed. */
-export const MAX_MS = 4 * 60 * 60 * 1000
-
-/** How many chunks a visit may send: 400 is over half an hour, at one every 5 seconds. */
-export const MARKS_MAX_CHUNKS = 400
 
 const Ms = Whole(0, MAX_MS)
 const Px = Whole(-1_000_000, 1_000_000)

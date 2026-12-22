@@ -15,9 +15,13 @@
  * `record` downloads no Effect at all. This file only names them, so that a bundler leaves out the
  * one you do not use, and all it imports.
  *
+ * `record_marks(options)` records the visit as marks instead (where they pointed, clicked and scrolled,
+ * never the page itself), for `effect-session-replay/server-marks`.
+ *
  * @see ../record-dom — the recorder, and everything it never sends
  * @see ../handler — the server's half
  */
 export { DEFAULT_COOKIE, DEFAULT_ENDPOINT } from '../seams/defaults'
+export { record_marks, type TRecordMarksOptions } from './marks'
 export { record, type TRecordOptions } from './record'
 export { ErrorReplayLoad, recording } from './recording'

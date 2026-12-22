@@ -59,7 +59,7 @@ import * as Result from 'effect/Result'
 import * as Schema from 'effect/Schema'
 import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http'
 
-import { LogChunkJson, POINTER_MS, SCROLL_MS, type TSide } from '../domain/log'
+import { POINTER_MS, SCROLL_MS, type TLogChunk, type TSide } from '../domain/log'
 import {
   BUILD_KEPT,
   HEAD_HEADER,
@@ -75,7 +75,6 @@ import {
   visitor_of,
   type TBrowserSaid,
 } from '../domain/shape'
-import { MAX_VALUE_BYTES, any_marks, held_none, marked, trimmed } from '../domain/trim'
 import { choice_cookie, choice_in } from '../gate'
 import {
   browser_tab,
@@ -106,6 +105,7 @@ import {
 } from '../seams'
 import { collecting_story } from '../story/collect'
 import { STORY_NONE, story_counted, type TStoryMark } from '../story/mark'
+import { framing } from './frames'
 
 /** How often what the tab has gathered is sent. */
 export const FLUSH_MS = 10_000
@@ -235,6 +235,11 @@ const idle_turn: Effect.Effect<() => number> = Effect.map(
   idle_moment(IDLE_MS),
   Option.match({ onNone: turn, onSome: (deadline) => (deadline.didTimeout ? turn() : () => deadline.timeRemaining()) }),
 )
+
+/** A chunk's words: its frames are JSON already, as Effect UI's encoder made them, and its samples plain numbers. */
+const as_json = (chunk: TLogChunk): string =>
+  // @effect-diagnostics-next-line globalJson:off LogChunkJson would walk every frame again, on the reader's own thread, to say them as they are
+  JSON.stringify(chunk)
 
 /** The Worker's answer: any but a 2xx is a failure, as no answer is. */
 const answered = Effect.fnUntraced(function* (
@@ -370,19 +375,10 @@ export const start_recording = Effect.fn('replay.log.start')(function* (options:
   yield* Effect.addFinalizer(() => Effect.sync(finish))
   const { run, during, later } = yield* from_page<HttpClient.HttpClient>()
 
-  const held = held_none()
   // What failed to encode, by component and field, once each: said with the next chunk.
   const warnings = Arr.empty<string>()
-  const encoder = MessageLog.makeEncoder({
-    maxEntryBytes: MAX_VALUE_BYTES,
-    onWarning: (warning) => void warnings.push(warning),
-  })
-
-  const encode_one = (entry: MessageLog.Entry) => {
-    const [kept, marks] = trimmed(held, entry)
-    const frame = encoder.encode(kept)
-    state.frames.push(any_marks(marks) ? marked(frame, marks) : frame)
-  }
+  const { frame, next_chunk } = framing((warning) => void warnings.push(warning))
+  const encode_one = (entry: MessageLog.Entry) => void state.frames.push(frame(entry))
 
   /** Encode while the turn lasts, one entry at least; what is left waits for the next moment. */
   const encode_while = (left: () => number) => {
@@ -464,6 +460,7 @@ export const start_recording = Effect.fn('replay.log.start')(function* (options:
     const sent_side = state.side
     state.frames = []
     state.side = []
+    next_chunk()
     const count = sent_frames.length + sent_side.length
     const { id, seq } = state.visit
     state.visit = {
@@ -476,14 +473,10 @@ export const start_recording = Effect.fn('replay.log.start')(function* (options:
         height: win.innerHeight,
       },
     }
-    const sent = yield* Schema.encodeEffect(LogChunkJson)({
-      format: LOG_FORMAT,
-      wire: MessageLog.wireVersion,
-      build,
-      frames: sent_frames,
-      side: sent_side,
+    const sent = yield* Effect.try({
+      try: () => as_json({ format: LOG_FORMAT, wire: MessageLog.wireVersion, build, frames: sent_frames, side: sent_side }),
+      catch: (cause) => ErrorReplaySend.make({ reason: 'encode', visit: id, seq, cause }),
     }).pipe(
-      Effect.mapError((cause) => ErrorReplaySend.make({ reason: 'encode', visit: id, seq, cause })),
       Effect.flatMap((text) =>
         Effect.tryPromise({
           try: () => gzipped(text),

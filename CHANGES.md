@@ -3,6 +3,55 @@
 Every change to the core gets a line here (DESIGN.md, "Rules for anyone changing the core"). The log only grows: a console on a newer
 core reads a visit an older one recorded. `adopt.mjs` prints what lies between a product's pin and the new one.
 
+## v0.12.0 — 2026-12-23 · The marks recorder and Effect UI's rebuilt, and a tap before the recorder counts
+
+The owner, of the two recorders v0.11.0 had left as they were: "rebuild them". Measured by `scripts/formats.mjs` (new), each
+beside v0.11.1 in the same browser; medians of 5, the runs interleaved, on a fast Mac that had other work.
+
+| ms of the page's thread, unless it says | v0.12.0 | v0.11.1 |
+| --- | --- | --- |
+| **The log**: 300 letters typed on a page whose Model is 30 kB | 9.5 | 174.2 |
+| · sent for it, kB | 8 | 135.1 |
+| 300 rows hovered on it | 6.8 | 166.3 |
+| Its list of 200 replaced, 40 times | 24.1 | 22.3 |
+| A frame of its player | 0.015 | 1.4 |
+| Opening a visit in its player | 35.6 | 36.4 |
+| **Marks**: loaded and started with no Effect on the page, a CPU 4x slower | 18.8 | 155.1 |
+| · downloaded for it, kB | 10.8 | 72.3 |
+| Started, where Effect is there already | 4.5 | 3.8 |
+| 6,000 moves of the pointer | 3.1 | 3 |
+
+- **A log says what moved.** Effect UI hands the recorder the whole Model at each message; the recorder encoded all of it, and
+  sent it. Now the fields that are not the very values they were go through its encoder, and the chunk says them as
+  `~moved`. Each instance is said whole the first time in every chunk, so a chunk that is lost takes no other with it. What
+  is redacted is still Effect UI's encoder to say.
+- **A moment of a log is found, not walked to.** The player made every state up to the moment again at each frame.
+- **Marks need no Effect.** `record_marks()`, from `effect-session-replay`, is the marks recorder as a plain function, for a
+  page that runs none: 1.2 kB with the page and 10.7 kB once recorded, where a page brought 72.3 kB. The Effect of the same name in
+  `effect-session-replay/record-marks` runs the same engine, and takes what it took.
+- **Nothing runs on a page where nothing happens**: the marks' beat starts with a mark.
+
+Put right:
+- **A tap before the recorder has loaded is a person's.** A visitor who tapped once and left, while the recorder's file was on
+  its way, was never kept: the visit waits for a person, and the recorder had not been there to see one. `record()` and
+  `recording()` now hear a first touch from the page's first moment. They keep that there was one, never where or what.
+- Effect UI's recorder warned "failed to encode" at each update of a component that has no props. Nothing had failed.
+
+Not better:
+- Lists replaced whole at each message cost what they did: nothing of them is as it was.
+- What the marks recorder does at a move, a tap or a scroll costs what it did, some microseconds each.
+- Beside Effect, the marks recorder is 15 kB (was 12.2) and the log's 13.8 (was 12.4). `record()` loads 1.8 kB with the page
+  (was 1.4), and 16 once recorded (was 15.3): hearing a first touch, and what is shared cut in more files.
+
+The wire and every export only grew. **A log recorded by v0.12.0 is played by v0.12.0's player**: an older one cannot read a
+Model said in part, and holds the last whole one. A product records and plays with one pin, so both move at once; a console
+left open over the deploy is reloaded.
+
+A product must: nothing. A test that reads a chunk's frames itself, and not through `filled`, reads them through it. A
+product that records marks on a page with no Effect of its own can call the plain `record_marks()` instead, and leave its
+seams out: `ReplayTransport` is `endpoint`, `ReplayPages` is `private` and `here`, `ReplayMarksBlocks` is `block` and `chat`,
+`ReplayMarksTags` is `language` and `wrote`, `ReplayStory` is `cut`.
+
 ## v0.11.1 — 2026-12-22 · Type-checks beside Cloudflare's types
 
 v0.11.0 did not compile in a program that has Cloudflare's types beside the DOM's (Pace, turbotobias): theirs declare an

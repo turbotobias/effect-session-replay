@@ -40,7 +40,7 @@ a core release before it is a product's bump.
 
 | Subpath | What | Effect pieces |
 | --- | --- | --- |
-| `effect-session-replay/domain` | The versioned Schemas: the head (`ReplayHead`, `ReplayWhere`, `Replay`), the chunk (`LogChunk`: format, Wire version, build, frames, the side samples), ids, names and keys, what the head keeps of a browser, the head's header and what it lets go when it is too heavy. `trim`: what the recorder leaves out before it encodes, and its marks (`~same`, `~truncated`). `filled` and `stand_ins` for a reader | `Schema`, brands, tagged unions; plain functions (R1) |
+| `effect-session-replay/domain` | The versioned Schemas: the head (`ReplayHead`, `ReplayWhere`, `Replay`), the chunk (`LogChunk`: format, Wire version, build, frames, the side samples), ids, names and keys, what the head keeps of a browser, the head's header and what it lets go when it is too heavy. `trim`: what the recorder leaves out before it encodes, and its marks (`~same`, `~moved`, `~truncated`). `filled` and `stand_ins` for a reader | `Schema`, brands, tagged unions; plain functions (R1) |
 | `effect-session-replay/gate` | Who is never recorded, decided before the page mounts: machines, a reader who asked not to be followed (GPC, DNT), a tab that cannot gzip or keep its visit, a browser marked as the owner's, a private page. In every page's first load, so no Schema and no Effect, a few hundred bytes | Plain functions |
 | `effect-session-replay/record` | The recorder: the log the runtime is mounted with, the stream beside it (scroll, pointer, presses, the window, the tab hidden, the page), encoding in the browser's idle moments, a gzipped chunk every ten seconds and when the tab is hidden, the visit kept across pages in the tab, the owner's tab stopping and deleting what it sent | `MessageLog.makeEncoder`, `HttpClient`, `Scope` |
 | `effect-session-replay/api` | `ReplayApi`, the wire: the `ingest` group (a chunk, a tab forgetting its replay) and the `watch` group (a page of the list, one replay opened, one chunk, a replay deleted), behind `ReplayWatcher` | `HttpApi`, `HttpApiGroup`, `HttpApiMiddleware`; `Schema.TaggedError` with statuses |
@@ -449,12 +449,30 @@ DOM recorder or its player keeps them:
 `scripts/stress.mjs` measures it on a page of 6,000 nodes, beside the release before and rrweb. `scripts/fuzz.mjs` makes
 pages up, changes them at random, and compares each moment replayed with the page as it was, node by node.
 
+**The other two recorders** (v0.12.0). The owner, 2026-12-23: "rebuild them".
+
+- **The log says what moved** (`record/frames.ts`). An `update` hands over the whole Model; what goes through the encoder
+  and out is the fields that are not the very values they were (`~moved`). The encoder is still Effect UI's, shown the page's
+  own component with a Schema of those fields alone, so what is redacted is its to say. An instance's first word in a chunk
+  is whole, so a chunk that is lost takes no later one with it.
+- **Marks are recorded with no Effect** (`record-marks/engine.ts`), entered by `record_marks()` and by `start_marks`.
+  Nothing beats on a page where nothing happens: the first mark starts the wait for its chunk.
+- **A moment of the log is found, not walked to** (`player/index.ts`): an index a log, each part's states made once.
+
+`scripts/formats.mjs` measures both beside the release before. `test/frames.test.ts` makes up any sequence of entries and
+holds the log said in part, read whole, to the log said whole; `test/marks-plain.test.ts` holds the visit a tab kept, read
+with no Schema, to its Schema.
+
+**Somebody who taps before the recorder has loaded is a person** (`record-dom/touch.ts`). `record()` hears a first touch from
+the page's first moment, and keeps only that there was one.
+
 ## Rules for anyone changing the core
 
 - **Nothing of a product lives in the core.** If something is needed, add a seam.
 - **A product never edits the pinned core.** A fix goes into the core, then the product moves its pin.
 - **What a visitor's page runs is measured, and what it draws is proved.** `scripts/stress.mjs` and `scripts/fuzz.mjs`
-  after any change to the DOM recorder or its player; no slower than the release before, no page drawn wrong.
+  after any change to the DOM recorder or its player, `scripts/formats.mjs` after one to the log's or the marks'; no slower
+  than the release before, no page drawn wrong.
 - **Types, then a test, then the code.** Every boundary gets a span (`Effect.fn`), and the core's tests pass before a
   tag.
 - **Never write an Effect API from memory:** `node_modules/effect/AGENTS.md`, `ai-docs/src/`, `dist/*.d.ts`;

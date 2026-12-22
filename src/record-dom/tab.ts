@@ -10,7 +10,7 @@ import * as Fiber from 'effect/Fiber'
 import * as Option from 'effect/Option'
 import * as Predicate from 'effect/Predicate'
 
-import { kept_text, text_kept } from './page'
+import { kept_text, text_kept, zone_now } from './page'
 import type { TLater } from './watch'
 
 export { gzipped, new_id, selectors } from './page'
@@ -135,18 +135,8 @@ export const kept_in = (win: Window, key: string): Option.Option<string> => Opti
 export const store_in = (win: Window, key: string, text: string): Option.Option<void> =>
   text_kept(win, key, text) ? Option.some(undefined) : Option.none()
 
-/**
- * The time zone the browser resolves (`Asia/Bangkok`): none where it throws, or says no name. Asked of
- * `Temporal` first, where there is one: a tab's first `Intl.DateTimeFormat` is 30 ms of script in the
- * bench's visit, nearly half of the marks recorder's, for the same name. `Intl` still says UTC, which
- * it may call `+00:00`.
- */
-export const time_zone = (): Option.Option<string> =>
-  Option.liftThrowable(() => Temporal.Now.timeZoneId())().pipe(
-    Option.filter((zone) => zone !== 'UTC'),
-    Option.orElse(Option.liftThrowable(() => Intl.DateTimeFormat().resolvedOptions().timeZone)),
-    Option.filter(Predicate.isString),
-  )
+/** The time zone the browser resolves ({@link zone_now}), where it says one. */
+export const time_zone = (): Option.Option<string> => Option.fromUndefinedOr(zone_now())
 
 /** The tab a recorder reads: the browser's, or a test's own. */
 export type TTab = {
