@@ -7,9 +7,14 @@
  */
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import { afterAll, assert, beforeAll, describe, it } from '@effect/vitest'
+import * as Arr from 'effect/Array'
+import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
+import * as Predicate from 'effect/Predicate'
+import * as Record from 'effect/Record'
+import * as Schema from 'effect/Schema'
 
 import { contacts_masked, masked_text } from '../src/domain/mask'
 import { HEAD_HEADER, ReplayHead, tags_of } from '../src/domain/shape'
@@ -28,9 +33,10 @@ import {
 } from '../src/player-dom'
 import { start_dom_recording, visit_for, visit_kept, type TDomOptions, type TDomVisit } from '../src/record-dom'
 import { capture_dom } from '../src/record-dom/capture'
+import { gzipped } from '../src/record-dom/tab'
 import { ReplayMask, ReplayShare, ReplayTags, type TShareNow } from '../src/seams'
 import { SAMPLE_MASK, sample_seams } from '../src/testing'
-import * as Schema from 'effect/Schema'
+import { json, wait } from './recorders'
 
 beforeAll(() => {
   GlobalRegistrator.register({ url: 'https://sample.test/events/oslo', width: 390, height: 844, settings: { disableIframePageLoading: false } })
@@ -38,13 +44,10 @@ beforeAll(() => {
 afterAll(() => GlobalRegistrator.unregister())
 
 const ID = 'd'.repeat(32)
-const wait = (ms = 30) => Effect.promise(() => new Promise((resolve) => setTimeout(resolve, ms)))
-const gunzip = (body: unknown) =>
-  Effect.promise(async () => {
-    if (typeof body === 'string') return body
-    const bytes = body instanceof ArrayBuffer ? new Uint8Array(body) : new Uint8Array(0)
-    return Effect.runPromise(unzipped(bytes))
-  })
+/** Real time for what the page tells late: a mutation, a gzip. */
+const a_moment = wait(30)
+const read = (body: RequestInit['body']) =>
+  Predicate.isString(body) ? Effect.succeed(body) : unzipped(body instanceof ArrayBuffer ? new Uint8Array(body) : new Uint8Array(0))
 
 type TSent = { readonly url: string; readonly init: RequestInit }
 
@@ -67,13 +70,13 @@ const recorded = (options: { readonly share: () => TShareNow; readonly answer?: 
   const start = start_dom_recording({
     build: 'sample-dom',
     person: () => true,
-    fetch: async (url, init) => {
+    fetch: (url, init) => {
       sent.push({ url, init })
-      return new Response(null, { status: options.answer?.() ?? 204 })
+      return Promise.resolve(new Response(null, { status: options.answer?.() ?? 204 }))
     },
     ...options,
   }).pipe(Effect.provide(seams))
-  return { start, sent, tell: () => listeners.forEach((then) => then()) }
+  return { start, sent, tell: () => Arr.forEach(listeners, (then) => then()) }
 }
 
 const page = (html: string) => {
@@ -86,30 +89,31 @@ describe('the DOM recorder', () => {
     Effect.gen(function* () {
       sessionStorage.clear()
       page('<main><h1>Hello</h1><p>Write to a.reader@example.com or 081 234 5678</p><a href="/key/abcd1234">Your key</a><input value="typed by them"><div data-replay-block>secret part</div></main>')
-      const { start, sent } = recorded({ share: () => ({ _tag: 'Shared', id: ID, started: Date.now() - 1_000 }) })
+      const now = yield* Clock.currentTimeMillis
+      const { start, sent } = recorded({ share: () => ({ _tag: 'Shared', id: ID, started: now - 1_000 }) })
       const recording = yield* start
-      yield* wait()
+      yield* a_moment
       recording.flush(false)
-      yield* wait()
+      yield* a_moment
       assert.lengthOf(sent, 0, 'nothing before a person is seen')
       assert.isAbove(recording.pending(), 0)
 
       touch()
-      yield* wait()
+      yield* a_moment
       assert.lengthOf(sent, 1)
       const [first] = sent
       assert.strictEqual(first?.url, `/api/replay/${ID}/0`)
       const headers = new Headers(first?.init.headers)
       assert.strictEqual(headers.get('content-type'), 'application/octet-stream')
-      const head = Schema.decodeUnknownSync(Schema.fromJsonString(ReplayHead))(headers.get(HEAD_HEADER))
+      const head = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(ReplayHead))(headers.get(HEAD_HEADER))
       assert.strictEqual(head.format, 'rrweb')
       assert.strictEqual(head.build, 'sample-dom')
       assert.deepStrictEqual(head.tags, { device: 'one-device', key: 'abcd1234' })
       assert.deepStrictEqual(head.pages, ['/'])
-      const text = yield* gunzip(first?.init.body)
+      const text = yield* read(first?.init.body)
       const events = events_in(text)
-      assert.isTrue(events.some((event) => event.type === DOM_EVENT.FullSnapshot))
-      assert.isTrue(events.some((event) => event.type === DOM_EVENT.Meta))
+      assert.isTrue(Arr.some(events, (event) => event.type === DOM_EVENT.FullSnapshot))
+      assert.isTrue(Arr.some(events, (event) => event.type === DOM_EVENT.Meta))
       // What is never sent: an email, a phone number, what was typed, a key in a link, a left-out part.
       for (const never of ['a.reader@example.com', '081 234 5678', 'typed by them', 'abcd1234', 'secret part'])
         assert.notInclude(text, never)
@@ -124,15 +128,16 @@ describe('the DOM recorder', () => {
       sessionStorage.clear()
       page('<p>One</p>')
       let status = 204
-      const { start, sent } = recorded({ share: () => ({ _tag: 'Shared', id: ID, started: Date.now() }), answer: () => status })
+      const started = yield* Clock.currentTimeMillis
+      const { start, sent } = recorded({ share: () => ({ _tag: 'Shared', id: ID, started }), answer: () => status })
       const recording = yield* start
       touch()
-      yield* wait()
+      yield* a_moment
       const before = sent.length
       page('<p>Two</p>')
-      yield* wait()
+      yield* a_moment
       recording.flush(true)
-      yield* wait()
+      yield* a_moment
       const last = sent.at(-1)
       assert.strictEqual(sent.length, before + 1)
       assert.strictEqual(new Headers(last?.init.headers).get('content-type'), 'application/json')
@@ -144,15 +149,15 @@ describe('the DOM recorder', () => {
 
       status = 410
       page('<p>Three</p>')
-      yield* wait()
+      yield* a_moment
       recording.flush(false)
-      yield* wait()
+      yield* a_moment
       assert.isTrue(Option.isNone(recording.visit()), 'stopped at 410')
       page('<p>Four</p>')
-      yield* wait()
+      yield* a_moment
       const after = sent.length
       recording.flush(false)
-      yield* wait()
+      yield* a_moment
       assert.strictEqual(sent.length, after)
     }).pipe(Effect.scoped),
   )
@@ -161,18 +166,19 @@ describe('the DOM recorder', () => {
     Effect.gen(function* () {
       sessionStorage.clear()
       page('<p>One</p>')
-      const { start, sent } = recorded({ share: () => ({ _tag: 'Shared', id: ID, started: Date.now() }), answer: () => 204 })
+      const started = yield* Clock.currentTimeMillis
+      const { start, sent } = recorded({ share: () => ({ _tag: 'Shared', id: ID, started }), answer: () => 204 })
       const recording = yield* start
       touch()
-      yield* wait()
+      yield* a_moment
       // Thai, three bytes a letter: under the letters' limit, over what a page going away may send.
       page(`<p>${'ก'.repeat(30_000)}</p>`)
-      yield* wait()
+      yield* a_moment
       recording.flush(true)
-      yield* wait()
+      yield* a_moment
       const last = sent.at(-1)
       assert.strictEqual(new Headers(last?.init.headers).get('content-type'), 'application/octet-stream')
-      const text = yield* gunzip(last?.init.body)
+      const text = yield* read(last?.init.body)
       assert.include(text, 'กกกก')
     }).pipe(Effect.scoped),
   )
@@ -181,18 +187,19 @@ describe('the DOM recorder', () => {
     Effect.gen(function* () {
       sessionStorage.clear()
       page('<p>Shared</p>')
-      let share: TShareNow = { _tag: 'Shared', id: ID, started: Date.now() }
+      const started = yield* Clock.currentTimeMillis
+      let share: TShareNow = { _tag: 'Shared', id: ID, started }
       const { start, sent, tell } = recorded({ share: () => share })
       const recording = yield* start
-      yield* wait()
+      yield* a_moment
       share = { _tag: 'Off' }
       tell()
       touch()
       recording.flush(false)
-      yield* wait()
+      yield* a_moment
       assert.lengthOf(sent, 0)
       assert.isTrue(Option.isNone(recording.visit()))
-      share = { _tag: 'Shared', id: 'e'.repeat(32), started: Date.now() }
+      share = { _tag: 'Shared', id: 'e'.repeat(32), started }
       tell()
       assert.strictEqual(Option.map(recording.visit(), (visit) => visit.id).pipe(Option.getOrUndefined), 'e'.repeat(32))
     }).pipe(Effect.scoped),
@@ -224,7 +231,7 @@ describe('the DOM recorder', () => {
     assert.notStrictEqual(Option.getOrUndefined(visit_for({ _tag: 'Own' }, kept, 1_000 + 31 * 60_000, fresh))?.id, ID)
     assert.isTrue(Option.isNone(visit_for({ _tag: 'Shared', id: ID, started: 1_000 }, kept, 1_000 + 2 * 3_600_000 + 1, fresh)))
     // What the tab kept, read back only as the recorder wrote it.
-    assert.isTrue(Option.isSome(visit_kept(JSON.stringify(Option.getOrThrow(kept)))))
+    assert.isTrue(kept.pipe(Option.getOrThrow, json, visit_kept, Option.isSome))
     assert.isTrue(Option.isNone(visit_kept('{"id":"x","seq":1}')))
     assert.isTrue(Option.isNone(visit_kept('not json')))
   })
@@ -243,7 +250,8 @@ describe('the masks', () => {
   it('keeps only tags a head may carry', () => {
     assert.deepStrictEqual(tags_of({ device: 'x', 'Bad Name': 'y', empty: '', lang: 'th' }), { device: 'x', lang: 'th' })
     assert.isUndefined(tags_of({}))
-    assert.lengthOf(Object.keys(tags_of(Object.fromEntries(Array.from({ length: 12 }, (_, at) => [`t${at}`, 'v']))) ?? {}), 8)
+    const twelve = Record.fromIterableWith(Arr.range(1, 12), (at) => [`t${at}`, 'v'])
+    assert.strictEqual(Record.size(tags_of(twelve) ?? {}), 8)
   })
 })
 
@@ -276,10 +284,12 @@ describe('the DOM player’s model', () => {
 
   it.effect('reads a chunk gzipped or as it is, leaving out what is not an event', () =>
     Effect.gen(function* () {
-      const json = JSON.stringify([...visit, { nothing: true }, 7])
-      const zipped = yield* Effect.promise(() => new Response(new Blob([json]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer())
-      assert.lengthOf(yield* chunk_events(zipped), visit.length)
-      assert.lengthOf(yield* chunk_events(new TextEncoder().encode(json)), visit.length)
+      const text = json([...visit, { nothing: true }, 7])
+      const zipped = yield* Effect.promise(() => gzipped(text))
+      const from_zipped = yield* chunk_events(zipped)
+      const as_it_is = yield* chunk_events(new TextEncoder().encode(text))
+      assert.lengthOf(from_zipped, visit.length)
+      assert.lengthOf(as_it_is, visit.length)
       assert.lengthOf(events_in('not json'), 0)
     }),
   )
@@ -295,49 +305,52 @@ describe('the DOM player’s model', () => {
   })
 
   it('draws what was kept back as kept back: a hatched panel, every masked letter a bar, a hidden part kept hidden', () => {
-    const drawn = visit.map(censorer())
-    const snapshot = JSON.stringify(drawn[1])
+    const drawn = Arr.map(visit, censorer())
+    const snapshot = json(drawn[1])
     assert.include(snapshot, `Hi ${BAR.repeat(5)}`)
     assert.include(snapshot, `"value":"${BAR.repeat(4)}"`)
     assert.include(snapshot, `"class":"chat ${CENSORED}"`)
     assert.include(snapshot, '"tagName":"div"')
-    const changed = JSON.stringify(drawn[3])
+    const changed = json(drawn[3])
     assert.include(changed, `Bye ${BAR.repeat(3)}`)
     assert.include(changed, `chat open ${CENSORED}`)
-    assert.include(JSON.stringify(drawn[4]), BAR.repeat(5))
+    assert.include(json(drawn[4]), BAR.repeat(5))
     // The recorded events stay as they came.
-    assert.include(JSON.stringify(visit[1]), 'Hi *****')
-    assert.include(censor_rules({ hidden: 'Hidden for privacy\nซ่อน' }).join(''), 'Hidden for privacy \\A ซ่อน')
+    assert.include(json(visit[1]), 'Hi *****')
+    assert.include(Arr.join(censor_rules({ hidden: 'Hidden for privacy\nซ่อน' }), ''), 'Hidden for privacy \\A ซ่อน')
   })
 })
 
 describe('what the capture never sends (v0.6.0)', () => {
-  const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
+  /** What a mutation observer is told, told. */
+  const tick = wait(0)
   /** A page captured with the sample's masks: what it sent, as text, and how to stop it. */
   const captured = (body: string) => {
     document.body.innerHTML = body
     const events: Array<TDomEvent> = []
     const capture = capture_dom({ emit: (event) => events.push(event), personal: '[data-replay-mask]', blocked: '[data-replay-block]', now: Date.now })
-    return { said: () => JSON.stringify(events), events, stop: capture.stop }
+    return { said: () => json(events), events, stop: capture.stop }
   }
 
-  it('leaves out a part that becomes left out, and everything put in it after', async () => {
-    const page = captured('<div id="x" class="tip">hi</div>')
-    const part = document.getElementById('x')
-    part?.setAttribute('data-replay-block', '')
-    part?.append(' Jane Doe')
-    await tick()
-    part?.append(' Mali Sukjai')
-    part?.setAttribute('title', 'Mali')
-    await tick()
-    page.stop()
-    assert.notInclude(page.said(), 'Jane')
-    assert.notInclude(page.said(), 'Mali')
-    // Sent again as its size: its old self removed, a panel added in its place.
-    const mutation = page.events.find((event) => JSON.stringify(event.data).includes('rr_width'))
-    assert.isDefined(mutation)
-    assert.include(JSON.stringify(mutation?.data), '"removes":[{')
-  })
+  it.live('leaves out a part that becomes left out, and everything put in it after', () =>
+    Effect.gen(function* () {
+      const page = captured('<div id="x" class="tip">hi</div>')
+      const part = document.getElementById('x')
+      part?.setAttribute('data-replay-block', '')
+      part?.append(' Jane Doe')
+      yield* tick
+      part?.append(' Mali Sukjai')
+      part?.setAttribute('title', 'Mali')
+      yield* tick
+      page.stop()
+      assert.notInclude(page.said(), 'Jane')
+      assert.notInclude(page.said(), 'Mali')
+      // Sent again as its size: its old self removed, a panel added in its place.
+      const mutation = Option.getOrUndefined(Arr.findFirst(page.events, (event) => json(event.data).includes('rr_width')))
+      assert.isDefined(mutation)
+      assert.include(json(mutation?.data), '"removes":[{')
+    }),
+  )
 
   it('refuses a selector it cannot read: nothing captured, never a page sent unmasked', () => {
     const events: Array<TDomEvent> = []
@@ -350,31 +363,35 @@ describe('what the capture never sends (v0.6.0)', () => {
     assert.lengthOf(events, 0)
   })
 
-  it('says no option a page chose, nor a typed value a type change copies into the page', async () => {
-    const page = captured('<select><option>Mr</option><option id="mrs" selected>Mrs</option></select><input id="f" type="text"><input id="b" type="submit" value="Book">')
-    document.getElementById('mrs')?.setAttribute('selected', '')
-    const field = document.getElementById('f') as HTMLInputElement
-    field.value = 'Jane Doe'
-    field.type = 'button'
-    // What a browser does on that change: the value it held becomes the attribute.
-    field.setAttribute('value', 'Jane Doe')
-    await tick()
-    page.stop()
-    assert.notInclude(page.said(), '"selected"')
-    assert.notInclude(page.said(), 'Jane')
-    assert.include(page.said(), '"value":"Book"', "a button's own words are the page's")
-  })
+  it.live('says no option a page chose, nor a typed value a type change copies into the page', () =>
+    Effect.gen(function* () {
+      const page = captured('<select><option>Mr</option><option id="mrs" selected>Mrs</option></select><input id="f" type="text"><input id="b" type="submit" value="Book">')
+      document.getElementById('mrs')?.setAttribute('selected', '')
+      const field = document.getElementById('f') as HTMLInputElement
+      field.value = 'Jane Doe'
+      field.type = 'button'
+      // What a browser does on that change: the value it held becomes the attribute.
+      field.setAttribute('value', 'Jane Doe')
+      yield* tick
+      page.stop()
+      assert.notInclude(page.said(), '"selected"')
+      assert.notInclude(page.said(), 'Jane')
+      assert.include(page.said(), '"value":"Book"', "a button's own words are the page's")
+    }),
+  )
 
-  it('masks every letter of a personal part in its attributes too, and a contact link however it is written', async () => {
-    const page = captured(
-      '<div data-replay-mask data-tip="Jane Doe" aria-description="Jane"><span title="Jane" data-state="Jane">x</span></div>' +
-        '<a href="mailto:jane%40example.com">write</a><a href="tel:+66%2081%20234%205678">call</a><a href="/menu">menu</a>',
-    )
-    document.querySelector('[data-tip]')?.setAttribute('data-tip', 'Jane again')
-    await tick()
-    page.stop()
-    for (const never of ['Jane', 'jane', '5678']) assert.notInclude(page.said(), never)
-    assert.include(page.said(), 'mailto:')
-    assert.include(page.said(), 'https://sample.test/menu', 'a page address stays whole')
-  })
+  it.live('masks every letter of a personal part in its attributes too, and a contact link however it is written', () =>
+    Effect.gen(function* () {
+      const page = captured(
+        '<div data-replay-mask data-tip="Jane Doe" aria-description="Jane"><span title="Jane" data-state="Jane">x</span></div>' +
+          '<a href="mailto:jane%40example.com">write</a><a href="tel:+66%2081%20234%205678">call</a><a href="/menu">menu</a>',
+      )
+      document.querySelector('[data-tip]')?.setAttribute('data-tip', 'Jane again')
+      yield* tick
+      page.stop()
+      for (const never of ['Jane', 'jane', '5678']) assert.notInclude(page.said(), never)
+      assert.include(page.said(), 'mailto:')
+      assert.include(page.said(), 'https://sample.test/menu', 'a page address stays whole')
+    }),
+  )
 })

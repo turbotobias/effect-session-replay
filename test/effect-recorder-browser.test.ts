@@ -4,7 +4,7 @@
  * options as their Schema reads them (`RecordOptions`).
  */
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
-import { afterAll, assert, beforeAll, describe, it } from '@effect/vitest'
+import { afterAll, assert, beforeAll, describe, it, vi } from '@effect/vitest'
 import * as Effect from 'effect/Effect'
 import * as Fiber from 'effect/Fiber'
 import * as Option from 'effect/Option'
@@ -13,18 +13,12 @@ import * as Schema from 'effect/Schema'
 import { DOM_VISIT_KEY, visit_kept } from '../src/record-dom'
 import { RecordOptions } from '../src/record-dom/shapes'
 import { record, recording } from '../src/browser'
+import { kept_log, until, wait } from './recorders'
 
-const wait = (ms: number) => Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, ms)))
-
-/** The visit the recorder keeps in the tab, once it has begun one; two seconds at most. */
-const kept_visit = Effect.promise(async () => {
-  for (let waited = 0; waited < 2_000; waited += 10) {
-    const visit = visit_kept(sessionStorage.getItem(DOM_VISIT_KEY))
-    if (Option.isSome(visit)) return visit
-    await new Promise<void>((resolve) => setTimeout(resolve, 10))
-  }
-  return Option.none()
-})
+/** The visit the recorder keeps in the tab. */
+const visit_now = () => visit_kept(sessionStorage.getItem(DOM_VISIT_KEY))
+/** The same, once it has begun one. */
+const begun = Effect.map(until(() => Option.isSome(visit_now())), visit_now)
 
 describe('recording, on a server', () => {
   it.live('does nothing where there is no document', () =>
@@ -46,9 +40,11 @@ describe('recording, in a tab', () => {
     Effect.gen(function* () {
       sessionStorage.clear()
       // happy-dom says so in its user agent: a machine.
-      assert.isTrue(Option.isSome(yield* recording().pipe(Effect.timeoutOption('1 second'))))
+      const machine = yield* recording().pipe(Effect.timeoutOption('1 second'))
+      assert.isTrue(Option.isSome(machine))
       document.cookie = 'replay=off; path=/'
-      assert.isTrue(Option.isSome(yield* recording({ cookie: 'replay' }).pipe(Effect.timeoutOption('1 second'))))
+      const owner = yield* recording({ cookie: 'replay' }).pipe(Effect.timeoutOption('1 second'))
+      assert.isTrue(Option.isSome(owner))
       document.cookie = 'replay=; max-age=0; path=/'
       assert.isNull(sessionStorage.getItem(DOM_VISIT_KEY), 'nothing begun')
     }),
@@ -61,7 +57,7 @@ describe('recording, in a tab', () => {
       document.cookie = 'rp_test=probe; path=/'
       document.body.innerHTML = '<p>The menu</p>'
       const fiber = yield* recording({ cookie: 'rp_test', build: 'b-1', tags: () => ({ plan: 'pro' }) }).pipe(Effect.forkChild)
-      const visit = yield* kept_visit
+      const visit = yield* begun
       assert.strictEqual(Option.getOrUndefined(visit)?.head.build, 'b-1')
       assert.isFalse(Option.getOrUndefined(visit)?.proved, 'held until a person touches it')
       assert.isUndefined(fiber.pollUnsafe(), 'still recording')
@@ -70,12 +66,29 @@ describe('recording, in a tab', () => {
     }),
   )
 
+  it.live('says a recorder that did not load, and never fails the page’s own Effect', () => {
+    const log = kept_log()
+    return Effect.gen(function* () {
+      document.cookie = 'rp_gone=probe; path=/'
+      vi.resetModules()
+      vi.doMock('../src/record-dom', () => assert.fail('the build is gone'))
+      const again = yield* Effect.promise(() => import('../src/browser'))
+      yield* again.recording({ cookie: 'rp_gone' })
+      const [said, error] = log.said
+      assert.strictEqual(said, 'replay: this page is not recorded')
+      assert.instanceOf(error, again.ErrorReplayLoad)
+      vi.doUnmock('../src/record-dom')
+      document.cookie = 'rp_gone=; max-age=0; path=/'
+    }).pipe(Effect.provide(log.layer))
+  })
+
   it.live('record() starts it with no Effect of the page’s own, and its answer stops it', () =>
     Effect.gen(function* () {
       sessionStorage.clear()
       document.cookie = 'rp_plain=probe; path=/'
       const stop = record({ cookie: 'rp_plain', private: /^\/account/, tags: { plan: 'free' } })
-      assert.isTrue(Option.isSome(yield* kept_visit))
+      const visit = yield* begun
+      assert.isTrue(Option.isSome(visit))
       stop()
       stop()
       yield* wait(20)

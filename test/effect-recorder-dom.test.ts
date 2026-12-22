@@ -7,6 +7,7 @@
  */
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import { afterAll, afterEach, assert, beforeAll, describe, it } from '@effect/vitest'
+import * as Arr from 'effect/Array'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Fiber from 'effect/Fiber'
@@ -16,21 +17,35 @@ import * as Schema from 'effect/Schema'
 import * as Scope from 'effect/Scope'
 import { TestClock } from 'effect/testing'
 
-import { ALIVE_TAG, DOM_EVENT, DOM_SOURCE, type TDomEvent } from '../src/domain/dom'
+import { ALIVE_TAG, DOM_EVENT, DOM_INTERACTION, DOM_POINTER, DOM_SOURCE, type TDomEvent } from '../src/domain/dom'
 import {
   ALIVE_MS,
   DOM_VISIT_KEY,
+  ErrorReplayDomSend,
   FLUSH_MS,
   record_page,
   start_dom_recording,
   visit_kept,
   type TDomOptions,
 } from '../src/record-dom'
-import { capture, capture_dom, every } from '../src/record-dom/capture'
-import { listen } from '../src/record-dom/listen'
+import { ErrorReplayCapture, capture, capture_dom } from '../src/record-dom/capture'
 import { DomCustom, DomIncremental, DomMeta, DomOptions, DomSnapshot, DomVisit } from '../src/record-dom/shapes'
+import {
+  every,
+  from_page,
+  hearing,
+  idle_moment,
+  kept_in,
+  new_id,
+  rested,
+  selectors,
+  store_in,
+  throttled,
+  time_zone,
+} from '../src/record-dom/tab'
 import { ReplayMask, ReplayShare } from '../src/seams'
 import { SAMPLE_MASK, sample_seams } from '../src/testing'
+import { gunzip, json, kept_log, until, wait } from './recorders'
 
 const ID = 'c'.repeat(32)
 
@@ -38,13 +53,16 @@ const ID = 'c'.repeat(32)
 const kept = () => {
   const events: Array<TDomEvent> = []
   const of = (source: number) =>
-    events.flatMap((event) =>
+    Arr.flatMap(events, (event) =>
       event.type === DOM_EVENT.IncrementalSnapshot && Schema.is(DomIncremental)(event.data) && event.data.source === source
         ? [event.data]
         : [],
     )
   return { events, emit: (event: TDomEvent) => void events.push(event), of }
 }
+
+/** Events as the wire carries them. */
+const decode_events = Schema.Struct({ data: Schema.Unknown }).pipe(Schema.Array, Schema.fromJsonString, Schema.decodeEffect)
 
 const options = (emit: (event: TDomEvent) => void) => ({
   emit,
@@ -69,12 +87,10 @@ describe('the capture, on Effect’s clock', () => {
       const made = kept()
       yield* capture(options(made.emit))
       // As the wire carries them: JSON, where a value a browser left undefined is no field.
-      const [meta, picture] = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Array(Schema.Struct({ data: Schema.Unknown }))))(
-        JSON.stringify(made.events),
-      )
+      const [meta, picture] = yield* decode_events(json(made.events))
       assert.isTrue(Schema.is(DomMeta)(meta?.data))
       assert.isTrue(Schema.is(DomSnapshot)(picture?.data))
-      assert.notInclude(JSON.stringify(picture), 'typed')
+      assert.notInclude(json(picture), 'typed')
     }).pipe(Effect.scoped),
   )
 
@@ -91,9 +107,149 @@ describe('the capture, on Effect’s clock', () => {
       const [moves] = made.of(DOM_SOURCE.MouseMove)
       assert.isTrue(moves !== undefined && 'positions' in moves)
       assert.deepStrictEqual(
-        moves !== undefined && 'positions' in moves ? moves.positions.map((position) => position.x) : [],
+        moves !== undefined && 'positions' in moves ? Arr.map(moves.positions, (position) => position.x) : [],
         [10, 20],
       )
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('keeps the pointer’s last place as of when its time was up, however late the next move comes', () =>
+    Effect.gen(function* () {
+      document.body.innerHTML = '<p>x</p>'
+      const made = kept()
+      const clock = { now: 1_000 }
+      yield* capture({ ...options(made.emit), now: () => clock.now })
+      const moved = (x: number, at: number) => {
+        clock.now = at
+        pointer('pointermove', x)
+      }
+      moved(10, 1_000)
+      moved(20, 1_020)
+      moved(30, 1_030)
+      moved(40, 1_300)
+      moved(50, 1_310)
+      clock.now = 1_500
+      yield* TestClock.adjust(500)
+      const [moves, more] = made.of(DOM_SOURCE.MouseMove)
+      assert.isUndefined(more, 'one event for the half second')
+      assert.deepStrictEqual(
+        moves !== undefined && 'positions' in moves
+          ? Arr.map(moves.positions, (position) => [position.x, 1_500 + position.timeOffset])
+          : [],
+        [
+          [10, 1_000],
+          [30, 1_050],
+          [40, 1_300],
+          [50, 1_350],
+        ],
+      )
+      yield* TestClock.adjust(5_000)
+      assert.lengthOf(made.of(DOM_SOURCE.MouseMove), 1, 'and a still pointer says nothing more')
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('says a stylesheet’s rules put in, set and taken out by script, and puts the page’s own methods back', () =>
+    Effect.gen(function* () {
+      document.body.innerHTML = '<style>p { color: red; }</style>'
+      const style = document.querySelector('style')
+      const sheet = style?.sheet ?? assert.fail('no sheet')
+      const [paragraph] = sheet.cssRules
+      assert.instanceOf(paragraph, CSSStyleRule)
+      // What every browser has and happy-dom has not (test/play.test.ts reads a real one's): a sheet's
+      // element, a declaration's rule, and the methods on the very prototype a page calls.
+      const owned = (proto: object, names: ReadonlyArray<string>) =>
+        Arr.forEach(names, (name) => Object.defineProperty(proto, name, { value: Reflect.get(proto, name), configurable: true, writable: true }))
+      owned(CSSStyleSheet.prototype, ['insertRule', 'deleteRule'])
+      owned(CSSStyleDeclaration.prototype, ['setProperty', 'removeProperty'])
+      Object.defineProperty(sheet, 'ownerNode', { value: style })
+      Object.defineProperty(paragraph.style, 'parentRule', { value: paragraph })
+      const method = () => Object.getOwnPropertyDescriptor(CSSStyleSheet.prototype, 'insertRule')
+      const own = method()
+      const made = kept()
+      yield* capture(options(made.emit)).pipe(
+        Effect.andThen(
+          Effect.sync(() => {
+            sheet.insertRule('h1 { color: blue; }', 1)
+            paragraph.style.setProperty('color', 'green', 'important')
+            paragraph.style.removeProperty('color')
+            sheet.deleteRule(1)
+          }),
+        ),
+        Effect.scoped,
+      )
+      sheet.insertRule('h2 { color: blue; }', 1)
+      assert.deepStrictEqual(method(), own)
+      const { StyleSheetRule: source, StyleDeclaration } = DOM_SOURCE
+      const [first] = made.of(source)
+      const id = first !== undefined && 'id' in first ? first.id : assert.fail('no rule said')
+      assert.deepStrictEqual(made.of(source), [
+        { source, id, adds: [{ rule: 'h1 { color: blue; }', index: 1 }] },
+        { source, id, removes: [{ index: 1 }] },
+      ])
+      assert.deepStrictEqual(made.of(StyleDeclaration), [
+        { source: StyleDeclaration, id, index: [0], set: { property: 'color', value: 'green', priority: 'important' } },
+        { source: StyleDeclaration, id, index: [0], remove: { property: 'color' } },
+      ])
+    }),
+  )
+
+  // Real time: the adopted styles are read by the browser's own timer (src/record-dom/capture.ts).
+  it.live('says the styles a script adopts, and nothing once its Scope has closed', () =>
+    Effect.gen(function* () {
+      document.body.innerHTML = '<p>x</p>'
+      const made = kept()
+      const adopt = (css: string) => {
+        const sheet = new CSSStyleSheet()
+        sheet.replaceSync(css)
+        document.adoptedStyleSheets = [sheet]
+      }
+      yield* capture(options(made.emit)).pipe(
+        Effect.andThen(Effect.sync(() => adopt('p { color: red; }'))),
+        Effect.andThen(until(() => made.of(DOM_SOURCE.Mutation).length > 0)),
+        Effect.scoped,
+      )
+      adopt('p { color: blue; }')
+      yield* wait(150)
+      const said = Arr.flatMap(made.of(DOM_SOURCE.Mutation), (data) => ('texts' in data ? data.texts : []))
+      assert.deepStrictEqual(Arr.map(said, ({ value }) => value), ['p { color: red; }'])
+      document.adoptedStyleSheets = []
+    }),
+  )
+
+  it.effect('says each press as the wire names it, a finger’s apart from a mouse’s', () =>
+    Effect.gen(function* () {
+      document.body.innerHTML = '<p>x</p>'
+      const made = kept()
+      yield* capture(options(made.emit))
+      const pressed = (pointerType: string) =>
+        Arr.forEach(['pointerdown', 'pointerup', 'pointercancel', 'click', 'dblclick', 'contextmenu'], (type) =>
+          document.dispatchEvent(new PointerEvent(type, { pointerType, bubbles: true })),
+        )
+      pressed('mouse')
+      pressed('touch')
+      const { MouseDown, MouseUp, TouchStart, TouchEnd, TouchCancel, Click, DblClick, ContextMenu } = DOM_INTERACTION
+      const said = Arr.map(made.of(DOM_SOURCE.MouseInteraction), (data) =>
+        'pointerType' in data ? [data.type, data.pointerType] : [],
+      )
+      assert.deepStrictEqual(said, [
+        ...Arr.map([MouseDown, MouseUp, TouchCancel, Click, DblClick, ContextMenu], (type) => [type, DOM_POINTER.Mouse]),
+        ...Arr.map([TouchStart, TouchEnd, TouchCancel, Click, DblClick, ContextMenu], (type) => [type, DOM_POINTER.Touch]),
+      ])
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('says where the pointer was before it says a press', () =>
+    Effect.gen(function* () {
+      document.body.innerHTML = '<p>x</p>'
+      const made = kept()
+      yield* capture(options(made.emit))
+      pointer('pointermove', 10)
+      pointer('pointermove', 20)
+      pointer('pointerdown', 20)
+      const sources = Arr.flatMap(made.events, (event) =>
+        event.type === DOM_EVENT.IncrementalSnapshot && Schema.is(DomIncremental)(event.data) ? [event.data.source] : [],
+      )
+      assert.deepStrictEqual(sources, [DOM_SOURCE.MouseMove, DOM_SOURCE.MouseInteraction])
     }).pipe(Effect.scoped),
   )
 
@@ -133,16 +289,18 @@ describe('the capture, on Effect’s clock', () => {
       assert.strictEqual(made.events.length, count)
       assert.lengthOf(made.of(DOM_SOURCE.MouseInteraction), 1)
       assert.lengthOf(made.of(DOM_SOURCE.ViewportResize), 0, 'the wait went with the Scope')
-      const custom_events = made.events.filter((event) => event.type === DOM_EVENT.Custom)
-      assert.isTrue(custom_events.every((event) => Schema.is(DomCustom)(event.data)))
+      const custom_events = Arr.filter(made.events, (event) => event.type === DOM_EVENT.Custom)
+      assert.isTrue(Arr.every(custom_events, (event) => Schema.is(DomCustom)(event.data)))
     }),
   )
 
   it.effect('fails on a selector the browser cannot read, having taken nothing', () =>
     Effect.gen(function* () {
       const made = kept()
-      const tried = yield* capture({ ...options(made.emit), blocked: '[[nope' }).pipe(Effect.scoped, Effect.exit)
-      assert.isTrue(Exit.isFailure(tried))
+      const error = yield* capture({ ...options(made.emit), blocked: '[[nope' }).pipe(Effect.scoped, Effect.flip)
+      assert.instanceOf(error, ErrorReplayCapture)
+      assert.include(error.blocked, '[[nope', 'which selectors it was given')
+      assert.isDefined(error.cause)
       assert.lengthOf(made.events, 0)
     }),
   )
@@ -158,12 +316,12 @@ describe('the capture, on Effect’s clock', () => {
   })
 })
 
-describe('every, and listen', () => {
+describe('every, and hearing', () => {
   it.effect('beats every so often of Effect’s clock, the first after one wait, until the Scope closes', () =>
     Effect.gen(function* () {
       const beats = { count: 0 }
       const scope = yield* Scope.make()
-      yield* every(100, () => void (beats.count += 1)).pipe(Scope.provide(scope))
+      yield* every(100, Effect.sync(() => void (beats.count += 1))).pipe(Scope.provide(scope))
       yield* TestClock.adjust(99)
       assert.strictEqual(beats.count, 0)
       yield* TestClock.adjust(1)
@@ -179,7 +337,7 @@ describe('every, and listen', () => {
     Effect.gen(function* () {
       const heard: Array<string> = []
       const scope = yield* Scope.make()
-      yield* listen(window, ['keydown', 'wheel'], (event) => void heard.push(event.type)).pipe(Scope.provide(scope))
+      yield* hearing((listen) => listen(window, ['keydown', 'wheel'], (event) => void heard.push(event.type))).pipe(Scope.provide(scope))
       window.dispatchEvent(new Event('keydown'))
       window.dispatchEvent(new Event('wheel'))
       yield* Scope.close(scope, Exit.void)
@@ -189,27 +347,134 @@ describe('every, and listen', () => {
   )
 })
 
+describe('what the page starts (from_page)', () => {
+  it.effect('goes on by itself with `run`, and ends with the Scope with `during` and `later`', () =>
+    Effect.gen(function* () {
+      const done: Array<string> = []
+      const scope = yield* Scope.make()
+      const { run, during, later } = yield* from_page().pipe(Scope.provide(scope))
+      const after = (name: string) => Effect.sync(() => void done.push(name)).pipe(Effect.delay(100))
+      run(Effect.sync(() => void done.push('at once')))
+      assert.deepStrictEqual(done, ['at once'], 'before `run` returns')
+      run(after('run'))
+      during(after('during'))
+      later(100, () => void done.push('later'))
+      later(50, () => void done.push('sooner'))
+      yield* TestClock.adjust(50)
+      yield* Scope.close(scope, Exit.void)
+      yield* TestClock.adjust(50)
+      assert.deepStrictEqual(done, ['at once', 'sooner', 'run'])
+      later(10, () => void done.push('too late'))
+      yield* TestClock.adjust(10)
+      assert.lengthOf(done, 3, 'nothing waits on a closed Scope')
+    }),
+  )
+
+  it.effect('throttled: at once, then once more after the last call', () =>
+    Effect.gen(function* () {
+      const clock = { now: 0, said: Arr.empty<number>() }
+      const { later } = yield* from_page()
+      const say = throttled(() => clock.now, later, 100, () => void clock.said.push(clock.now))
+      say()
+      clock.now = 30
+      say()
+      clock.now = 60
+      say()
+      assert.deepStrictEqual(clock.said, [0])
+      clock.now = 100
+      yield* TestClock.adjust(70)
+      assert.deepStrictEqual(clock.said, [0, 100])
+      yield* TestClock.adjust(1_000)
+      assert.lengthOf(clock.said, 2)
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('rested: once, when nothing called for that long', () =>
+    Effect.gen(function* () {
+      const said = { count: 0 }
+      const { later } = yield* from_page()
+      const say = rested(later, 100, () => void (said.count += 1))
+      say()
+      yield* TestClock.adjust(60)
+      say()
+      yield* TestClock.adjust(60)
+      assert.strictEqual(said.count, 0, 'called again since')
+      yield* TestClock.adjust(40)
+      assert.strictEqual(said.count, 1)
+    }).pipe(Effect.scoped),
+  )
+})
+
+describe('what a tab says and keeps', () => {
+  it('names a visit by 32 hex digits, on a page that is not https too', () => {
+    const random_uuid = Object.getOwnPropertyDescriptor(Crypto.prototype, 'randomUUID')
+    Reflect.deleteProperty(Crypto.prototype, 'randomUUID')
+    const ids = [new_id(), new_id()]
+    if (random_uuid !== undefined) Object.defineProperty(Crypto.prototype, 'randomUUID', random_uuid)
+    for (const id of ids) assert.match(id, /^[0-9a-f]{32}$/)
+    assert.notStrictEqual(ids[0], ids[1])
+  })
+
+  it('joins selectors, the empty ones left out: a browser refuses them', () => {
+    assert.strictEqual(selectors(['.me', '', '.chat']), '.me, .chat')
+    assert.strictEqual(selectors(['', '']), '')
+  })
+
+  it('keeps nothing, and throws nothing, where the browser refuses its storage', () => {
+    store_in(window, 'k', 'v')
+    assert.deepStrictEqual(kept_in(window, 'k'), Option.some('v'))
+    const refusing = Object.create(window, {
+      sessionStorage: {
+        get: () => {
+          throw new DOMException('refused', 'SecurityError')
+        },
+      },
+    })
+    assert.isTrue(Option.isNone(kept_in(refusing, 'k')))
+    assert.isTrue(Option.isNone(store_in(refusing, 'k', 'v')))
+  })
+
+  it('says its time zone, and none where the browser throws', () => {
+    assert.isTrue(Option.isSome(time_zone()))
+    const own = Intl.DateTimeFormat
+    Object.defineProperty(Intl, 'DateTimeFormat', { configurable: true, writable: true, value: () => assert.fail('no zone') })
+    const none = time_zone()
+    Object.defineProperty(Intl, 'DateTimeFormat', { configurable: true, writable: true, value: own })
+    assert.isTrue(Option.isNone(none))
+  })
+
+  it.effect('waits a moment where the browser cannot say it has one to spare', () =>
+    Effect.gen(function* () {
+      const own = globalThis.requestIdleCallback
+      Reflect.set(globalThis, 'requestIdleCallback', undefined)
+      const fiber = yield* Effect.forkChild(idle_moment(3_000), { startImmediately: true })
+      Reflect.set(globalThis, 'requestIdleCallback', own)
+      yield* TestClock.adjust(199)
+      assert.isUndefined(fiber.pollUnsafe())
+      yield* TestClock.adjust(1)
+      const said = yield* Fiber.join(fiber)
+      assert.isTrue(Option.isNone(said))
+    }),
+  )
+})
+
 /** A recorder on the sample's seams, sharing one visit: what it sent. */
-const recorder = (more: TDomOptions = {}) => {
+const recorder = (more: TDomOptions = {}, answer: () => number = () => 204, blocked = SAMPLE_MASK.blocked) => {
   const sent: Array<{ readonly url: string; readonly init: RequestInit }> = []
   const seams = Layer.mergeAll(
     sample_seams(),
     Layer.succeed(ReplayShare, { now: () => ({ _tag: 'Shared', id: ID, started: 1_000 }), heard: () => () => {} }),
-    Layer.succeed(ReplayMask, SAMPLE_MASK),
+    Layer.succeed(ReplayMask, { ...SAMPLE_MASK, blocked }),
   )
   const fetch = (url: string, init: RequestInit) => {
     sent.push({ url, init })
-    return Promise.resolve(new Response(null, { status: 204 }))
+    return Promise.resolve(new Response(null, { status: answer() }))
   }
   return { sent, start: start_dom_recording({ person: () => true, fetch, now: () => 2_000, ...more }).pipe(Effect.provide(seams)) }
 }
 
-/** Until `count` sends, or two seconds of real time: a gzip is off the test's clock. */
-const until_sent = (sent: ReadonlyArray<unknown>, count: number) =>
-  Effect.promise(async () => {
-    for (let waited = 0; sent.length < count && waited < 2_000; waited += 5)
-      await new Promise<void>((resolve) => setTimeout(resolve, 5))
-  })
+/** Until `count` sends: a gzip is off the test's clock. */
+const until_sent = (sent: ReadonlyArray<unknown>, count: number) => until(() => sent.length >= count)
 
 describe('the DOM recorder, on Effect’s clock', () => {
   it.effect('sends what a person’s page did every 2.5 seconds, and says a still page is there', () =>
@@ -231,9 +496,7 @@ describe('the DOM recorder, on Effect’s clock', () => {
       yield* TestClock.adjust(1)
       yield* until_sent(sent, 3)
       const body = sent.at(-1)?.init.body
-      const text = yield* Effect.promise(() =>
-        new Response(new Blob([body instanceof ArrayBuffer ? body : '']).stream().pipeThrough(new DecompressionStream('gzip'))).text(),
-      )
+      const text = yield* gunzip(body instanceof ArrayBuffer ? body : new ArrayBuffer(0))
       assert.strictEqual(before, 0)
       assert.include(text, `"tag":"${ALIVE_TAG}"`, 'a page still there says so')
     }).pipe(Effect.scoped),
@@ -274,6 +537,49 @@ describe('the DOM recorder, on Effect’s clock', () => {
     }),
   )
 
+  it.effect('says which chunk the Worker refused, and what it answered', () =>
+    Effect.gen(function* () {
+      document.body.innerHTML = '<p>The menu</p>'
+      const refused = kept_log()
+      const first = recorder({}, () => 503)
+      yield* first.start.pipe(Effect.provide(refused.layer))
+      window.dispatchEvent(new Event('keydown'))
+      yield* until(() => refused.said.length > 0)
+      const [, error] = refused.said
+      assert.instanceOf(error, ErrorReplayDomSend)
+      assert.deepInclude(error, { reason: 'refused', status: 503, url: `/api/replay/${ID}/0` })
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('says a chunk nothing answered, with what the browser threw', () =>
+    Effect.gen(function* () {
+      document.body.innerHTML = '<p>The menu</p>'
+      const log = kept_log()
+      const offline = new TypeError('offline')
+      const { start } = recorder({ fetch: () => Promise.reject(offline) })
+      yield* start.pipe(Effect.provide(log.layer))
+      window.dispatchEvent(new Event('keydown'))
+      yield* until(() => log.said.length > 0)
+      const [, error] = log.said
+      assert.instanceOf(error, ErrorReplayDomSend)
+      assert.deepInclude(error, { reason: 'unreachable', cause: offline })
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('says a page it could not capture, with the selectors it was given, and records nothing', () =>
+    Effect.gen(function* () {
+      const log = kept_log()
+      const { sent, start } = recorder({}, () => 204, '[[nope')
+      const recording = yield* start.pipe(Effect.provide(log.layer))
+      const [, error] = log.said
+      assert.instanceOf(error, ErrorReplayCapture)
+      assert.include(error.blocked, '[[nope')
+      assert.isTrue(Option.isNone(recording.visit()))
+      window.dispatchEvent(new Event('keydown'))
+      assert.lengthOf(sent, 0)
+    }).pipe(Effect.scoped),
+  )
+
   it.effect('keeps the visit it records as DomVisit reads it, and reads back only that', () =>
     Effect.gen(function* () {
       document.body.innerHTML = '<p>x</p>'
@@ -282,7 +588,7 @@ describe('the DOM recorder, on Effect’s clock', () => {
       const text = sessionStorage.getItem(DOM_VISIT_KEY)
       const visit = visit_kept(text)
       assert.isTrue(Option.isSome(visit))
-      assert.isTrue(Schema.is(DomVisit)(Option.getOrUndefined(visit)))
+      assert.isTrue(Option.exists(visit, Schema.is(DomVisit)))
       assert.strictEqual(Option.getOrUndefined(visit)?.head.build, 'b-2')
     }).pipe(Effect.scoped),
   )
@@ -305,7 +611,6 @@ describe('the DOM recorder, on Effect’s clock', () => {
 
 describe('the visit a tab kept (visit_kept)', () => {
   const head = { started: 5, last: 9, format: 'rrweb', pages: ['/a', 7, '/b'], referrer: 'r'.repeat(100), build: 'b' }
-  const json = (value: object) => JSON.stringify(value)
 
   it('reads what the recorder wrote, field by field, and nothing else', () => {
     const read = visit_kept(json({ id: ID, seq: 2, proved: true, head: { ...head, events: 4, extra: 'x' }, extra: 1 }))
@@ -333,7 +638,8 @@ describe('the visit a tab kept (visit_kept)', () => {
       json({ id: ID, seq: 0 }),
     ])
       assert.isTrue(Option.isNone(visit_kept(text)), String(text))
-    assert.isFalse(Option.getOrThrow(visit_kept(json({ id: ID, seq: 0, proved: 'yes', head }))).proved)
+    const unproved = visit_kept(json({ id: ID, seq: 0, proved: 'yes', head }))
+    assert.isTrue(Option.exists(unproved, (visit) => !visit.proved))
   })
 
   it('reads the recorder’s options as a Schema: a fetch, a test of a person and a clock are functions', () => {

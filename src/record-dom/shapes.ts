@@ -14,7 +14,7 @@ import * as Schema from 'effect/Schema'
 
 import { DOM_INTERACTION, DOM_POINTER, DOM_SOURCE, type TDomNode } from '../domain/dom'
 import { REPLAY_ID } from '../domain/plain'
-import { ReplayHead } from '../domain/shape'
+import { DomAttribute, ReplayHead } from '../domain/shape'
 import { StoryMark } from '../domain/story'
 
 /* ── What `record()` is told ─────────────────────────────────────────────── */
@@ -96,9 +96,6 @@ export const DomChunk = Schema.Struct({
 /** An id the capture gave a node; `-1` for a place inside nothing it sent. */
 const NodeId = Schema.Int
 
-/** An attribute's value as a serialised node carries it (`TDomAttribute`). */
-export const DomAttribute = Schema.Union([Schema.String, Schema.Number, Schema.Boolean, Schema.Null])
-
 const Attributes = Schema.Record(Schema.String, DomAttribute)
 
 /** A node as a full snapshot or an addition carries it (`TDomNode`). */
@@ -145,7 +142,7 @@ export const DomMutation = Schema.Struct({
 })
 
 /** Where the pointer was, against when the samples went (`timeOffset`, ms, at most 0). */
-export const DomPosition = Schema.Struct({ x: Schema.Number, y: Schema.Number, id: NodeId, timeOffset: Schema.Number })
+export const DomPosition = Schema.Struct({ x: Schema.Finite, y: Schema.Finite, id: NodeId, timeOffset: Schema.Finite })
 
 /** The pointer's samples since the last went: a mouse's or a finger's. */
 export const DomMoves = Schema.Struct({
@@ -167,19 +164,19 @@ export const DomInteraction = Schema.Struct({
     DOM_INTERACTION.TouchCancel,
   ]),
   id: NodeId,
-  x: Schema.Number,
-  y: Schema.Number,
+  x: Schema.Finite,
+  y: Schema.Finite,
   pointerType: Schema.Literals([DOM_POINTER.Mouse, DOM_POINTER.Pen, DOM_POINTER.Touch]),
 })
 
 /** A part, or the page, scrolled to. */
-export const DomScroll = Schema.Struct({ source: Schema.Literal(DOM_SOURCE.Scroll), id: NodeId, x: Schema.Number, y: Schema.Number })
+export const DomScroll = Schema.Struct({ source: Schema.Literal(DOM_SOURCE.Scroll), id: NodeId, x: Schema.Finite, y: Schema.Finite })
 
 /** The window's new size. */
 export const DomResize = Schema.Struct({
   source: Schema.Literal(DOM_SOURCE.ViewportResize),
-  width: Schema.Number,
-  height: Schema.Number,
+  width: Schema.Finite,
+  height: Schema.Finite,
 })
 
 /** A field changed: its value as stars, or whether a box is ticked. */
@@ -197,8 +194,8 @@ const RuleIndex = Schema.Union([Schema.Int, Schema.Array(Schema.Int)])
 export const DomSheetRule = Schema.Struct({
   source: Schema.Literal(DOM_SOURCE.StyleSheetRule),
   id: NodeId,
-  adds: Schema.optionalKey(Schema.Array(Schema.Struct({ rule: Schema.String, index: RuleIndex }))),
-  removes: Schema.optionalKey(Schema.Array(Schema.Struct({ index: RuleIndex }))),
+  adds: Schema.Struct({ rule: Schema.String, index: RuleIndex }).pipe(Schema.Array, Schema.optionalKey),
+  removes: Schema.Struct({ index: RuleIndex }).pipe(Schema.Array, Schema.optionalKey),
 })
 
 /** A rule's own declaration set by script, or taken away. */
@@ -225,12 +222,12 @@ export const DomIncremental = Schema.Union([
 ])
 
 /** The page the picture is of, and its window. */
-export const DomMeta = Schema.Struct({ href: Schema.String, width: Schema.Number, height: Schema.Number })
+export const DomMeta = Schema.Struct({ href: Schema.String, width: Schema.Finite, height: Schema.Finite })
 
 /** The picture: every node, and where the page was scrolled to. */
 export const DomSnapshot = Schema.Struct({
   node: DomNode,
-  initialOffset: Schema.Struct({ left: Schema.Number, top: Schema.Number }),
+  initialOffset: Schema.Struct({ left: Schema.Finite, top: Schema.Finite }),
 })
 
 /** The mark a still page in view makes (`ALIVE_TAG`): nothing but that it is there. */

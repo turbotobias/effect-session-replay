@@ -1,10 +1,7 @@
 /**
- * The DOM recorder (v0.2.0): a page that is not an Effect UI app recorded as
- * it was drawn, on the core's gate, visit, transport and head — what
- * Keawloon's shared visits proved (2026-11-06 to 2026-12-05), made every
- * product's. From v0.6.0 the picture and its changes are the core's own
- * capture (`./capture.ts`), not rrweb's: nothing but Effect is loaded, and the
- * wire is the one every visit before was kept in.
+ * The DOM recorder: a page that is not an Effect UI app recorded as it was
+ * drawn (`./capture.ts`, on rrweb's wire), on the core's gate, visit,
+ * transport and head.
  *
  * Its own chunk, which a product's page loads only for a tab that records
  * (`../gate`, and the product's own `ReplayShare`): a tab that is not
@@ -29,11 +26,10 @@
  *   or more (`../domain/mask.ts`).
  * - **What the product leaves out**: its `blocked` elements and every frame
  *   are sent as their size alone, and a player draws them as hidden
- *   (`../player-dom`). Nor a frame's page (`left_out`, v0.3.3: rrweb recorded
- *   one; the core's capture never looks inside a frame).
+ *   (`../player-dom`), a frame's page never (`left_out`).
  * - **A key in a link**: the product's `cut` runs over each chunk's JSON as it
  *   is sent.
- * - **Of its story** (v0.4.0, `../story`) only marks: our own script's error,
+ * - **Of its story** (`../story`) only marks: our own script's error,
  *   a request's method, path with keys cut, status and time, a tap's place and
  *   the page's words of what was tapped — each a custom event (`story`), and
  *   counted on the head (`story`).
@@ -63,11 +59,11 @@
  * @see ../domain/mask.ts — what is masked
  * @see ../player-dom — how a console reads what it sent
  */
+import * as Arr from 'effect/Array'
 import * as Clock from 'effect/Clock'
 import * as Data from 'effect/Data'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
-import * as FiberSet from 'effect/FiberSet'
 import * as Option from 'effect/Option'
 import * as Predicate from 'effect/Predicate'
 import * as Scope from 'effect/Scope'
@@ -76,6 +72,8 @@ import { ALIVE_TAG, STORY_TAG, left_out, type TDomEvent } from '../domain/dom'
 import {
   BUILD_KEPT,
   HEAD_HEADER,
+  PAGES_NAMED,
+  PATH_KEPT,
   REPLAY_ID,
   RRWEB_FORMAT,
   VISIT_GAP_MS,
@@ -97,11 +95,11 @@ import {
   chunk_path,
   type TShareNow,
 } from '../seams'
-import { collect_story } from '../story/collect'
-import { capture, every, type TCustomPayload } from './capture'
-import { listen } from './listen'
-import type { DomChunk, DomOptions, DomVisit } from './shapes'
+import { collecting_story } from '../story/collect'
 import { STORY_NONE, story_counted, summary_of, type TStoryMark } from '../story/mark'
+import { capture, type TCustomPayload } from './capture'
+import type { DomChunk, DomOptions, DomVisit } from './shapes'
+import { every, from_page, gzipped, hearing, kept_in, new_id, selectors, store_in } from './tab'
 
 /** How often what the page did is sent, while it does something. */
 export const FLUSH_MS = 2_500
@@ -128,12 +126,17 @@ const KEEPALIVE_BYTES = 60 * 1024
 export const DOM_VISIT_KEY = 'effect-session-replay-dom-visit'
 
 /**
- * A send that did not land: the Worker refused it, or did not answer. A `Data` error, not a
- * Schema one: this chunk carries no Schema (a guest's page pays for every kilobyte).
+ * A chunk that did not land: it could not be gzipped, nothing answered, or the Worker refused it. Its
+ * address holds the visit's id and the chunk's number.
  */
-// effect-allow(no-data-error): Schema.TaggedError loads Schema, 14 kB gzipped of a guest's page (scripts/cost.mjs --payload); this chunk carries none (test/browser.test.ts)
+// @effect-diagnostics-next-line preferSchemaTaggedError:off Schema is 14.9 kB gzipped of a guest's page; this chunk carries none (test/browser.test.ts)
 export class ErrorReplayDomSend extends Data.TaggedError('ErrorReplayDomSend')<{
-  readonly reason: 'gzip' | 'unreachable'
+  readonly reason: 'gzip' | 'unreachable' | 'refused'
+  readonly url: string
+  /** What the Worker answered, refusing it. */
+  readonly status?: number
+  // effect-allow(no-unknown): whatever the browser threw, carried to the log and never read
+  readonly cause?: unknown
 }> {}
 
 /* ── The visit ───────────────────────────────────────────────────────────── */
@@ -145,13 +148,13 @@ export type TDomVisit = typeof DomVisit.Type
 type TDomChunk = typeof DomChunk.Type
 
 /**
- * What the tab keeps, as JSON, and read back: the browser's own, as `Schema.fromJsonString` would
- * load Schema into a guest's page (14 kB gzipped, scripts/cost.mjs --payload; test/browser.test.ts).
- * What is read back is checked field by field ({@link visit_kept}), as a Schema would.
+ * What the tab keeps, and what it sends, as JSON; and what it kept, read back field by field
+ * ({@link visit_kept}), as a Schema would.
  */
-// effect-allow(no-json): the DOM recorder's chunk carries no Schema, 14 kB gzipped of a guest's page (scripts/cost.mjs --payload)
-const as_json = (value: TDomVisit | ReadonlyArray<TDomEvent>): string => JSON.stringify(value)
-// effect-allow(no-json): the DOM recorder's chunk carries no Schema, 14 kB gzipped of a guest's page (scripts/cost.mjs --payload)
+const as_json = (value: TDomVisit | ReadonlyArray<TDomEvent>): string =>
+  // @effect-diagnostics-next-line globalJson:off Schema.fromJsonString is 14.9 kB gzipped of a guest's page; this chunk carries no Schema (test/browser.test.ts)
+  JSON.stringify(value)
+// @effect-diagnostics-next-line globalJson:off as above; every field read of it is checked
 const parsed = Option.liftThrowable((json: string) => JSON.parse(json))
 
 /** A field of what the tab kept, whatever it is: nothing where it is no object, or has no such field. */
@@ -160,45 +163,48 @@ const field_in = <A>(value: A, key: string) =>
 
 /** A number a stored visit says, if it is a count: whole, and not below nought. */
 const count_in = <A>(value: A, key: string): Option.Option<number> =>
-  Option.filter(Option.filter(field_in(value, key), Predicate.isNumber), (said) => Number.isInteger(said) && said >= 0)
+  field_in(value, key).pipe(
+    Option.filter(Predicate.isNumber),
+    Option.filter((said) => Number.isInteger(said) && said >= 0),
+  )
 
 const text_in = <A>(value: A, key: string): Option.Option<string> => Option.filter(field_in(value, key), Predicate.isString)
 
 /** The visit in what the tab kept: an id, a count of chunks, a start and an end, in the DOM recorder's format. */
 const visit_in = <A>(kept: A): Option.Option<TDomVisit> => {
   const head = Option.getOrUndefined(field_in(kept, 'head'))
-  const said = Option.all({
+  const count = (key: string) => Option.getOrElse(count_in(head, key), () => 0)
+  const text = (key: string, most: number) => clip(Option.getOrElse(text_in(head, key), () => ''), most)
+  const pages = Option.getOrUndefined(field_in(head, 'pages'))
+  const story = field_in(head, 'story').pipe(Option.getOrUndefined, summary_of)
+  return Option.all({
     id: Option.filter(text_in(kept, 'id'), (id) => REPLAY_ID.test(id)),
     seq: count_in(kept, 'seq'),
     started: count_in(head, 'started'),
     last: count_in(head, 'last'),
     format: Option.filter(text_in(head, 'format'), (format) => format === RRWEB_FORMAT),
-  })
-  return Option.map(said, ({ id, seq, started, last }) => {
-    const pages = Option.getOrUndefined(field_in(head, 'pages'))
-    const story = Option.fromNullishOr(summary_of(Option.getOrUndefined(field_in(head, 'story'))))
-    const count = (key: string) => Option.getOrElse(count_in(head, key), () => 0)
-    return {
+  }).pipe(
+    Option.map(({ id, seq, started, last }) => ({
       id,
       seq,
       proved: Option.exists(field_in(kept, 'proved'), (proved) => proved === true),
       head: {
         started,
         last,
-        pages: Array.isArray(pages) ? pages.filter(Predicate.isString).slice(0, 12) : [],
+        pages: Arr.isArray(pages) ? Arr.take(Arr.filter(pages, Predicate.isString), PAGES_NAMED) : [],
         opened: count('opened'),
         events: count('events'),
         bytes: count('bytes'),
         width: count('width'),
         height: count('height'),
         signed_in: false,
-        referrer: clip(Option.getOrElse(text_in(head, 'referrer'), () => ''), 80),
+        referrer: text('referrer', PATH_KEPT),
         format: RRWEB_FORMAT,
-        build: clip(Option.getOrElse(text_in(head, 'build'), () => ''), BUILD_KEPT),
-        ...Option.match(story, { onNone: () => ({}), onSome: (summary) => ({ story: summary }) }),
+        build: text('build', BUILD_KEPT),
+        ...(Predicate.isUndefined(story) ? {} : { story }),
       },
-    }
-  })
+    })),
+  )
 }
 
 /**
@@ -207,7 +213,7 @@ const visit_in = <A>(kept: A): Option.Option<TDomVisit> => {
  * tab's storage never reaches a head.
  */
 export const visit_kept = (text: string | null): Option.Option<TDomVisit> =>
-  Option.flatMap(Option.flatMap(Option.fromNullishOr(text), parsed), visit_in)
+  Option.fromNullOr(text).pipe(Option.flatMap(parsed), Option.flatMap(visit_in))
 
 /**
  * The visit to record, by what the product says now and what the tab kept:
@@ -223,15 +229,23 @@ export const visit_for = (
 ): Option.Option<TDomVisit> => {
   const visit =
     said._tag === 'Own'
-      ? Option.some(
-          Option.isSome(kept) && now - kept.value.head.last < VISIT_GAP_MS
-            ? kept.value
-            : fresh(crypto.randomUUID().replaceAll('-', ''), now),
-        )
+      ? Option.filter(kept, (one) => now - one.head.last < VISIT_GAP_MS).pipe(Option.orElseSome(() => fresh(new_id(), now)))
       : REPLAY_ID.test(said.id)
-        ? Option.some(Option.isSome(kept) && kept.value.id === said.id ? kept.value : fresh(said.id, said.started))
+        ? Option.filter(kept, (one) => one.id === said.id).pipe(Option.orElseSome(() => fresh(said.id, said.started)))
         : Option.none()
-  return Option.filter(visit, (one) => !(now - one.head.started > MAX_MS))
+  return Option.filter(visit, (one) => now - one.head.started <= MAX_MS)
+}
+
+/** Does what the product says now still name this visit? */
+const names = (said: TShareNow, visit: TDomVisit): boolean => {
+  switch (said._tag) {
+    case 'Off':
+      return false
+    case 'Own':
+      return true
+    case 'Shared':
+      return said.id === visit.id
+  }
 }
 
 /* ── The recorder ────────────────────────────────────────────────────────── */
@@ -257,8 +271,8 @@ type TCurrent = {
   events: Array<TDomEvent>
   over: boolean
   /** Its capture stopped: the capture's Scope closed. */
-  stop: () => void
-  /** A custom event into this visit's recording. */
+  readonly stop: () => void
+  /** A custom event into this visit's recording: none before its picture is taken. */
   custom: (tag: string, payload: TCustomPayload) => void
 }
 
@@ -269,12 +283,7 @@ type TCurrent = {
  * `ReplayMask` and `ReplayTags` are the core's unless the product gives its own.
  */
 export const start_dom_recording = /* @__PURE__ */ Effect.fn('replay.dom.start')(function* (options: TDomOptions = {}) {
-  /**
-   * What the page starts — a chunk to send, the visit the product names, a capture stopped — runs
-   * here, at once, in the recording's Scope. Made first, so it is the last thing the Scope closes:
-   * the last chunk, sent as it closes, still starts here.
-   */
-  const run = yield* FiberSet.makeRuntime()
+  const { run } = yield* from_page()
   const { base } = yield* ReplayTransport
   const pages = yield* ReplayPages
   const gate = yield* ReplayGate
@@ -284,14 +293,13 @@ export const start_dom_recording = /* @__PURE__ */ Effect.fn('replay.dom.start')
   const story = yield* ReplayStory
   const clock = yield* Clock.Clock
   const now = options.now ?? (() => clock.currentTimeMillisUnsafe())
-  // effect-allow(no-fetch): HttpClient is 20 kB gzipped of a guest's page (scripts/cost.mjs --payload); each send is its own span below
+  // @effect-diagnostics-next-line globalFetch:off HttpClient is 20 kB gzipped of a guest's page (scripts/cost.mjs --payload); each send has its own span
   const send_with = options.fetch ?? ((input: string, init: RequestInit) => fetch(input, init))
   const person = options.person ?? ((event: Event) => event.isTrusted)
   const key = options.visit_key ?? DOM_VISIT_KEY
   const build = clip(options.build ?? '', BUILD_KEPT)
 
-  const read_kept = () => Option.flatMap(Option.liftThrowable(() => sessionStorage.getItem(key))(), visit_kept)
-  const keep = (visit: TDomVisit) => void Option.liftThrowable(() => sessionStorage.setItem(key, as_json(visit)))()
+  const keep = (visit: TDomVisit) => store_in(window, key, as_json(visit))
   const fresh = (id: string, started: number): TDomVisit => ({
     id,
     seq: 0,
@@ -320,20 +328,10 @@ export const start_dom_recording = /* @__PURE__ */ Effect.fn('replay.dom.start')
     closed: false,
   }
 
-  /** The visit the product names now, by id; none when it says none. */
-  const named = (): Option.Option<string> => {
-    const said = share.now()
-    return said._tag === 'Off'
-      ? Option.none()
-      : said._tag === 'Shared'
-        ? Option.some(said.id)
-        : Option.map(state.current, (was) => was.visit.id)
-  }
-
   /** The visit with what it is now: its page named, its size, its tags. */
   const updated = (visit: TDomVisit, events: number, last: number): TDomVisit => {
     const { tags: _, ...head } = head_opened(visit.head, pages.here())
-    const said = Option.fromNullishOr(tags_of(tags.now()))
+    const said = tags_of(tags.now())
     return {
       ...visit,
       head: {
@@ -342,7 +340,7 @@ export const start_dom_recording = /* @__PURE__ */ Effect.fn('replay.dom.start')
         events: head.events + events,
         width: innerWidth,
         height: innerHeight,
-        ...Option.match(said, { onNone: () => ({}), onSome: (kept) => ({ tags: kept }) }),
+        ...(Predicate.isUndefined(said) ? {} : { tags: said }),
       },
     }
   }
@@ -351,7 +349,7 @@ export const start_dom_recording = /* @__PURE__ */ Effect.fn('replay.dom.start')
   const take = (was: TCurrent): Option.Option<TDomChunk> => {
     if (was.over || was.events.length === 0) return Option.none()
     // Unshared in this tab, or another visit began: this one is not sent to.
-    if (!Option.exists(named(), (id) => id === was.visit.id)) {
+    if (!names(share.now(), was.visit)) {
       stop(false)
       return Option.none()
     }
@@ -373,86 +371,62 @@ export const start_dom_recording = /* @__PURE__ */ Effect.fn('replay.dom.start')
     })
   }
 
-  /** The Worker's answer: 410 is the visit over, and recording it stops. */
-  const answered = (was: TCurrent, status: number) => {
-    if (status === 410) {
-      was.over = true
-      if (Option.exists(state.current, (recording) => recording === was)) stop(false)
+  /**
+   * A chunk as it goes: gzipped, but as it is when it is a closing page's and small (the page may not
+   * live to gzip it). Small in bytes, as the browser counts a page going away's sends: a Thai letter
+   * is three, so 60,000 of them were 180 KB, refused, and the visit's end lost.
+   */
+  const packed = Effect.fnUntraced(function* (chunk: TDomChunk, leaving: boolean) {
+    if (leaving && chunk.body.length <= BEACON_CHARS) {
+      const bytes = new TextEncoder().encode(chunk.body).byteLength
+      if (bytes <= KEEPALIVE_BYTES) return { body: chunk.body, bytes, type: 'application/json' }
     }
-    return status >= 200 && status < 300 ? Effect.void : Effect.logWarning(`replay: a chunk was answered ${status}`)
-  }
+    const body = yield* Effect.tryPromise({
+      try: () => gzipped(chunk.body),
+      catch: (cause) => new ErrorReplayDomSend({ reason: 'gzip', url: chunk.url, cause }),
+    })
+    return { body, bytes: body.byteLength, type: 'application/octet-stream' }
+  })
 
   /**
-   * A last chunk as it is, before the page goes: started at once ({@link on_its_own}), its request
-   * is on its way before the page's handler returns; what it answers is heard once it does.
+   * One chunk, sent: `keepalive` when the page is going and it is small enough. A 410 is the visit
+   * over, and recording it stops.
    */
-  const beacon = Effect.fn('replay.dom.beacon')(function* (was: TCurrent, chunk: TDomChunk) {
-    yield* Effect.annotateCurrentSpan({ 'replay.chars': chunk.body.length })
-    const request = yield* Effect.try({
-      try: () =>
-        send_with(chunk.url, {
-          method: 'POST',
-          body: chunk.body,
-          headers: { [HEAD_HEADER]: chunk.head, 'content-type': 'application/json' },
-          keepalive: true,
-        }),
-      catch: () => new ErrorReplayDomSend({ reason: 'unreachable' }),
-    })
-    const response = yield* Effect.tryPromise({
-      try: () => request,
-      catch: () => new ErrorReplayDomSend({ reason: 'unreachable' }),
-    })
-    yield* answered(was, response.status)
-  }, Effect.catch((error) => Effect.logWarning('replay: a chunk was not sent', error)))
-
-  /** A chunk gzipped and sent: `keepalive` when the page is going and it is small enough. */
   const send = Effect.fn('replay.dom.send')(
     function* (was: TCurrent, chunk: TDomChunk, leaving: boolean) {
-      const zipped = yield* Effect.tryPromise({
-        try: () => new Response(new Blob([chunk.body]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer(),
-        catch: () => new ErrorReplayDomSend({ reason: 'gzip' }),
-      })
-      yield* Effect.annotateCurrentSpan({ 'replay.bytes': zipped.byteLength })
-      const sent = was.visit
-      was.visit = { ...sent, head: { ...sent.head, bytes: sent.head.bytes + zipped.byteLength } }
-      keep(was.visit)
-      const response = yield* Effect.tryPromise({
+      const { body, bytes, type } = yield* packed(chunk, leaving)
+      yield* Effect.annotateCurrentSpan({ 'replay.bytes': bytes, 'replay.leaving': leaving })
+      if (!Predicate.isString(body)) {
+        was.visit = { ...was.visit, head: { ...was.visit.head, bytes: was.visit.head.bytes + bytes } }
+        keep(was.visit)
+      }
+      const { status } = yield* Effect.tryPromise({
         try: () =>
           send_with(chunk.url, {
             method: 'POST',
-            body: zipped,
-            headers: { [HEAD_HEADER]: chunk.head, 'content-type': 'application/octet-stream' },
-            keepalive: leaving && zipped.byteLength <= KEEPALIVE_BYTES,
+            body,
+            headers: { [HEAD_HEADER]: chunk.head, 'content-type': type },
+            keepalive: leaving && bytes <= KEEPALIVE_BYTES,
           }),
-        catch: () => new ErrorReplayDomSend({ reason: 'unreachable' }),
+        catch: (cause) => new ErrorReplayDomSend({ reason: 'unreachable', url: chunk.url, cause }),
       })
-      yield* answered(was, response.status)
+      if (status === 410) {
+        was.over = true
+        if (Option.exists(state.current, (one) => one === was)) stop(false)
+        return
+      }
+      if (status < 200 || status >= 300) return yield* new ErrorReplayDomSend({ reason: 'refused', url: chunk.url, status })
     },
     Effect.catch((error) => Effect.logWarning('replay: a chunk was not sent', error)),
   )
 
-  /**
-   * Send what is gathered: a closing page's small last chunk at once, as it is; the rest gzipped.
-   * Small in bytes, as the browser counts a page going away's sends (2026-12-09, from Keawloon's
-   * replays): a Thai letter is three, so 60,000 of them were 180 KB, refused, and the visit's end lost.
-   */
+  /** Send what is gathered: started before this returns, so a closing page's last chunk is on its way before the page is gone. */
   const flush = (leaving: boolean): void => {
     if (Option.isNone(state.current)) return
     const was = state.current.value
-    const out = take(was)
-    if (Option.isNone(out)) return
-    const chunk = out.value
-    const small = chunk.body.length <= BEACON_CHARS && new TextEncoder().encode(chunk.body).byteLength <= KEEPALIVE_BYTES
-    on_its_own(leaving && small ? beacon(was, chunk) : send(was, chunk, leaving))
+    const chunk = take(was)
+    if (Option.isSome(chunk)) run(send(was, chunk.value, leaving))
   }
-
-  /**
-   * A send started now, and on its own: begun before this returns, so a closing page's request is
-   * on its way before the page is gone, and outside the recording's Scope, so it goes on as the
-   * page ends.
-   */
-  const on_its_own = (sending: Effect.Effect<void>) =>
-    void run(Effect.forkDetach(sending, { startImmediately: true }))
 
   /** Stop recording this visit; with `last`, what is unsent goes first. */
   function stop(last: boolean): void {
@@ -466,30 +440,39 @@ export const start_dom_recording = /* @__PURE__ */ Effect.fn('replay.dom.start')
 
   /** Start recording `visit` on this page: its capture in a Scope of its own, which stopping it closes. */
   const begin = Effect.fnUntraced(function* (visit: TDomVisit) {
-    const started: TCurrent = { visit, events: [], over: false, stop: () => {}, custom: () => {} }
+    const scope = yield* Scope.make()
+    const started: TCurrent = {
+      visit,
+      events: [],
+      over: false,
+      stop: () => void run(Scope.close(scope, Exit.void)),
+      custom: () => {},
+    }
     state.current = Option.some(started)
     keep(visit)
     const parts = left_out()
-    const scope = yield* Scope.make()
-    const captured = yield* capture({
-        emit: (recorded) => {
-          if (started.over) return
-          const event = parts.kept(recorded)
-          if (Predicate.isUndefined(event)) return
-          started.events.push(event)
-          if (event.timestamp - started.visit.head.started > MAX_MS) stop(true)
-          else if (started.events.length >= FLUSH_EVENTS) flush(false)
-        },
-        personal: mask.personal,
-        blocked: mask.blocked,
-        now,
-      }).pipe(Scope.provide(scope), Effect.option)
-    if (Option.isNone(captured)) {
-      state.current = Option.none()
-      return
-    }
-    started.stop = () => void run(Scope.close(scope, Exit.void))
-    started.custom = captured.value.custom
+    yield* capture({
+      emit: (recorded) => {
+        if (started.over) return
+        const event = parts.kept(recorded)
+        if (Predicate.isUndefined(event)) return
+        started.events.push(event)
+        if (event.timestamp - started.visit.head.started > MAX_MS) stop(true)
+        else if (started.events.length >= FLUSH_EVENTS) flush(false)
+      },
+      personal: mask.personal,
+      blocked: mask.blocked,
+      now,
+    }).pipe(
+      Scope.provide(scope),
+      Effect.map(({ custom }) => {
+        started.custom = custom
+      }),
+      Effect.catch((error) => {
+        state.current = Option.none()
+        return Effect.logWarning('replay: this page is not recorded', error)
+      }),
+    )
   })
 
   /** Ask the product which visit to record, and record it: what it says now, against what is recorded. */
@@ -500,8 +483,8 @@ export const start_dom_recording = /* @__PURE__ */ Effect.fn('replay.dom.start')
       stop(false)
       return Effect.void
     }
-    if (Option.exists(state.current, (was) => said._tag === 'Own' || said.id === was.visit.id)) return Effect.void
-    const visit = visit_for(said, read_kept(), now(), fresh)
+    if (Option.exists(state.current, (was) => names(said, was.visit))) return Effect.void
+    const visit = visit_for(said, Option.flatMap(kept_in(window, key), visit_kept), now(), fresh)
     stop(false)
     return Option.isSome(visit) && Predicate.isFunction(globalThis.CompressionStream) ? begin(visit.value) : Effect.void
   })
@@ -509,7 +492,7 @@ export const start_dom_recording = /* @__PURE__ */ Effect.fn('replay.dom.start')
   const sync = () => void run(synced)
 
   /**
-   * A mark of the visit's story (v0.4.0): counted on the visit's head, and kept as a custom
+   * A mark of the visit's story: counted on the visit's head, and kept as a custom
    * event while this page records it. A mark on a page that records nothing is dropped.
    */
   const story_mark = (mark: TStoryMark, kept: boolean) => {
@@ -541,8 +524,6 @@ export const start_dom_recording = /* @__PURE__ */ Effect.fn('replay.dom.start')
   const alive = () => {
     if (Option.isSome(state.current) && document.visibilityState === 'visible') state.current.value.custom(ALIVE_TAG, {})
   }
-  const at_once = { capture: true, passive: true } as const
-  const PROOF = ['pointerdown', 'pointermove', 'touchstart', 'keydown', 'wheel'] as const
 
   // As the Scope closes, last: what is unsent goes, and nothing begins after.
   yield* Effect.addFinalizer(() =>
@@ -553,36 +534,33 @@ export const start_dom_recording = /* @__PURE__ */ Effect.fn('replay.dom.start')
   )
   yield* synced
   if (story.on)
-    yield* Effect.acquireRelease(
-      Effect.sync(() =>
-        collect_story({
-          win: window,
-          now,
-          path: pages.here,
-          own: [`${base}/replay/`],
-          unnamed: [mask.personal, mask.blocked].filter((selector) => selector !== '').join(', '),
-          cut: story.cut,
-          trusted: person,
-          emit: story_mark,
-        }),
-      ),
-      (told) => Effect.sync(told.stop),
-    )
+    yield* collecting_story({
+      win: window,
+      now,
+      path: pages.here,
+      own: [`${base}/replay/`],
+      unnamed: selectors([mask.personal, mask.blocked]),
+      cut: story.cut,
+      trusted: person,
+      emit: story_mark,
+    })
   yield* Effect.acquireRelease(
     Effect.sync(() => share.heard(sync)),
     (unheard) => Effect.sync(unheard),
   )
-  yield* every(FLUSH_MS, () => flush(false))
-  yield* every(ALIVE_MS, alive)
-  yield* listen(window, PROOF, proved, at_once)
-  yield* listen(document, 'visibilitychange', hidden)
-  yield* listen(window, 'pagehide', leaving)
+  yield* every(FLUSH_MS, Effect.sync(() => flush(false)))
+  yield* every(ALIVE_MS, Effect.sync(alive))
+  yield* hearing((listen) => {
+    listen(window, ['pointerdown', 'pointermove', 'touchstart', 'keydown', 'wheel'], proved, { capture: true, passive: true })
+    listen(document, 'visibilitychange', hidden)
+    listen(window, 'pagehide', leaving)
+  })
 
   return {
     flush,
     sync,
     visit: () => Option.map(state.current, (was) => was.visit),
-    pending: () => Option.getOrElse(Option.map(state.current, (was) => was.events.length), () => 0),
+    pending: () => Option.match(state.current, { onNone: () => 0, onSome: (was) => was.events.length }),
   } satisfies TDomRecording
 })
 
@@ -594,5 +572,5 @@ export type TDomSeams = ReplayTransport | ReplayPages | ReplayGate
  * runs, its seams provided. Never fails; a page that cannot be recorded is not.
  */
 export const record_page = /* @__PURE__ */ Effect.fn('replay.dom.page')(function* (options: TDomOptions = {}) {
-  return yield* Effect.scoped(Effect.andThen(start_dom_recording(options), Effect.never))
+  return yield* start_dom_recording(options).pipe(Effect.andThen(Effect.never), Effect.scoped)
 })
