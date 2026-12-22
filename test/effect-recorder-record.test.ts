@@ -6,16 +6,16 @@
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import { MessageLog } from '@effect/ui'
 import { afterAll, afterEach, assert, beforeAll, describe, it } from '@effect/vitest'
+import * as Arr from 'effect/Array'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Layer from 'effect/Layer'
 import * as Schema from 'effect/Schema'
 import * as Scope from 'effect/Scope'
-import { HttpClient, HttpClientResponse } from 'effect/http'
 import { TestClock } from 'effect/testing'
 
-import { LogChunkJson, type TLogChunk } from '../src/domain/log'
+import { LogChunkJson } from '../src/domain/log'
 import { HEAD_HEADER, ReplayHead } from '../src/domain/shape'
 import {
   ErrorReplaySend,
@@ -29,39 +29,27 @@ import {
 } from '../src/record'
 import { ReplayIdentity } from '../src/seams'
 import { sample_seams } from '../src/testing'
+import { fake_worker, gunzip, kept_log, until } from './recorders'
 
-type TChunk = { readonly path: string; readonly head: typeof ReplayHead.Type; readonly chunk: TLogChunk }
-
-const decode_chunk = Schema.decodeUnknownSync(LogChunkJson)
-const decode_head = Schema.decodeUnknownSync(Schema.fromJsonString(ReplayHead))
+const decode_chunk = Schema.decodeEffect(LogChunkJson)
+const decode_head = Schema.decodeUnknownEffect(Schema.fromJsonString(ReplayHead))
 
 /** The Worker, faked: each chunk, its head and what it carries, read back as the Worker reads them. */
-const worker = () => {
-  const chunks: Array<Promise<TChunk>> = []
-  const layer = Layer.succeed(
-    HttpClient.HttpClient,
-    HttpClient.make((request, url) =>
-      Effect.sync(() => {
-        const body = request.body._tag === 'Uint8Array' ? request.body.body : new Uint8Array(0)
-        if (/^\/api\/replay\/[0-9a-f]{32}\/\d+$/.test(url.pathname))
-          chunks.push(
-            new Response(new Blob([new Uint8Array(body)]).stream().pipeThrough(new DecompressionStream('gzip')))
-              .text()
-              .then((text) => ({ path: url.pathname, head: decode_head(request.headers[HEAD_HEADER]), chunk: decode_chunk(text) })),
-          )
-        return HttpClientResponse.fromWeb(request, new Response(null, { status: 204 }))
-      }),
-    ),
-  )
-  return { layer, count: () => chunks.length, chunks: Effect.promise(() => Promise.all(chunks)) }
-}
-
-/** Until `count` chunks came, or two seconds of real time: a gzip is off the test's clock. */
-const until_sent = (count: () => number, at_least: number) =>
-  Effect.promise(async () => {
-    for (let waited = 0; count() < at_least && waited < 2_000; waited += 5)
-      await new Promise<void>((resolve) => setTimeout(resolve, 5))
+const worker = (answer?: () => number) => {
+  const { sent, layer } = fake_worker(answer)
+  const chunks = () => Arr.filter(sent, ({ url }) => /^\/api\/replay\/[0-9a-f]{32}\/\d+$/.test(url.pathname))
+  /** The first chunk, once it came: a gzip is off the test's clock. */
+  const first = Effect.gen(function* () {
+    yield* until(() => chunks().length > 0)
+    const [came] = chunks()
+    if (came === undefined) return assert.fail('no chunk')
+    const head = yield* decode_head(came.headers[HEAD_HEADER])
+    const text = yield* gunzip(came.body)
+    const chunk = yield* decode_chunk(text)
+    return { path: came.url.pathname, head, chunk }
   })
+  return { sent, layer, first, count: () => chunks().length }
+}
 
 const tab_of = () => {
   const state = { now: 1_000_000, path: '/oslo/marathon' }
@@ -87,12 +75,11 @@ describe('the recorder, on Effect’s clock', () => {
       yield* TestClock.adjust(FLUSH_MS - 1)
       assert.strictEqual(fake.count(), 0)
       yield* TestClock.adjust(1)
-      yield* until_sent(fake.count, 1)
-      const [first] = yield* fake.chunks
-      assert.match(first?.path ?? '', /\/0$/)
-      assert.strictEqual(first?.head.build, 'b-1')
+      const first = yield* fake.first
+      assert.match(first.path, /\/0$/)
+      assert.strictEqual(first.head.build, 'b-1')
       assert.deepStrictEqual(
-        first?.chunk.side.map((item) => item._tag),
+        Arr.map(first.chunk.side, (item) => item._tag),
         ['Page', 'Viewport', 'Scroll'],
       )
     }).pipe(Effect.scoped, Effect.provide(fake.layer))
@@ -137,11 +124,53 @@ describe('the recorder, on Effect’s clock', () => {
       const scope = yield* Scope.make()
       const recording = yield* start_recording({ tab }).pipe(Effect.provide(seams), Scope.provide(scope))
       yield* Scope.close(scope, Exit.void)
-      yield* until_sent(fake.count, 1)
+      yield* until(() => fake.count() > 0)
       assert.strictEqual(fake.count(), 1)
       window.dispatchEvent(new PointerEvent('pointerdown', { clientX: 1, clientY: 1 }))
       assert.deepStrictEqual(recording.pending(), { frames: 0, side: 0 })
     }).pipe(Effect.provide(fake.layer))
+  })
+})
+
+describe('what did not reach the Worker', () => {
+  it.effect('says which chunk it refused, keeps what it held, and sends it again', () => {
+    const answers = { status: 503 }
+    const fake = worker(() => answers.status)
+    const log = kept_log()
+    return Effect.gen(function* () {
+      const { tab } = tab_of()
+      const recording = yield* start_recording({ tab }).pipe(Effect.provide(seams))
+      yield* recording.flush(false)
+      const [, error] = log.said
+      assert.instanceOf(error, ErrorReplaySend)
+      assert.deepInclude(error, { reason: 'status 503', seq: 0 })
+      assert.strictEqual(recording.pending().side, 3, 'kept')
+      answers.status = 204
+      yield* recording.flush(false)
+      assert.strictEqual(fake.count(), 2)
+      assert.strictEqual(recording.pending().side, 0)
+    }).pipe(Effect.scoped, Effect.provide(Layer.merge(fake.layer, log.layer)))
+  })
+
+  it.effect('says an owner’s visit it could not delete: which, and why', () => {
+    const answers = { status: 204 }
+    const fake = worker(() => answers.status)
+    const log = kept_log()
+    return Effect.gen(function* () {
+      const { tab } = tab_of()
+      const recording = yield* start_recording({ tab }).pipe(Effect.provide(seams))
+      yield* recording.flush(false)
+      const { path } = yield* fake.first
+      answers.status = 500
+      recording.told(true)
+      yield* until(() => log.said.length > 0)
+      const [said, error] = log.said
+      assert.strictEqual(said, 'replay: the owner’s visit was not deleted')
+      assert.instanceOf(error, ErrorReplaySend)
+      assert.strictEqual(error.reason, 'status 500')
+      assert.include(path, error.visit ?? 'none')
+      document.cookie = 'sample_replay=; Max-Age=0; Path=/'
+    }).pipe(Effect.scoped, Effect.provide(Layer.merge(fake.layer, log.layer)))
   })
 })
 
@@ -156,11 +185,11 @@ describe('recorded', () => {
         identity.told(false)
         return log.enabled
       })
-      assert.isTrue(yield* recorded(mount, { tab }).pipe(Effect.provide(seams)))
+      const enabled = yield* recorded(mount, { tab }).pipe(Effect.provide(seams))
+      assert.isTrue(enabled)
       yield* TestClock.adjust(FLUSH_MS)
-      yield* until_sent(fake.count, 1)
-      const [first] = yield* fake.chunks
-      assert.isTrue(first?.head.signed_in)
+      const first = yield* fake.first
+      assert.isTrue(first.head.signed_in)
     }).pipe(Effect.scoped, Effect.provide(fake.layer))
   })
 })
@@ -169,7 +198,8 @@ describe('the tab and what it says', () => {
   it.effect('reads the time from Effect’s clock', () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(7_000)
-      const tab = browser_tab(() => '/here', yield* Clock.Clock)
+      const clock = yield* Clock.Clock
+      const tab = browser_tab(() => '/here', clock)
       assert.strictEqual(tab.now(), 7_000)
       assert.strictEqual(tab.path(), '/here')
       assert.strictEqual(tab.window, window)
@@ -189,7 +219,7 @@ describe('the tab and what it says', () => {
     assert.isTrue(Schema.is(RecorderOptions)({ tab, build: 'b', visit_key: 'k' }))
     assert.isTrue(Schema.is(RecorderOptions)({}))
     assert.isFalse(Schema.is(RecorderOptions)({ tab: { window, document } }))
-    assert.strictEqual(new ErrorReplaySend({ reason: 'status 503' }).reason, 'status 503')
-    assert.isTrue(Schema.is(ErrorReplaySend)(new ErrorReplaySend({ reason: 'gzip' })))
+    assert.strictEqual(ErrorReplaySend.make({ reason: 'status 503' }).reason, 'status 503')
+    assert.isTrue(Schema.is(ErrorReplaySend)(ErrorReplaySend.make({ reason: 'gzip' })))
   })
 })

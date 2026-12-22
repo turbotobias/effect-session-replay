@@ -5,16 +5,17 @@
  */
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import { afterAll, afterEach, assert, beforeAll, describe, it } from '@effect/vitest'
+import * as Arr from 'effect/Array'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 import * as Fiber from 'effect/Fiber'
 import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
+import * as Record from 'effect/Record'
 import * as Schema from 'effect/Schema'
-import { HttpClient, HttpClientResponse } from 'effect/http'
 import { TestClock } from 'effect/testing'
 
-import { MarksClient, MarkEvent, MarksAddress, type TMarkEvent } from '../src/marks'
+import { MarksClient, MarkEvent, MarksAddress } from '../src/marks'
 import {
   MARKS_FLUSH_MS,
   MARKS_VISIT_KEY,
@@ -29,40 +30,26 @@ import {
 } from '../src/record-marks'
 import { ReplayMarksTags } from '../src/seams'
 import { sample_seams } from '../src/testing'
+import { fake_worker, gunzip, json, until, wait } from './recorders'
 
-type TChunk = { readonly url: URL; readonly events: ReadonlyArray<TMarkEvent> }
-
-const decode_events = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Array(MarkEvent)))
-const decode_address = Schema.decodeUnknownSync(MarksAddress)
+const decode_events = Schema.decodeEffect(MarkEvent.pipe(Schema.Array, Schema.fromJsonString))
+const decode_address = Schema.decodeUnknownEffect(MarksAddress)
+const decode_visit = Schema.decodeUnknownEffect(Schema.fromJsonString(MarksVisit))
 
 /** The Worker, faked: every chunk's address and events, read back as the Worker reads them. */
 const worker = () => {
-  const chunks: Array<Promise<TChunk>> = []
-  const layer = Layer.succeed(
-    HttpClient.HttpClient,
-    HttpClient.make((request, url) =>
-      Effect.sync(() => {
-        const body = request.body._tag === 'Uint8Array' ? request.body.body : new Uint8Array(0)
-        chunks.push(
-          new Response(new Blob([new Uint8Array(body)]).stream().pipeThrough(new DecompressionStream('gzip')))
-            .text()
-            .then((text) => ({ url, events: decode_events(text) })),
-        )
-        return HttpClientResponse.fromWeb(request, new Response(null, { status: 204 }))
-      }),
-    ),
+  const { layer, sent } = fake_worker()
+  const chunks = Effect.suspend(() =>
+    Effect.forEach(sent, ({ url, body }) => gunzip(body).pipe(Effect.flatMap(decode_events), Effect.map((events) => ({ url, events }))), {
+      concurrency: 1,
+    }),
   )
-  return { layer, chunks: Effect.promise(() => Promise.all(chunks)), count: () => chunks.length }
+  return { layer, chunks, count: () => sent.length }
 }
 
 /** Real time, for what goes off the test's clock: a gzip. */
-const settle = Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 30)))
-
-/** Until `count` chunks came, or two seconds of real time: a gzip is off the test's clock. */
-const until_sent = (chunks: () => number, count: number) =>
-  Effect.promise(async () => {
-    for (let waited = 0; chunks() < count && waited < 2_000; waited += 5) await new Promise<void>((resolve) => setTimeout(resolve, 5))
-  })
+const settle = wait(30)
+const until_sent = (chunks: () => number, count: number) => until(() => chunks() >= count)
 
 /** happy-dom's window, on a clock the test moves, a beacon it keeps. */
 const tab_of = (path = '/en/me') => {
@@ -103,25 +90,26 @@ describe('the marks recorder, on Effect’s clock', () => {
       assert.isAbove(recording.pending(), 0)
       yield* TestClock.adjust(MARKS_FLUSH_MS - 1)
       yield* settle
-      assert.lengthOf(yield* fake.chunks, 0, 'not before five seconds')
+      assert.strictEqual(fake.count(), 0, 'not before five seconds')
       yield* TestClock.adjust(1)
       yield* until_sent(fake.count, 1)
       const [first] = yield* fake.chunks
       // How far down the page they got is marked as the beat comes, before the chunk goes.
       assert.deepStrictEqual(
-        first?.events.map((event) => event.k),
+        Arr.map(first?.events ?? [], (event) => event.k),
         ['start', 'page', 'key', 'depth'],
       )
-      assert.strictEqual(decode_address(Object.fromEntries(first?.url.searchParams ?? [])).seq, 0)
+      const address = yield* decode_address(Record.fromEntries(first?.url.searchParams ?? []))
+      assert.strictEqual(address.seq, 0)
       // The next beat five seconds on: what was done since goes then, not a beat later.
       state.now += 1_000
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k' }))
       yield* TestClock.adjust(MARKS_FLUSH_MS)
       yield* until_sent(fake.count, 2)
-      assert.lengthOf(yield* fake.chunks, 2, 'at ten seconds')
+      assert.strictEqual(fake.count(), 2, 'at ten seconds')
       yield* TestClock.adjust(MARKS_FLUSH_MS)
       yield* settle
-      assert.lengthOf(yield* fake.chunks, 2, 'a quiet beat sends nothing')
+      assert.strictEqual(fake.count(), 2, 'a quiet beat sends nothing')
       recording.stop()
     }).pipe(Effect.provide(fake.layer))
   })
@@ -143,10 +131,15 @@ describe('the marks recorder, on Effect’s clock', () => {
       assert.strictEqual(recording.pending(), before + 2, 'the last, kept')
       recording.flush(false)
       yield* until_sent(fake.count, 1)
-      const moves = (yield* fake.chunks).flatMap((chunk) => chunk.events).filter((event) => event.k === 'move')
+      const chunks = yield* fake.chunks
+      const moves = Arr.filter(Arr.flatMap(chunks, (chunk) => chunk.events), (event) => event.k === 'move')
       assert.deepStrictEqual(
-        moves.map((event) => event.x),
-        [10, 30],
+        Arr.map(moves, (event) => [event.x, event.t]),
+        [
+          [10, 0],
+          [30, 100],
+        ],
+        'the last as of when its time was up',
       )
       recording.stop()
     }).pipe(Effect.provide(fake.layer))
@@ -159,15 +152,15 @@ describe('the marks recorder, on Effect’s clock', () => {
       const recording = yield* start_marks({ tab }).pipe(Effect.provide(seams))
       recording.stop()
       yield* settle
-      const sent = (yield* fake.chunks).length
+      const sent = fake.count()
       state.now += 5_000
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k' }))
       window.dispatchEvent(new PointerEvent('pointerdown', { clientX: 1, clientY: 1 }))
       assert.strictEqual(recording.pending(), 0)
       yield* TestClock.adjust(MARKS_FLUSH_MS * 3)
       yield* settle
-      assert.lengthOf(yield* fake.chunks, sent)
-      const kept = Schema.decodeUnknownSync(Schema.fromJsonString(MarksVisit))(sessionStorage.getItem(MARKS_VISIT_KEY))
+      assert.strictEqual(fake.count(), sent)
+      const kept = yield* decode_visit(sessionStorage.getItem(MARKS_VISIT_KEY))
       assert.isTrue(kept.stopped)
     }).pipe(Effect.provide(fake.layer))
   })
@@ -192,7 +185,8 @@ describe('the tab, the device, the page’s moment', () => {
   it.effect('reads the time from Effect’s clock', () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(42_000)
-      const tab = marks_tab(() => '/here', yield* Clock.Clock)
+      const clock = yield* Clock.Clock
+      const tab = marks_tab(() => '/here', clock)
       assert.strictEqual(tab.now(), 42_000)
       assert.strictEqual(tab.path(), '/here')
     }),
@@ -202,10 +196,10 @@ describe('the tab, the device, the page’s moment', () => {
     const client = describe_client(window, true)
     assert.deepStrictEqual(client.utm, { source: 'news' })
     assert.strictEqual(client.ad, 'gclid')
-    assert.notInclude(JSON.stringify(client), 'abc')
+    assert.notInclude(json(client), 'abc')
     assert.strictEqual(client.landing, '/en/me')
     assert.isTrue(client.chatted_before)
-    assert.isTrue(Option.isSome(Schema.decodeUnknownOption(MarksClient)(client)))
+    assert.isTrue(Option.isSome(Schema.decodeOption(MarksClient)(client)))
   })
 
   it.effect('waits for the page’s first moment to spare, and records from there', () => {

@@ -7,61 +7,40 @@
  */
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import { afterAll, afterEach, assert, beforeAll, describe, it } from '@effect/vitest'
+import * as Arr from 'effect/Array'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
+import * as Option from 'effect/Option'
+import * as Record from 'effect/Record'
 import * as Schema from 'effect/Schema'
-import { HttpClient, HttpClientResponse } from 'effect/http'
+import * as Str from 'effect/String'
 
-import { MARKS_FORMAT, MarksAddress, events_of, type TMarkEvent } from '../src/marks'
-import { MARKS_VISIT_KEY, start_marks, type TMarksTab } from '../src/record-marks'
+import { MARKS_FORMAT, MarksAddress, events_of, type TMarkEvent, type TMarkOf } from '../src/marks'
+import { ErrorReplayMarksSend, MARKS_VISIT_KEY, MarksVisit, start_marks, type TMarksTab } from '../src/record-marks'
 import { ReplayMarksBlocks, ReplayMarksTags } from '../src/seams'
 import { sample_seams } from '../src/testing'
+import { fake_worker, gunzip, json, kept_log, until, wait } from './recorders'
 
-type TSent = { readonly url: URL; readonly body: Uint8Array | null; readonly beacon: boolean; readonly text?: string }
+/** A chunk as it came: posted, gzipped, or by beacon, as it is. */
+type TSent = { readonly url: URL; readonly body: Uint8Array | string }
 
-/** The Worker, faked: every chunk kept, sent or beaconed. */
-const worker = () => {
-  const sent: Array<TSent> = []
-  const layer = Layer.succeed(
-    HttpClient.HttpClient,
-    HttpClient.make((request, url) =>
-      Effect.sync(() => {
-        sent.push({ url, body: request.body._tag === 'Uint8Array' ? request.body.body : null, beacon: false })
-        return HttpClientResponse.fromWeb(request, new Response(null, { status: 204 }))
-      }),
-    ),
-  )
-  return { sent, layer }
-}
-
-const gunzip = (body: Uint8Array | null) =>
-  Effect.promise(() =>
-    new Response(new Blob([new Uint8Array(body ?? [])]).stream().pipeThrough(new DecompressionStream('gzip'))).text(),
-  )
-
-const decode_address = Schema.decodeUnknownSync(MarksAddress)
+const decode_address = Schema.decodeUnknownEffect(MarksAddress)
+const address_of = (chunk: TSent) => decode_address(Record.fromEntries(chunk.url.searchParams))
+const decode_visit = Schema.decodeUnknownEffect(Schema.fromJsonString(MarksVisit))
+const decode_json = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown))
 
 /** What a chunk says: its address, read as the Worker reads it, and its events. */
-const read = (chunk: TSent | undefined) =>
-  Effect.gen(function* () {
-    if (chunk === undefined) return assert.fail('no chunk')
-    const text = chunk.text ?? (yield* gunzip(chunk.body))
-    return { address: decode_address(Object.fromEntries(chunk.url.searchParams)), events: events_of(JSON.parse(text)), text }
-  })
+const read = Effect.fnUntraced(function* (chunk: TSent | undefined) {
+  if (chunk === undefined) return assert.fail('no chunk')
+  const text = Str.isString(chunk.body) ? chunk.body : yield* gunzip(chunk.body)
+  const address = yield* address_of(chunk)
+  const events = yield* decode_json(text)
+  return { address, events: events_of(events), text }
+})
 
-const wait = (ms: number) => Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, ms)))
-
-/**
- * Until `done`, or two seconds: a flush gzips off the test's clock, and under a
- * loaded machine 20 ms was not always enough (a release once failed on it).
- */
-const until = (done: () => boolean) =>
-  Effect.promise(async () => {
-    for (let waited = 0; !done() && waited < 2_000; waited += 5) await new Promise<void>((resolve) => setTimeout(resolve, 5))
-  })
-
-/** The tab as the recorder reads it: happy-dom's window, a clock and a path the test moves, a beacon it keeps. */
-const tab_of = (sent: Array<TSent>, path = '/en/me') => {
+/** The tab as the recorder reads it: happy-dom's window, a clock and a path the test moves, the beacons it was given. */
+const tab_of = (path = '/en/me') => {
+  const beacons: Array<TSent> = []
   const state = { now: 1_000_000, path }
   const tab: TMarksTab = {
     window,
@@ -69,18 +48,18 @@ const tab_of = (sent: Array<TSent>, path = '/en/me') => {
     now: () => state.now,
     path: () => state.path,
     beacon: (url, body) => {
-      void body.text().then((text) => sent.push({ url: new URL(url, location.origin), body: null, beacon: true, text }))
+      void body.text().then((text) => beacons.push({ url: new URL(url, location.origin), body: text }))
       return true
     },
   }
-  return { state, tab }
+  return { state, tab, beacons }
 }
 
 /** The sample's seams, with a chat and words of its own: what a product like turbotobias gives. */
-const seams = (wrote: { value: boolean }) =>
+const seams = (wrote: { value: boolean }, unnamed = '[data-replay-block]') =>
   Layer.mergeAll(
     sample_seams(),
-    Layer.succeed(ReplayMarksBlocks, { unnamed: '[data-replay-block]', chat: { within: '[data-chat]', opened: 'chat-open' } }),
+    Layer.succeed(ReplayMarksBlocks, { unnamed, chat: { within: '[data-chat]', opened: 'chat-open' } }),
     Layer.succeed(ReplayMarksTags, { language: () => 'nb', wrote: () => wrote.value }),
   )
 
@@ -98,7 +77,7 @@ afterEach(() => {
 
 describe('the marks recorder', () => {
   it.effect('sends a chunk that says what the reader did, and nothing they typed', () => {
-    const fake = worker()
+    const fake = fake_worker()
     const wrote = { value: false }
     return Effect.gen(function* () {
       document.title = 'Me'
@@ -110,7 +89,7 @@ describe('the marks recorder', () => {
         <a id="out" href="https://example.com/a">Example</a>`
       // A link followed would take happy-dom's window away with it.
       document.getElementById('out')?.addEventListener('click', (event) => event.preventDefault())
-      const { state, tab } = tab_of(fake.sent)
+      const { state, tab } = tab_of()
       const recording = yield* start_marks({ tab }).pipe(Effect.provide(seams(wrote)))
       state.now += 100
       window.dispatchEvent(new PointerEvent('pointermove', { pointerType: 'mouse', clientX: 10, clientY: 20 }))
@@ -138,13 +117,13 @@ describe('the marks recorder', () => {
       assert.deepStrictEqual(address.s?.clicks, 4)
       assert.notInclude(text, 'kari.nordmann')
       assert.notInclude(text, 'Nordmann')
-      const kinds = events.map((event) => event.k)
+      const kinds = Arr.map(events, (event) => event.k)
       assert.deepStrictEqual(kinds.slice(0, 2), ['start', 'page'])
       assert.include(kinds, 'chat')
       assert.include(kinds, 'link')
-      const clicks = events.filter((event): event is Extract<TMarkEvent, { k: 'click' }> => event.k === 'click')
+      const clicks = Arr.filter(events, (event): event is TMarkOf<'click'> => event.k === 'click')
       assert.deepStrictEqual(
-        clicks.map((each) => [each.tag, each.text]),
+        Arr.map(clicks, (each) => [each.tag, each.text]),
         [
           ['button', 'Buy it'],
           ['input', ''],
@@ -157,14 +136,14 @@ describe('the marks recorder', () => {
   })
 
   it.effect('keeps what was copied from the page, never from a field, a marked part or the chat', () => {
-    const fake = worker()
+    const fake = fake_worker()
     const wrote = { value: false }
     return Effect.gen(function* () {
       document.body.innerHTML = `
         <p id="page">Plans from 750 baht a month</p>
         <div data-replay-block><span id="secret">kari.nordmann@example.test</span></div>
         <div data-chat><p id="said">Call me on 0812345678</p></div>`
-      const { tab } = tab_of(fake.sent)
+      const { tab } = tab_of()
       const recording = yield* start_marks({ tab }).pipe(Effect.provide(seams(wrote)))
       const copy = (id: string) => {
         const range = document.createRange()
@@ -180,9 +159,9 @@ describe('the marks recorder', () => {
       recording.flush(false)
       yield* until(() => fake.sent.length >= 1)
       const { events, text } = yield* read(fake.sent[0])
-      const copies = events.filter((event): event is Extract<TMarkEvent, { k: 'copy' }> => event.k === 'copy')
+      const copies = Arr.filter(events, (event): event is TMarkOf<'copy'> => event.k === 'copy')
       assert.deepStrictEqual(
-        copies.map((each) => each.text),
+        Arr.map(copies, (each) => each.text),
         ['Plans from 750 baht a month', undefined, undefined],
       )
       assert.notInclude(text, 'nordmann')
@@ -192,10 +171,10 @@ describe('the marks recorder', () => {
   })
 
   it.effect('says once that they wrote in the chat, and sends a closing page’s last chunk by beacon', () => {
-    const fake = worker()
+    const fake = fake_worker()
     const wrote = { value: false }
     return Effect.gen(function* () {
-      const { state, tab } = tab_of(fake.sent)
+      const { state, tab, beacons } = tab_of()
       const recording = yield* start_marks({ tab }).pipe(Effect.provide(seams(wrote)))
       state.now += 1_000
       wrote.value = true
@@ -203,13 +182,12 @@ describe('the marks recorder', () => {
       state.now += 1_000
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k' }))
       window.dispatchEvent(new Event('pagehide'))
-      yield* until(() => fake.sent.some((each) => each.beacon))
-      const beaconed = fake.sent.filter((each) => each.beacon)
-      assert.isAtLeast(beaconed.length, 1)
-      const all: Array<TMarkEvent> = []
-      for (const chunk of fake.sent) all.push(...(yield* read(chunk)).events)
+      yield* until(() => beacons.length > 0)
+      assert.isAtLeast(beacons.length, 1)
+      const chunks = yield* Effect.forEach([...fake.sent, ...beacons], read, { concurrency: 1 })
+      const all: ReadonlyArray<TMarkEvent> = Arr.flatMap(chunks, ({ events }) => events)
       assert.lengthOf(
-        all.filter((event) => event.k === 'wrote'),
+        Arr.filter(all, (event) => event.k === 'wrote'),
         1,
       )
       recording.stop()
@@ -217,34 +195,69 @@ describe('the marks recorder', () => {
   }, 10_000)
 
   it.effect('carries the visit to the next page, and records nothing on a private one', () => {
-    const fake = worker()
+    const fake = fake_worker()
     const wrote = { value: false }
     return Effect.gen(function* () {
-      const first = tab_of(fake.sent)
+      const first = tab_of()
       const one = yield* start_marks({ tab: first.tab }).pipe(Effect.provide(seams(wrote)))
       one.flush(false)
       one.stop()
       // A page load later: the stop above was the page going, so the tab's visit is written as stopped; a page
       // that loads after a visit that only went quiet takes it up.
-      const kept = JSON.parse(sessionStorage.getItem(MARKS_VISIT_KEY) ?? '{}')
-      sessionStorage.setItem(MARKS_VISIT_KEY, JSON.stringify({ ...kept, stopped: false }))
-      const second = tab_of(fake.sent, '/en/work')
+      const kept = yield* decode_visit(sessionStorage.getItem(MARKS_VISIT_KEY))
+      sessionStorage.setItem(MARKS_VISIT_KEY, json({ ...kept, stopped: false }))
+      const second = tab_of('/en/work')
       second.state.now += 60_000
       const two = yield* start_marks({ tab: second.tab }).pipe(Effect.provide(seams(wrote)))
       assert.strictEqual(two.id(), one.id())
       // The first page's own send may still be landing: wait for the second page's chunk itself.
-      const second_chunk = () => fake.sent.find((chunk) => decode_address(Object.fromEntries(chunk.url.searchParams)).seq === 2)
+      const second_chunk = () => Option.getOrUndefined(Arr.findFirst(fake.sent, ({ url }) => url.searchParams.get('seq') === '2'))
       two.flush(false)
       yield* until(() => second_chunk() !== undefined)
       const last = yield* read(second_chunk())
       assert.strictEqual(last.address.seq, 2)
-      assert.deepStrictEqual(last.address.paths.split(','), ['/en/me', '/en/work'])
+      assert.deepStrictEqual(Str.split(last.address.paths, ','), ['/en/me', '/en/work'])
       assert.isUndefined(last.address.e)
       two.stop()
 
-      const hidden = tab_of(fake.sent, '/console/replays')
+      const hidden = tab_of('/console/replays')
       const none = yield* start_marks({ tab: hidden.tab, visit_key: 'other' }).pipe(Effect.provide(seams(wrote)))
       assert.isNull(none.id())
     }).pipe(Effect.provide(fake.layer))
+  })
+
+  it.effect('keeps a click where the product marks nothing: an empty selector is no selector', () => {
+    const fake = fake_worker()
+    return Effect.gen(function* () {
+      document.body.innerHTML = '<button id="buy">Buy it</button><input id="email" value="kari" />'
+      const { tab } = tab_of()
+      const recording = yield* start_marks({ tab }).pipe(Effect.provide(seams({ value: false }, '')))
+      click(document.getElementById('buy') ?? assert.fail('no button'), 30, 40)
+      click(document.getElementById('email') ?? assert.fail('no field'), 31, 41)
+      recording.flush(false)
+      yield* until(() => fake.sent.length > 0)
+      const { events } = yield* read(fake.sent[0])
+      const clicks = Arr.filter(events, (event): event is TMarkOf<'click'> => event.k === 'click')
+      assert.deepStrictEqual(
+        Arr.map(clicks, (each) => each.text),
+        ['Buy it', ''],
+      )
+      recording.stop()
+    }).pipe(Effect.provide(fake.layer))
+  })
+
+  it.effect('says which chunk the Worker refused, and what it answered', () => {
+    const fake = fake_worker(() => 503)
+    const log = kept_log()
+    return Effect.gen(function* () {
+      const { tab } = tab_of()
+      const recording = yield* start_marks({ tab }).pipe(Effect.provide(seams({ value: false })))
+      recording.flush(false)
+      yield* until(() => log.said.length > 0)
+      const [, error] = log.said
+      assert.instanceOf(error, ErrorReplayMarksSend)
+      assert.deepInclude(error, { reason: 'refused', status: 503, seq: 0, visit: recording.id() ?? '' })
+      recording.stop()
+    }).pipe(Effect.provide(Layer.merge(fake.layer, log.layer)))
   })
 })

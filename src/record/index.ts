@@ -1,5 +1,5 @@
 /**
- * The tab's half of a session replay (Pace's D400, D598): Effect UI's message
+ * The tab's half of a session replay of an Effect UI app: Effect UI's message
  * log — every `update`, the message, what sent it and the Model after it,
  * every mount and every query's result, each encoded through its component's
  * own Schemas — and a small stream beside it of what no Model holds, sent to
@@ -39,8 +39,7 @@
  * repeats is left out before it is encoded (`./trim.ts`): props and query
  * results the instance already sent, and any value too large to watch. A
  * chunk is gzipped in the tab (`CompressionStream`) and sent every
- * {@link FLUSH_MS} and when the tab is hidden. The measured cost is in Pace's
- * commit that made this (D598, e1f1a6d41).
+ * {@link FLUSH_MS} and when the tab is hidden.
  *
  * A visit is one tab for as long as it is used — reloads and pages within it
  * are one replay — and starts again after half an hour away, or where the
@@ -54,12 +53,9 @@ import { MessageLog } from '@effect/ui'
 import * as Arr from 'effect/Array'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
-import type * as Fiber from 'effect/Fiber'
-import * as FiberSet from 'effect/FiberSet'
 import * as Option from 'effect/Option'
 import * as Predicate from 'effect/Predicate'
 import * as Result from 'effect/Result'
-import * as Schedule from 'effect/Schedule'
 import * as Schema from 'effect/Schema'
 import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http'
 
@@ -81,7 +77,23 @@ import {
 } from '../domain/shape'
 import { MAX_VALUE_BYTES, any_marks, held_none, marked, trimmed } from '../domain/trim'
 import { choice_cookie, choice_in } from '../gate'
-import { listen } from '../record-dom/listen'
+import {
+  browser_tab,
+  every,
+  from_page,
+  gzipped,
+  hearing,
+  idle_moment,
+  is_tab,
+  kept_in,
+  new_id,
+  rested,
+  selectors,
+  store_in,
+  throttled,
+  time_zone,
+  type TTab,
+} from '../record-dom/tab'
 import {
   ReplayGate,
   ReplayIdentity,
@@ -92,7 +104,7 @@ import {
   chunk_path,
   forget_path,
 } from '../seams'
-import { collect_story } from '../story/collect'
+import { collecting_story } from '../story/collect'
 import { STORY_NONE, story_counted, type TStoryMark } from '../story/mark'
 
 /** How often what the tab has gathered is sent. */
@@ -110,9 +122,8 @@ const KEEPALIVE_BYTES = 60 * 1024
 /** How long one turn of encoding may hold the tab, where the browser cannot say how long it has. */
 const TURN_MS = 8
 
-/** How long the tab waits for a moment to spare before it takes one; where it cannot say, a short wait. */
+/** How long the tab waits for a moment to spare before it takes one. */
 const IDLE_MS = 2_000
-const IDLE_FALLBACK_MS = 200
 
 /** How long the window must keep a size before it is said again. */
 const VIEWPORT_MS = 250
@@ -120,13 +131,20 @@ const VIEWPORT_MS = 250
 /** Why a chunk was not sent: it could not be put into words or gzipped, the Worker did not answer, or it refused. */
 export const SendFailure = Schema.Union([
   Schema.Literals(['gzip', 'head', 'encode', 'unreachable']),
-  Schema.TemplateLiteral(['status ', Schema.Number]),
+  Schema.TemplateLiteral(['status ', Schema.Finite]),
 ])
 
-/** A chunk not sent: the Worker refused it, or did not answer. */
-export class ErrorReplaySend extends Schema.TaggedError<ErrorReplaySend>()('ErrorReplaySend', {
-  reason: SendFailure,
-}) {}
+/** A chunk not sent, or a visit not deleted: which, and why. */
+export class ErrorReplaySend extends Schema.TaggedError<ErrorReplaySend, { readonly brand: unique symbol }>()(
+  'ErrorReplaySend',
+  {
+    reason: SendFailure,
+    /** The visit, and its chunk. */
+    visit: Schema.optionalKey(ReplayId),
+    seq: Schema.optionalKey(Schema.Int),
+    cause: Schema.optionalKey(Schema.Defect()),
+  },
+) {}
 
 /* ── The visit ───────────────────────────────────────────────────────────── */
 
@@ -141,7 +159,7 @@ export type TVisit = typeof Visit.Type
 /** Where the tab keeps its visit (`sessionStorage`), when the product names nowhere else. */
 export const VISIT_KEY = 'effect-session-replay-visit'
 const decode_visit = Schema.decodeUnknownOption(Schema.fromJsonString(Visit))
-const encode_visit = Schema.encodeSync(Schema.fromJsonString(Visit))
+const encode_visit = Schema.encodeOption(Schema.fromJsonString(Visit))
 
 /**
  * The visit this tab is in, or a new one — after half an hour away, the
@@ -160,7 +178,7 @@ export const opened = (visit: TVisit, path: string): TVisit => {
   return head === visit.head ? visit : { ...visit, head }
 }
 
-export { referrer_of }
+export { browser_tab, referrer_of }
 
 /** One thing the browser says of itself, or nothing when asking throws. */
 const asked = <A>(ask: () => A): A | undefined => Option.getOrUndefined(Option.liftThrowable(ask)())
@@ -176,15 +194,8 @@ const field_of = <A>(value: A, key: string) =>
 const matches = (query: string): boolean | undefined =>
   asked(() => (Predicate.isFunction(globalThis.matchMedia) ? matchMedia(query).matches : undefined))
 
-/** The time zone the browser resolves (`Asia/Bangkok`) — never a throw, nor a value that is not a string. */
-const time_zone = (): string =>
-  asked(() => {
-    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
-    return Predicate.isString(zone) ? zone : ''
-  }) ?? ''
-
 /**
- * What the browser says of itself as a visit starts (D433, D440): read once,
+ * What the browser says of itself as a visit starts: read once,
  * each alone, so one that throws or is not there takes nothing else with it.
  * `visitor_of` keeps only what is what its name says.
  */
@@ -193,7 +204,7 @@ export const browser_said = (): TBrowserSaid => {
   const connection = field_of(nav, 'connection')
   return {
     language: asked(() => navigator.language) ?? '',
-    time_zone: time_zone(),
+    time_zone: Option.getOrElse(time_zone(), () => ''),
     search: asked(() => location.search) ?? '',
     languages: asked(() => [...navigator.languages]),
     display: asked(() => ({ width: screen.width, height: screen.height })),
@@ -211,13 +222,6 @@ export const browser_said = (): TBrowserSaid => {
   }
 }
 
-/** The tab's storage, and what it keeps under `key` — never a throw: a private window can refuse. */
-const read_visit = Option.liftThrowable((key: string): string | null => sessionStorage.getItem(key))
-const write_visit = Option.liftThrowable((key: string, visit: TVisit): void =>
-  sessionStorage.setItem(key, encode_visit(visit)),
-)
-const clear_visit = Option.liftThrowable((key: string): void => sessionStorage.removeItem(key))
-
 /* ── The log ─────────────────────────────────────────────────────────────── */
 
 /** A turn of {@link TURN_MS} from now: how long is left of it. */
@@ -226,66 +230,50 @@ const turn = () => {
   return () => until - performance.now()
 }
 
-/**
- * The browser's moment to spare, and how long is left of it: an idle callback
- * where there is one, a short wait where not. One that comes late, the tab
- * never idle, is a turn of {@link TURN_MS}.
- */
-const idle_turn: Effect.Effect<() => number> = Effect.suspend(() =>
-  Predicate.isFunction(globalThis.requestIdleCallback)
-    ? Effect.callback<() => number>((resume) => {
-        const handle = requestIdleCallback(
-          (deadline) => resume(Effect.succeed(deadline.didTimeout ? turn() : () => deadline.timeRemaining())),
-          { timeout: IDLE_MS },
-        )
-        return Effect.sync(() => cancelIdleCallback(handle))
-      })
-    : Effect.sleep(IDLE_FALLBACK_MS).pipe(Effect.map(turn)),
+/** The browser's moment to spare, and how long is left of it: where it cannot say, or never had one, a {@link turn}. */
+const idle_turn: Effect.Effect<() => number> = Effect.map(
+  idle_moment(IDLE_MS),
+  Option.match({ onNone: turn, onSome: (deadline) => (deadline.didTimeout ? turn() : () => deadline.timeRemaining()) }),
 )
 
-const gzip = (text: string) =>
-  Effect.tryPromise({
-    try: () =>
-      new Response(
-        new Blob([text]).stream().pipeThrough(new CompressionStream('gzip')),
-      ).arrayBuffer(),
-    catch: () => new ErrorReplaySend({ reason: 'gzip' }),
-  })
-
-/** Send one chunk; a refusal is a failure as much as no answer is. */
-const send = Effect.fn('replay.send')(function* (
-  base: string,
+/** The Worker's answer: any but a 2xx is a failure, as no answer is. */
+const answered = Effect.fnUntraced(function* (
   visit: TVisit,
-  body: ArrayBuffer,
-  leaving: boolean,
+  request: HttpClientRequest.HttpClientRequest,
+  keepalive: boolean,
 ) {
-  yield* Effect.annotateCurrentSpan({ 'replay.seq': visit.seq, 'replay.bytes': body.byteLength })
-  const head = yield* Schema.encodeEffect(ReplayHead)(visit.head).pipe(
-    Effect.mapError(() => new ErrorReplaySend({ reason: 'head' })),
-  )
+  const { id, seq } = visit
   const client = yield* HttpClient.HttpClient
-  const request = HttpClientRequest.post(chunk_path(base, visit.id, visit.seq)).pipe(
+  const { status } = yield* client.execute(request).pipe(
+    Effect.provideService(FetchHttpClient.RequestInit, { keepalive }),
+    Effect.mapError((cause) => ErrorReplaySend.make({ reason: 'unreachable', visit: id, seq, cause })),
+  )
+  if (status < 200 || status >= 300)
+    return yield* ErrorReplaySend.make({ reason: `status ${status}`, visit: id, seq })
+})
+
+/** Send one chunk, the visit's next. */
+const send = Effect.fn('replay.log.send')(function* (base: string, visit: TVisit, body: ArrayBuffer, leaving: boolean) {
+  const { id, seq } = visit
+  yield* Effect.annotateCurrentSpan({ 'replay.seq': seq, 'replay.bytes': body.byteLength })
+  const head = yield* Schema.encodeEffect(ReplayHead)(visit.head).pipe(
+    Effect.mapError((cause) => ErrorReplaySend.make({ reason: 'head', visit: id, seq, cause })),
+  )
+  const request = HttpClientRequest.post(chunk_path(base, id, seq)).pipe(
     HttpClientRequest.setHeader(HEAD_HEADER, head_header(head)),
     HttpClientRequest.bodyUint8Array(new Uint8Array(body), 'application/octet-stream'),
   )
-  const response = yield* client.execute(request).pipe(
-    // A page going away still sends a small body (`keepalive`); a large one would be refused.
-    Effect.provideService(FetchHttpClient.RequestInit, {
-      keepalive: leaving && body.byteLength <= KEEPALIVE_BYTES,
-    }),
-    Effect.mapError(() => new ErrorReplaySend({ reason: 'unreachable' })),
-  )
-  if (response.status < 200 || response.status >= 300)
-    return yield* new ErrorReplaySend({ reason: `status ${response.status}` })
+  // A page going away still sends a small body (`keepalive`); a large one would be refused.
+  yield* answered(visit, request, leaving && body.byteLength <= KEEPALIVE_BYTES)
 })
 
-/** Delete the visit's replay: the tab found it is the owner's. */
-const forget = Effect.fn('replay.forget')(function* (base: string, visit: TVisit) {
-  const client = yield* HttpClient.HttpClient
-  yield* client
-    .execute(HttpClientRequest.post(forget_path(base, visit.id, visit.head.started)))
-    .pipe(Effect.provideService(FetchHttpClient.RequestInit, { keepalive: true }), Effect.ignore)
-})
+/** Delete the visit's replay: the tab found it is the owner's. One that could not be is said, for the owner to delete. */
+const forget = Effect.fn('replay.log.forget')(
+  function* (base: string, visit: TVisit) {
+    yield* answered(visit, HttpClientRequest.post(forget_path(base, visit.id, visit.head.started)), true)
+  },
+  Effect.catch((error) => Effect.logWarning('replay: the owner’s visit was not deleted', error)),
+)
 
 /** What a recording gives the page it records. */
 export type TRecording = {
@@ -300,34 +288,12 @@ export type TRecording = {
 }
 
 /** What the recorder needs of the tab: the browser's, or a test's. */
-export type TTabWindow = {
-  readonly window: Window
-  readonly document: Document
-  readonly now: () => number
-  readonly path: () => string
-}
-
-/** Is this a tab the recorder can read: a window, a document, a clock and where it is? */
-const is_tab_window = <A>(value: A): value is A & TTabWindow =>
-  Predicate.hasProperty(value, 'window') &&
-  Predicate.hasProperty(value, 'document') &&
-  Predicate.hasProperty(value, 'now') &&
-  Predicate.isFunction(value.now) &&
-  Predicate.hasProperty(value, 'path') &&
-  Predicate.isFunction(value.path)
-
-/** The browser's own tab, where the product's pages say it is (`ReplayPages.here`); its clock is Effect's (`Clock`). */
-export const browser_tab = (here: () => string, clock: Clock.Clock = Clock.Clock.defaultValue()): TTabWindow => ({
-  window,
-  document,
-  now: () => clock.currentTimeMillisUnsafe(),
-  path: here,
-})
+export type TTabWindow = TTab
 
 /** What a product says to its recorder beside its seams. */
 export const RecorderOptions = Schema.Struct({
   /** The tab to record: the browser's by default; a test gives its own window. */
-  tab: Schema.optionalKey(Schema.declare(is_tab_window, { expected: 'a tab: a window, a document, a clock, a path' })),
+  tab: Schema.declare(is_tab, { expected: 'a tab: a window, a document, a clock, a path' }).pipe(Schema.optionalKey),
   /** The build the tab runs, said on the head and every chunk: none under `vite dev`. */
   build: Schema.optionalKey(Schema.String),
   /** Where the tab keeps its visit between pages (`sessionStorage`): {@link VISIT_KEY} by default. */
@@ -340,20 +306,21 @@ export type TRecordOptions = typeof RecorderOptions.Type
  * beside it — until the Scope closes, which is the page's life. Browser only;
  * a test gives its own window (`tab`).
  */
-export const start_recording = Effect.fn('replay.start')(function* (options: TRecordOptions = {}) {
+export const start_recording = Effect.fn('replay.log.start')(function* (options: TRecordOptions = {}) {
   const { base } = yield* ReplayTransport
   const pages = yield* ReplayPages
   const gate = yield* ReplayGate
   const story = yield* ReplayStory
   const mask = yield* ReplayMask
-  const tab = options.tab ?? browser_tab(pages.here, yield* Clock.Clock)
-  const BUILD = clip(options.build ?? '', BUILD_KEPT)
+  const clock = yield* Clock.Clock
+  const tab = options.tab ?? browser_tab(pages.here, clock)
+  const build = clip(options.build ?? '', BUILD_KEPT)
   const key = options.visit_key ?? VISIT_KEY
   const is_private = (path: string) => pages.private.test(path)
   const { window: win, document: doc } = tab
   const now = tab.now()
-  const begun = visit_at(Option.flatMap(read_visit(key), decode_visit), now, () => ({
-    id: ReplayId.make(crypto.randomUUID().replaceAll('-', '')),
+  const begun = visit_at(Option.flatMap(kept_in(win, key), decode_visit), now, () => ({
+    id: ReplayId.make(new_id()),
     seq: 0,
     head: {
       started: now,
@@ -366,11 +333,10 @@ export const start_recording = Effect.fn('replay.start')(function* (options: TRe
       height: win.innerHeight,
       signed_in: false,
       referrer: referrer_of(doc.referrer, win.location.host),
-      // Read once, as the visit starts (D433, D440): the language, the time zone, the landing
-      // link's tags and its ad click's name, and what the browser says of the device under it.
+      // The language, the time zone, the landing link's tags and its ad click's name, and the device.
       ...visitor_of(browser_said()),
       format: LOG_FORMAT,
-      build: BUILD,
+      build,
     },
   }))
   yield* Effect.annotateCurrentSpan({ 'replay.visit': begun.id, 'replay.seq': begun.seq })
@@ -387,29 +353,20 @@ export const start_recording = Effect.fn('replay.start')(function* (options: TRe
     /** Nothing more is sent, what was gathered included: the owner's tab, or sending gave up. */
     dropped: false,
     forget_after: false,
-    path: '',
+    /** The page last named beside the log. */
+    path: Option.none<string>(),
     /** The entries the runtime gave, not yet encoded: they are, in the browser's moments to spare. */
     waiting: Arr.empty<MessageLog.Entry>(),
     asked_idle: false,
-    scroll_at: 0,
-    scroll_later: Option.none<Fiber.Fiber<void>>(),
-    pointer_at: 0,
-    resize_later: Option.none<Fiber.Fiber<void>>(),
+    pointer_at: Number.NEGATIVE_INFINITY,
   }
   // A tab that cannot keep its visit starts a new one on the next page: still recorded.
-  const keep = () => void write_visit(key, state.visit)
+  const keep = () => void Option.flatMap(encode_visit(state.visit), (text) => store_in(win, key, text))
+  const clear = Option.liftThrowable(() => win.sessionStorage.removeItem(key))
 
   // As the Scope closes, last: what is gathered is sent (its listeners and its waits are gone by then).
-  yield* Effect.addFinalizer(() => Effect.suspend(() => finish))
-  /**
-   * What the page starts — a moment to spare, the page at rest, a chunk as the tab is hidden, the
-   * owner's visit deleted — runs here, in the recording's Scope.
-   */
-  const run_scoped = yield* FiberSet.makeRuntime<HttpClient.HttpClient>()
-  const later = (ms: number, then: () => void) => run_scoped(Effect.sync(then).pipe(Effect.delay(ms)))
-  /** A send on its own, outside the recording's Scope: once on its way, it goes on as the page ends. */
-  const send_on_its_own = <E>(sending: Effect.Effect<void, E, HttpClient.HttpClient>) =>
-    run_scoped(Effect.forkDetach(sending, { startImmediately: true }))
+  yield* Effect.addFinalizer(() => Effect.sync(finish))
+  const { run, during, later } = yield* from_page<HttpClient.HttpClient>()
 
   const held = held_none()
   // What failed to encode, by component and field, once each: said with the next chunk.
@@ -443,25 +400,24 @@ export const start_recording = Effect.fn('replay.start')(function* (options: TRe
   const encode_later = () => {
     if (state.asked_idle) return
     state.asked_idle = true
-    run_scoped(Effect.map(idle_turn, encode_while))
+    during(Effect.map(idle_turn, encode_while))
   }
 
   /** Encode everything waiting, now: before a send. */
   const encode_all = () => {
     const all = state.waiting
     state.waiting = []
-    if (!state.dropped) all.forEach(encode_one)
+    if (!state.dropped) Arr.forEach(all, encode_one)
   }
 
   const sample = (item: TSide) => {
     if (!state.done && !is_private(tab.path())) state.side.push(item)
   }
 
-  /** The page the tab is on: a new one is named on the head and said beside the log. */
-  const at_page = () => {
-    const here = tab.path()
-    if (here === state.path || is_private(here)) return
-    state.path = here
+  /** The page the tab is on, one it records: a new one is named on the head and said beside the log. */
+  const at_page = (here: string) => {
+    if (Option.contains(state.path, here)) return
+    state.path = Option.some(here)
     state.visit = opened(state.visit, here)
     keep()
     state.side.push({ _tag: 'Page', at: tab.now(), path: here.slice(0, PATH_KEPT) })
@@ -470,8 +426,9 @@ export const start_recording = Effect.fn('replay.start')(function* (options: TRe
   const log: MessageLog.MessageLog = {
     enabled: true,
     record: (entry) => {
-      if (state.done || is_private(tab.path())) return
-      at_page()
+      const here = tab.path()
+      if (state.done || is_private(here)) return
+      at_page(here)
       state.waiting.push(entry)
       encode_later()
     },
@@ -487,14 +444,14 @@ export const start_recording = Effect.fn('replay.start')(function* (options: TRe
   }
 
   /** Stop for good as the Scope closes: what is gathered goes, on its own. */
-  const finish = Effect.suspend(() => {
-    if (state.done) return Effect.void
+  const finish = () => {
+    if (state.done) return
     state.done = true
     encode_all()
-    return Effect.asVoid(Effect.forkDetach(flush(false), { startImmediately: true }))
-  })
+    run(flush(false))
+  }
 
-  const flush = Effect.fn('replay.flush')(function* (leaving: boolean) {
+  const flush = Effect.fn('replay.log.flush')(function* (leaving: boolean) {
     if (state.sending || state.dropped || (state.frames.length === 0 && state.side.length === 0)) return
     state.sending = true
     const sent_frames = state.frames
@@ -502,6 +459,7 @@ export const start_recording = Effect.fn('replay.start')(function* (options: TRe
     state.frames = []
     state.side = []
     const count = sent_frames.length + sent_side.length
+    const { id, seq } = state.visit
     state.visit = {
       ...state.visit,
       head: {
@@ -515,12 +473,17 @@ export const start_recording = Effect.fn('replay.start')(function* (options: TRe
     const sent = yield* Schema.encodeEffect(LogChunkJson)({
       format: LOG_FORMAT,
       wire: MessageLog.wireVersion,
-      build: BUILD,
+      build,
       frames: sent_frames,
       side: sent_side,
     }).pipe(
-      Effect.mapError(() => new ErrorReplaySend({ reason: 'encode' })),
-      Effect.flatMap(gzip),
+      Effect.mapError((cause) => ErrorReplaySend.make({ reason: 'encode', visit: id, seq, cause })),
+      Effect.flatMap((text) =>
+        Effect.tryPromise({
+          try: () => gzipped(text),
+          catch: (cause) => ErrorReplaySend.make({ reason: 'gzip', visit: id, seq, cause }),
+        }),
+      ),
       Effect.tap((body) => send(base, state.visit, body, leaving)),
       Effect.result,
     )
@@ -557,9 +520,9 @@ export const start_recording = Effect.fn('replay.start')(function* (options: TRe
       // of it; then what this tab sent of the visit is deleted, once a send in flight has landed.
       doc.cookie = choice_cookie(gate.cookie, 'off', win.location.protocol === 'https:')
       drop()
-      clear_visit(key)
+      clear()
       if (state.sending) state.forget_after = true
-      else if (state.visit.seq > 0) send_on_its_own(forget(base, state.visit))
+      else if (state.visit.seq > 0) run(forget(base, state.visit))
       return
     }
     if (!state.visit.head.signed_in) {
@@ -570,47 +533,33 @@ export const start_recording = Effect.fn('replay.start')(function* (options: TRe
 
   /* ── The stream beside the log ─────────────────────────────────────────── */
 
-  const rounded = (value: number) => Math.round(value)
-  const take_scroll = () => {
-    state.scroll_later = Option.none()
-    state.scroll_at = tab.now()
-    sample({ _tag: 'Scroll', at: state.scroll_at, x: rounded(win.scrollX), y: rounded(win.scrollY) })
-  }
-  const scrolled = () => {
-    if (tab.now() - state.scroll_at >= SCROLL_MS) take_scroll()
-    // The last place the page came to rest at, whatever the rate let by.
-    else if (Option.isNone(state.scroll_later)) state.scroll_later = Option.some(later(SCROLL_MS, take_scroll))
-  }
+  // The last place the page came to rest at, whatever the rate let by.
+  const scrolled = throttled(tab.now, later, SCROLL_MS, () =>
+    sample({ _tag: 'Scroll', at: tab.now(), x: Math.round(win.scrollX), y: Math.round(win.scrollY) }),
+  )
   const moved = (event: PointerEvent) => {
     if (event.pointerType === 'touch') return
     const at = tab.now()
     if (at - state.pointer_at < POINTER_MS) return
     state.pointer_at = at
-    sample({ _tag: 'Pointer', at, x: rounded(event.clientX), y: rounded(event.clientY) })
+    sample({ _tag: 'Pointer', at, x: Math.round(event.clientX), y: Math.round(event.clientY) })
   }
   const pressed = (event: PointerEvent) =>
-    sample({ _tag: 'Press', at: tab.now(), x: rounded(event.clientX), y: rounded(event.clientY) })
-  const sized = () => {
-    // Said once the window has kept its size a moment: a resize that goes on waits again.
-    Option.map(state.resize_later, (waiting) => waiting.interruptUnsafe())
-    state.resize_later = Option.some(
-      later(VIEWPORT_MS, () => {
-        state.resize_later = Option.none()
-        sample({ _tag: 'Viewport', at: tab.now(), width: win.innerWidth, height: win.innerHeight })
-      }),
-    )
-  }
+    sample({ _tag: 'Press', at: tab.now(), x: Math.round(event.clientX), y: Math.round(event.clientY) })
+  const sized = rested(later, VIEWPORT_MS, () =>
+    sample({ _tag: 'Viewport', at: tab.now(), width: win.innerWidth, height: win.innerHeight }),
+  )
   const shown = () => {
     const visible = doc.visibilityState !== 'hidden'
     sample({ _tag: 'Visibility', at: tab.now(), visible })
     if (visible) return
     // Hidden, maybe for good: what is gathered goes now, while the page can still send.
     encode_all()
-    send_on_its_own(flush(true))
+    run(flush(true))
   }
 
   /**
-   * A mark of the visit's story (v0.4.0): counted on the head, and sampled beside the log as a
+   * A mark of the visit's story: counted on the head, and sampled beside the log as a
    * `Story` — on a page that records, while the tab records.
    */
   const story_mark = (mark: TStoryMark, kept: boolean) => {
@@ -623,44 +572,39 @@ export const start_recording = Effect.fn('replay.start')(function* (options: TRe
     if (kept) state.side.push({ _tag: 'Story', at: mark.at, mark })
   }
 
-  at_page()
+  const first = tab.path()
+  if (!is_private(first)) at_page(first)
   sample({ _tag: 'Viewport', at: now, width: win.innerWidth, height: win.innerHeight })
-  sample({ _tag: 'Scroll', at: now, x: rounded(win.scrollX), y: rounded(win.scrollY) })
+  sample({ _tag: 'Scroll', at: now, x: Math.round(win.scrollX), y: Math.round(win.scrollY) })
   if (story.on)
-    yield* Effect.acquireRelease(
-      Effect.sync(() =>
-        collect_story({
-          win,
-          now: tab.now,
-          path: tab.path,
-          own: [`${base}/replay/`],
-          unnamed: [mask.personal, mask.blocked].filter((selector) => selector !== '').join(', '),
-          cut: story.cut,
-          emit: story_mark,
-        }),
-      ),
-      (collector) => Effect.sync(collector.stop),
-    )
-  const heard = { capture: true, passive: true } as const
-  yield* listen(win, 'scroll', scrolled, heard)
-  yield* listen(win, 'pointermove', moved, heard)
-  yield* listen(win, 'pointerdown', pressed, heard)
-  yield* listen(win, 'resize', sized, heard)
-  yield* listen(doc, 'visibilitychange', shown, heard)
+    yield* collecting_story({
+      win,
+      now: tab.now,
+      path: tab.path,
+      own: [`${base}/replay/`],
+      unnamed: selectors([mask.personal, mask.blocked]),
+      cut: story.cut,
+      emit: story_mark,
+    })
+  yield* hearing((listen) => {
+    const at_once = { capture: true, passive: true } as const
+    listen(win, 'scroll', scrolled, at_once)
+    listen(win, 'pointermove', moved, at_once)
+    listen(win, 'pointerdown', pressed, at_once)
+    listen(win, 'resize', sized, at_once)
+    listen(doc, 'visibilitychange', shown, at_once)
+  })
 
-  // Every ten seconds, what is gathered goes; the first chunk once the page has had a moment.
-  yield* Effect.sync(encode_all).pipe(
-    Effect.andThen(flush(false)),
-    Effect.repeat(Schedule.spaced(`${FLUSH_MS} millis`)),
-    Effect.delay(`${FLUSH_MS} millis`),
-    Effect.forkScoped,
-  )
+  /** Send what is gathered, what waits encoded first. */
+  const flush_all = (leaving: boolean) => Effect.andThen(Effect.sync(encode_all), flush(leaving))
+  // The first chunk goes once the page has had a moment.
+  yield* every(FLUSH_MS, flush_all(false))
 
   return {
     log,
     told,
     pending: () => ({ frames: state.frames.length + state.waiting.length, side: state.side.length }),
-    flush: (leaving: boolean) => Effect.sync(encode_all).pipe(Effect.andThen(flush(leaving))),
+    flush: flush_all,
   } satisfies TRecording
 })
 
@@ -672,7 +616,7 @@ export type TRecordSeams = ReplayTransport | ReplayPages | ReplayGate
  * finds signed in told to the recorder (`ReplayIdentity`). What the client
  * calls, the one name it needs of this chunk.
  */
-export const recorded = Effect.fn('replay.recorded')(function* <A, E, R>(
+export const recorded = Effect.fn('replay.log.record')(function* <A, E, R>(
   effect: Effect.Effect<A, E, R>,
   options: TRecordOptions = {},
 ) {

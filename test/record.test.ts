@@ -21,12 +21,12 @@ import { afterAll, afterEach, assert, beforeAll, describe, it } from '@effect/vi
 import { MessageLog, UiSchema } from '@effect/ui'
 import { BrowserHost, Html } from '@effect/ui/html'
 import { Story } from '@effect/ui/testing'
+import * as Arr from 'effect/Array'
 import * as Effect from 'effect/Effect'
-import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
+import * as Record from 'effect/Record'
 import * as Redacted from 'effect/Redacted'
 import * as Schema from 'effect/Schema'
-import { HttpClient, HttpClientResponse } from 'effect/http'
 
 import { not_recorded, type TTab } from '../src/gate'
 import {
@@ -49,6 +49,7 @@ import { HEAD_HEADER, LOG_FORMAT, ReplayHead, ReplayId, VISIT_GAP_MS } from '../
 import { ReplayIdentity } from '../src/seams'
 import { SAMPLE_RULES, sample_seams } from '../src/testing'
 import { SAME, held_none, marked, size_past, trimmed } from '../src/domain/trim'
+import { fake_worker, gunzip, wait } from './recorders'
 
 /** The recorder as the sample product starts it. */
 const start_recording = (tab: TTabWindow) => start_with({ tab, build: 'sample-build' }).pipe(Effect.provide(sample_seams()))
@@ -111,7 +112,7 @@ describe('who is recorded (the gate)', () => {
 const visit_of = (started: number, format?: typeof LOG_FORMAT): TVisit => ({
   id: ReplayId.make('0123456789abcdef0123456789abcdef'),
   seq: 3,
-  head: Schema.decodeSync(ReplayHead)({
+  head: ReplayHead.make({
     started,
     last: started,
     pages: ['/'],
@@ -210,8 +211,8 @@ describe('an entry, trimmed before it is encoded', () => {
       1_000,
     )
     const frame = marked({ _tag: 'Mounted', props: null, model: null }, marks)
-    assert.deepStrictEqual(Object.keys(frame.props ?? {}), ['~truncated'])
-    assert.deepStrictEqual(Object.keys(frame.model ?? {}), ['~truncated'])
+    assert.deepStrictEqual(Record.keys(frame.props ?? {}), ['~truncated'])
+    assert.deepStrictEqual(Record.keys(frame.model ?? {}), ['~truncated'])
   })
 
   it('cuts a mount’s args where an update says them', () => {
@@ -227,7 +228,7 @@ describe('an entry, trimmed before it is encoded', () => {
       { _tag: 'Update', source: { _tag: 'Mount', name: 'Map', args: null } },
       marks,
     )
-    assert.deepStrictEqual(Object.keys(Reflect.get(frame.source, 'args') ?? {}), ['~truncated'])
+    assert.deepStrictEqual(Record.keys(Reflect.get(frame.source, 'args') ?? {}), ['~truncated'])
   })
 
   it('is read whole again: a `~same` is the props its instance last had', () => {
@@ -297,54 +298,22 @@ const Probe = Html.component({
 /** An address a test types into a field: nothing a log may carry. */
 const TYPED = 'kari.nordmann@example.test'
 
-type TSent = {
-  readonly path: string
-  readonly head: string | undefined
-  readonly body: Uint8Array | null
-}
-
-/** The Worker, faked: the session it is told to answer, and every request kept. */
-const worker_for = (session: unknown) => {
-  const sent: Array<TSent> = []
-  const layer = Layer.succeed(
-    HttpClient.HttpClient,
-    HttpClient.make((request, url) =>
-      Effect.sync(() => {
-        sent.push({
-          path: `${url.pathname}${url.search}`,
-          head: request.headers[HEAD_HEADER],
-          body: request.body._tag === 'Uint8Array' ? request.body.body : null,
-        })
-        return HttpClientResponse.fromWeb(
-          request,
-          url.pathname === '/api/auth/session'
-            ? Response.json(session)
-            : new Response(null, { status: 204 }),
-        )
-      }),
-    ),
-  )
-  const chunks = () => sent.filter((each) => /^\/api\/replay\/[0-9a-f]{32}\/\d+$/.test(each.path))
+/** The Worker, faked, and the chunks among what it was sent. */
+const worker_for = () => {
+  const { sent, layer } = fake_worker()
+  const chunks = () => Arr.filter(sent, ({ url }) => /^\/api\/replay\/[0-9a-f]{32}\/\d+$/.test(url.pathname))
   return { sent, chunks, layer }
 }
 
-const gunzip = (body: Uint8Array | null) =>
-  Effect.promise(() =>
-    new Response(
-      new Blob([new Uint8Array(body ?? [])]).stream().pipeThrough(new DecompressionStream('gzip')),
-    ).text(),
-  )
-
-const decode_chunk = Schema.decodeUnknownSync(LogChunkJson)
+const decode_chunk = Schema.decodeUnknownEffect(LogChunkJson)
 const decode_frame = Schema.decodeUnknownOption(MessageLog.Wire)
-const decode_head = Schema.decodeUnknownSync(Schema.fromJsonString(ReplayHead))
+const read_frame = Schema.decodeUnknownEffect(MessageLog.Wire)
+const decode_head = Schema.decodeUnknownEffect(Schema.fromJsonString(ReplayHead))
 
 /** A chunk's frames, each read through the Wire: one that does not read is left out. */
 const frames_of = (chunk: TLogChunk) =>
-  chunk.frames.flatMap((frame) => Option.toArray(decode_frame(frame)))
+  Arr.flatMap(chunk.frames, (frame) => Option.toArray(decode_frame(frame)))
 
-const wait = (ms: number) =>
-  Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, ms)))
 const settle = wait(20)
 
 /** The tab as the recorder reads it: happy-dom's window, a clock and a path the test moves. */
@@ -399,7 +368,7 @@ afterEach(() => {
 
 describe('a chunk', () => {
   it.live('carries the log and the stream, gzipped, under a head that says its format', () => {
-    const worker = worker_for(null)
+    const worker = worker_for()
     return Effect.gen(function* () {
       const { state, tab } = tab_of()
       const recording = yield* start_recording(tab)
@@ -425,23 +394,23 @@ describe('a chunk', () => {
       const chunks = worker.chunks()
       assert.lengthOf(chunks, 1)
       const [chunk] = chunks
-      assert.match(chunk?.path ?? '', /\/0$/)
-      const head = decode_head(chunk?.head)
+      assert.match(chunk?.url.pathname ?? '', /\/0$/)
+      const head = yield* decode_head(chunk?.headers[HEAD_HEADER])
       assert.strictEqual(head.format, LOG_FORMAT)
       assert.isString(head.build)
       assert.deepStrictEqual(head.pages, ['/oslo/marathon'])
 
-      const text = yield* gunzip(chunk?.body ?? null)
+      const text = yield* gunzip(chunk?.body ?? new Uint8Array(0))
       assert.notInclude(text, TYPED)
       assert.notInclude(text, 'nordmann')
-      const read = decode_chunk(text)
+      const read = yield* decode_chunk(text)
       assert.strictEqual(read.wire, MessageLog.wireVersion)
       const frames = frames_of(read)
       assert.strictEqual(frames.length, read.frames.length, 'every frame reads as the Wire')
-      const updates = frames.filter((frame) => frame._tag === 'Update')
+      const updates = Arr.filter(frames, (frame) => frame._tag === 'Update')
       const tag_of = (value: unknown): unknown => Reflect.get(Object(value), '_tag')
       assert.deepStrictEqual(
-        updates.map((frame) => tag_of(frame.message)),
+        Arr.map(updates, (frame) => tag_of(frame.message)),
         ['Counted', 'Counted', 'Typed'],
       )
       // What was typed is the placeholder, in the message and in the Model after it.
@@ -450,25 +419,23 @@ describe('a chunk', () => {
       assert.deepStrictEqual(Reflect.get(Object(typed?.model), 'words'), { '~redacted': true })
 
       // A player's way: the state after each press, from the frames alone, the words stood in.
-      const played = filled(frames).map((frame) =>
-        Schema.decodeUnknownSync(MessageLog.Wire)(stand_ins(frame)),
-      )
+      const played = yield* Effect.forEach(filled(frames), (frame) => read_frame(stand_ins(frame)), { concurrency: 1 })
       const replayed = Story.fromLog(Probe, played)
       assert.strictEqual(replayed.model.count, 2)
       assert.strictEqual(Redacted.value(replayed.model.words), STAND_IN)
       assert.isUndefined(replayed.divergence)
 
-      const kinds = (tag: TSide['_tag']) => read.side.filter((item) => item._tag === tag)
+      const kinds = (tag: TSide['_tag']) => Arr.filter(read.side, (item) => item._tag === tag)
       assert.lengthOf(kinds('Page'), 1)
       assert.deepStrictEqual(
-        read.side.flatMap((item) => (item._tag === 'Pointer' ? [[item.x, item.y]] : [])),
+        Arr.flatMap(read.side, (item) => (item._tag === 'Pointer' ? [[item.x, item.y]] : [])),
         [
           [10, 20],
           [12, 22],
         ],
       )
       assert.deepStrictEqual(
-        read.side.flatMap((item) => (item._tag === 'Press' ? [[item.x, item.y]] : [])),
+        Arr.flatMap(read.side, (item) => (item._tag === 'Press' ? [[item.x, item.y]] : [])),
         [[60, 70]],
       )
       assert.lengthOf(kinds('Viewport'), 2, 'as the visit starts, and once after the resize')
@@ -479,12 +446,12 @@ describe('a chunk', () => {
       find(page, '#count').click()
       yield* settle
       yield* recording.flush(false)
-      assert.match(worker.chunks()[1]?.path ?? '', /\/1$/)
+      assert.match(worker.chunks()[1]?.url.pathname ?? '', /\/1$/)
     }).pipe(Effect.scoped, Effect.provide(worker.layer))
   })
 
   it.live('keeps nothing while the tab is on a private page, and goes on after', () => {
-    const worker = worker_for(null)
+    const worker = worker_for()
     return Effect.gen(function* () {
       const { state, tab } = tab_of()
       const recording = yield* start_recording(tab)
@@ -502,10 +469,10 @@ describe('a chunk', () => {
       find(page, '#count').click()
       yield* settle
       yield* recording.flush(false)
-      const text = yield* gunzip(worker.chunks().at(-1)?.body ?? null)
-      const read = decode_chunk(text)
+      const text = yield* gunzip(worker.chunks().at(-1)?.body ?? new Uint8Array(0))
+      const read = yield* decode_chunk(text)
       assert.deepStrictEqual(
-        read.side.flatMap((item) => (item._tag === 'Page' ? [item.path] : [])),
+        Arr.flatMap(read.side, (item) => (item._tag === 'Page' ? [item.path] : [])),
         ['/races'],
       )
       assert.notInclude(text, '/account')
@@ -513,13 +480,11 @@ describe('a chunk', () => {
   })
 })
 
-/* ── Who the session read finds ──────────────────────────────────────────── */
-
 /* ── The owner, as the product's sign-in tells it ────────────────────────── */
 
 describe('the owner', () => {
   it.live('told: the browser marked, what was sent deleted, nothing sent after', () => {
-    const worker = worker_for(null)
+    const worker = worker_for()
     return Effect.gen(function* () {
       const { tab } = tab_of()
       const recording = yield* start_recording(tab)
@@ -532,7 +497,7 @@ describe('the owner', () => {
       yield* settle
       assert.include(document.cookie, 'sample_replay=off')
       assert.isTrue(
-        worker.sent.some((each) => /^\/api\/replay\/[0-9a-f]{32}\/forget\?started=\d+$/.test(each.path)),
+        Arr.some(worker.sent, ({ url }) => /^\/api\/replay\/[0-9a-f]{32}\/forget\?started=\d+$/.test(`${url.pathname}${url.search}`)),
         'what the tab sent is deleted',
       )
       find(page, '#count').click()
@@ -544,7 +509,7 @@ describe('the owner', () => {
   })
 
   it.live('a reader signed in is said on the head, and never who they are', () => {
-    const worker = worker_for(null)
+    const worker = worker_for()
     return Effect.gen(function* () {
       const { tab } = tab_of()
       const recording = yield* start_recording(tab)
@@ -552,8 +517,9 @@ describe('the owner', () => {
       recording.told(false)
       yield* recording.flush(false)
       const [chunk] = worker.chunks()
-      assert.isTrue(decode_head(chunk?.head).signed_in)
-      assert.strictEqual(decode_head(chunk?.head).build, 'sample-build')
+      const head = yield* decode_head(chunk?.headers[HEAD_HEADER])
+      assert.isTrue(head.signed_in)
+      assert.strictEqual(head.build, 'sample-build')
       assert.notInclude(document.cookie, 'sample_replay=off')
     }).pipe(Effect.scoped, Effect.provide(worker.layer))
   })
