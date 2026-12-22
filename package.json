@@ -56,7 +56,7 @@
     "./health": "./src/health/index.ts"
   },
   "scripts": {
-    "check": "tsrs --noEmit -p tsconfig.json && tsrs --noEmit -p tsconfig.worker.json && pnpm lint && node scripts/effect-lint.mjs",
+    "check": "node scripts/together.mjs \"node scripts/effect-check.mjs\" \"tsrs --noEmit -p tsconfig.worker.json\" \"pnpm lint\" \"node scripts/effect-lint.mjs\"",
     "lint": "OXLINT_TSGOLINT_PATH=node_modules/.bin/tsrs-lint TSRS_FAST=1 oxlint",
     "test": "vitest run",
     "build": "node scripts/build.mjs"
@@ -76,6 +76,7 @@
   },
   "devDependencies": {
     "@effect/sql-sqlite-node": "4.1.5",
+    "@effect/tsgo": "0.76.2",
     "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@9a74c82",
     "@effect/vitest": "4.1.5",
     "@happy-dom/global-registrator": "21.0.1",

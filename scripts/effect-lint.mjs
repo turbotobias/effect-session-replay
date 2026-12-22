@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
- * effect-lint: finds code in the core that Effect would do better, by the rules in docs/effect-rules.md, and holds the
- * count of each rule in each file to a ratchet (`.effect-lint.json`): a count may only fall.
+ * effect-lint: what the Effect checker (`scripts/effect-check.mjs`) has no rule for, by docs/effect-rules.md: types
+ * dropped, choices left to null and loops, runs away from the edge, modules without a test. It holds the count of each
+ * rule in each file to a ratchet (`.effect-lint.json`): a count may only fall.
  *
  *   node scripts/effect-lint.mjs            the counts; fails when any (rule, file) count rose, naming each new place
  *   node scripts/effect-lint.mjs --list     every place, rule by rule
@@ -23,28 +24,19 @@ const BASELINE = join(ROOT, '.effect-lint.json')
 
 /** Every rule: its id and what to use instead. docs/effect-rules.md says why, and how, for each. */
 export const RULES = {
-  'no-async': 'async/await: Effect.gen, Effect.fn; a Promise API through Effect.tryPromise at its edge',
   'no-try': 'try/catch: Effect.try, Effect.tryPromise, Schema decoding, Effect.catchTag',
   'no-throw': 'throw: a Schema.TaggedError, `return yield* new Err(…)`',
-  'no-promise': 'new Promise, Promise.*: Effect.callback, Effect.promise, Effect.all',
-  'no-json': 'JSON.parse/stringify: Schema.fromJsonString(S) to decode and encode',
+  'no-promise': 'Promise.all and the like: Effect.all, Effect.forEach, Effect.raceAll',
   'no-cast': '`as T`, `<T>x`: Schema decoding, Predicate guards, `satisfies`, a precise type',
   'no-non-null': '`x!`: Option, Predicate.isNotNullish, a type that holds it',
   'no-any': '`any`: the precise type, or a Schema',
   'no-unknown': '`unknown` that drops a type: the precise type, or a Schema decoding it',
-  'no-timer': 'setTimeout/setInterval: Effect.sleep, Effect.delay, Effect.repeat(Schedule.spaced), Effect.timeout',
-  'no-date': 'Date.now, new Date: Clock.currentTimeMillis, DateTime.now, DateTime.formatIso',
-  'no-random': 'Math.random: Random.next, Random.nextIntBetween',
-  'no-console': 'console.*: Effect.log, Effect.logWarning, Effect.logError',
-  'no-fetch': 'fetch: HttpClient (effect/http) with FetchHttpClient.layer',
   'no-nullish-compare': '=== null / === undefined: Option.fromNullishOr, Predicate.isNotNullish, Option.match',
   'no-typeof': 'typeof x === …: Predicate.isString, isNumber, isObject, …, or a Schema',
   'no-in': '`"k" in x`: a Schema, Predicate.hasProperty',
   'no-let': 'let: const, with Ref, Array.reduce or Effect.reduce for what changes',
   'no-loop': 'for/while: Array.map/filterMap/reduce, Effect.forEach, Effect.repeat, Stream',
   'no-run': 'Effect.run*: compose and run once, at the program’s edge',
-  'no-gen-wrapper': 'a function that only returns Effect.gen: Effect.fn("name") or Effect.fnUntraced',
-  'no-data-error': 'Data.TaggedError, extends Error: Schema.TaggedError',
   'no-base64': 'atob/btoa, Buffer base64: Base64 from effect/encoding',
   'no-listener': 'addEventListener: Stream.fromEventListener, or Effect.acquireRelease to remove it',
   'prefer-schema': 'a data shape as a plain type literal: a Schema, its type as `typeof S.Type`',
@@ -57,7 +49,6 @@ const ALLOW = /effect-allow\(([a-z-]+(?:\s*,\s*[a-z-]+)*)\):\s*\S.{3,}/
 /** A whole file's allowance, in its first 60 lines, for a hot path measured as such (docs/effect-rules.md). */
 const ALLOW_FILE = /effect-allow-file\(([a-z-]+(?:\s*,\s*[a-z-]+)*)\):\s*\S.{3,}/
 
-const TIMERS = new Set(['setTimeout', 'setInterval', 'clearTimeout', 'clearInterval'])
 const RUNS = new Set(['runPromise', 'runFork', 'runSync', 'runCallback', 'runPromiseExit', 'runSyncExit', 'runPromiseWith', 'runForkWith', 'runSyncWith', 'runCallbackWith', 'runPromiseExitWith', 'runSyncExitWith'])
 
 /** The name a callee reads as: `a.b.c`, or `undefined` for anything computed. */
@@ -78,16 +69,6 @@ const isNullish = (node) =>
   (node?.type === 'UnaryExpression' && node.operator === 'void')
 
 const isTypeof = (node) => node?.type === 'UnaryExpression' && node.operator === 'typeof'
-
-/** `Effect.gen(…)` itself. */
-const isGen = (node) => node?.type === 'CallExpression' && dotted(node.callee) === 'Effect.gen'
-
-/** A function whose whole body returns `Effect.gen(…)`. */
-const onlyGen = (fn) => {
-  if (isGen(fn.body)) return true
-  const body = fn.body?.type === 'BlockStatement' ? fn.body.body : undefined
-  return body?.length === 1 && body[0].type === 'ReturnStatement' && isGen(body[0].argument)
-}
 
 /** Does this expression build an Effect at its top: `Effect.x(…)`, `Effect.x(…).pipe(…)`, `pipe(Effect…)`? */
 const buildsEffect = (node) => {
@@ -110,11 +91,10 @@ const isDataShape = (literal) =>
 
 /**
  * The places one file breaks a rule, from its source: `[{ rule, line }]`, allowances already taken out.
- * `lang` is 'ts' or 'js'.
  */
-export const scan = async (source, lang = 'ts') => {
+export const scan = async (source) => {
   const { parseAst } = await import('vite')
-  const ast = parseAst(source, { lang })
+  const ast = parseAst(source, { lang: 'ts' })
   const starts = [0]
   for (let i = 0; i < source.length; i += 1) if (source.charCodeAt(i) === 10) starts.push(i + 1)
   const lineOf = (offset) => {
@@ -157,47 +137,23 @@ export const scan = async (source, lang = 'ts') => {
     if (typeof node.type !== 'string') return
 
     switch (node.type) {
-      case 'FunctionDeclaration':
-      case 'FunctionExpression':
-      case 'ArrowFunctionExpression':
-        if (node.async) add('no-async', node)
-        if (node.type !== 'FunctionDeclaration' && onlyGen(node)) add('no-gen-wrapper', node)
-        break
       case 'TryStatement':
         add('no-try', node)
         break
       case 'ThrowStatement':
         add('no-throw', node)
         break
-      case 'NewExpression': {
-        const name = dotted(node.callee)
-        if (name === 'Promise') add('no-promise', node)
-        if (name === 'Date') add('no-date', node)
-        break
-      }
       case 'CallExpression': {
         const name = dotted(node.callee)
         if (name === undefined) break
         if (/^Promise\.(all|allSettled|race|any|resolve|reject|withResolvers)$/.test(name)) add('no-promise', node)
-        if (name === 'JSON.parse' || name === 'JSON.stringify') add('no-json', node)
-        if (TIMERS.has(name) || /^(window|globalThis|self)\.(setTimeout|setInterval|clearTimeout|clearInterval)$/.test(name))
-          add('no-timer', node)
-        if (name === 'Date.now') add('no-date', node)
-        if (name === 'Math.random') add('no-random', node)
-        if (name.startsWith('console.')) add('no-console', node)
-        if (name === 'fetch' || /^(window|globalThis|self)\.fetch$/.test(name)) add('no-fetch', node)
         if (name.startsWith('Effect.') && RUNS.has(name.slice(7))) add('no-run', node)
         if (name === 'atob' || name === 'btoa' || /^(window|globalThis)\.(atob|btoa)$/.test(name)) add('no-base64', node)
         if (name === 'Buffer.from' && node.arguments[1]?.type === 'Literal' && /base64/.test(String(node.arguments[1].value)))
           add('no-base64', node)
         if (name.endsWith('.addEventListener') || name === 'addEventListener') add('no-listener', node)
-        if (name === 'Data.TaggedError' || name === 'Data.Error') add('no-data-error', node)
         break
       }
-      case 'ClassDeclaration':
-      case 'ClassExpression':
-        if (dotted(node.superClass) === 'Error') add('no-data-error', node)
-        break
       case 'TSAsExpression': {
         const annotation = node.typeAnnotation
         const isConst = annotation?.type === 'TSTypeReference' && dotted(annotation.typeName) === 'const'
@@ -299,10 +255,10 @@ export const untested = (root = ROOT) => {
 
 /** Every place in the core, `{ file: [{ rule, line, allowed }] }`. */
 export const lintCore = async (root = ROOT) => {
-  const files = walk(join(root, 'src'), (path) => /\.(ts|js)$/.test(path) && !path.endsWith('.d.ts'))
+  const files = walk(join(root, 'src'), (path) => path.endsWith('.ts') && !path.endsWith('.d.ts'))
   const out = {}
   for (const file of files) {
-    const places = await scan(readFileSync(file, 'utf8'), file.endsWith('.js') ? 'js' : 'ts')
+    const places = await scan(readFileSync(file, 'utf8'))
     if (places.length > 0) out[relative(root, file)] = places
   }
   for (const module of untested(root)) (out[module] ??= []).push({ rule: 'untested-module', line: 0, allowed: false })
