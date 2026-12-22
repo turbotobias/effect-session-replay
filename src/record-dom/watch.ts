@@ -376,6 +376,8 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
   /** Under the node being sent whole: the parts left out, and those that are a reader's own. */
   let left_out = NO_ELEMENTS
   let own_parts = NO_ELEMENTS
+  /** These nodes stood on the page before the recorder came: each is asked once whether it is scrolled, while the browser has it laid out. */
+  let first_seen = false
   /** How many more nodes this picture may hold, and what waits for a slice of its own. */
   let room = Number.POSITIVE_INFINITY
   const waiting: Array<Element> = []
@@ -467,8 +469,9 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
         break
     }
     if (popover && matches(element, ':popover-open')) attributes['rr_popover_open'] = ''
-    if (scrolled_ever.has(element)) {
+    if (first_seen || scrolled_ever.has(element)) {
       const { scrollLeft, scrollTop } = element
+      if (first_seen && (scrollLeft !== 0 || scrollTop !== 0)) scrolled_ever.add(element)
       // Said here: where it was before it was moved, heard and not yet told, is no longer so.
       scrolls.delete(element)
       if (scrollLeft !== 0) attributes['rr_scrollLeft'] = scrollLeft
@@ -579,7 +582,9 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
       // Gone since, or sent since with what it was moved into.
       if (node === undefined || parent === null || parent_id === undefined || !node.isConnected || ids.get(node) !== undefined || hides(parent)) continue
       room = all ? Number.POSITIVE_INFINITY : SLICE_NODES
+      first_seen = true
       const sent = sent_whole(node, parent, masks(parent))
+      first_seen = false
       if (sent !== null) adds.push(add_of(node, parent, parent_id, sent, NO_ELEMENTS))
     }
     waiting.splice(0, at)
@@ -594,11 +599,12 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
 
   const picture = () => {
     const at = now()
-    // Read once, while nothing is dirty: where each part already scrolled is.
     emit({ type: DOM_EVENT.Meta, data: { href: location.href, width: innerWidth, height: innerHeight }, timestamp: at })
     const initialOffset = { left: scrollX, top: scrollY }
     room = FIRST_NODES
+    first_seen = true
     const node = document_node()
+    first_seen = false
     room = Number.POSITIVE_INFINITY
     pictured = now()
     emit({ type: DOM_EVENT.FullSnapshot, data: { node, initialOffset }, timestamp: pictured })
@@ -1152,8 +1158,6 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
     undo.push(() => target.removeEventListener(type, heard, at_once))
   }
 
-  // Where the page is before the recorder came: asked once, while the browser has it laid out.
-  for (const element of document.querySelectorAll('body *')) if (element.scrollTop !== 0 || element.scrollLeft !== 0) scrolled_ever.add(element)
   picture()
   observer.observe(document, { childList: true, subtree: true, attributes: true, characterData: true })
   hook(HTMLInputElement.prototype, 'value')
