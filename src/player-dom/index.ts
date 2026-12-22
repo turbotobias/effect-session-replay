@@ -1,27 +1,16 @@
 /**
- * The player's model for the DOM format (v0.2.0): a chunk's bytes to its
- * events, the visit's line (its pages and its taps), where a live follow
- * starts, and what was kept back drawn as kept back. Drawing the page is the
- * core's own player from v0.6.0 (`dom_player`, `./play.ts`; rrweb's
- * `Replayer` before), in the product's console, with its own controls: the
- * core gives it the events as it should draw them.
+ * The player's model for the DOM format (v0.2.0): a chunk's bytes to its events, the visit's line
+ * (its pages and its taps), where a live follow starts, and what was kept back drawn as kept back.
+ * Drawing the page is `dom_player` (`./play.ts`), in the product's console, with its own controls.
  *
- * **What was kept back looks kept back** (Keawloon, 2026-12-05: "mask it with
- * something artificially looking so that it is indicative of censoring and
- * not looking like a bug"). A part the recorder left out (`ReplayMask`'s
- * `blocked`, every frame) is a hatched panel that says so, where rrweb would
- * draw an empty box; a masked letter is a black bar, where rrweb wrote a
- * star. Recordings keep their stars: the player draws them as bars, older
- * ones too.
+ * **What was kept back looks kept back.** A part the recorder left out (`ReplayMask`'s `blocked`,
+ * every frame) is a hatched panel that says so, so it reads as censoring and not as a fault; a
+ * masked letter is a black bar. Recordings hold a star for each: the player draws the bars.
  *
- * The events are read as the core reads them (`../domain/dom.ts`), and
- * handed back of the type they came as.
- *
- * Plain functions over the events (R1), and two Effects: unzipping a chunk,
- * and a chunk's events. It never reaches `effect/Schema` (`test/browser.test.ts`:
- * a console's page would load it, 13.8 kB more for the viewer,
- * `scripts/cost.mjs --payload`), so the wire is read by Predicate guards and its
- * shapes are types.
+ * Plain functions over the events, handed back of the type they came as, and two Effects: unzipping
+ * a chunk, and a chunk's events. It never reaches `effect/Schema` (`test/browser.test.ts`: a
+ * console's page would load it, 13.8 kB more for the viewer, `scripts/cost.mjs --payload`), so the
+ * wire is read by Predicate guards (`./wire.ts`) and its shapes are types.
  */
 import * as Arr from 'effect/Array'
 import * as Data from 'effect/Data'
@@ -48,32 +37,30 @@ import {
 
 import { mark_of } from '../story/mark'
 import { story_moments, type TStoryMoment } from '../story/model'
+import { is_fields, objects_of, type TFields, type TWire } from './wire'
 
 export * from '../domain/dom'
 export * from './play'
 export { fitted, is_phone, shell_side } from './shell'
 
-/** A chunk that does not read: not gzip, nor JSON, nor rrweb's events. */
-// effect-allow(no-data-error): Schema.TaggedError would bring effect/Schema into the player (test/browser.test.ts; 13.8 kB to the viewer, scripts/cost.mjs --payload)
+/** A chunk that does not read: not gzip, or no JSON list. */
+// @effect-diagnostics-next-line preferSchemaTaggedError:off Schema would add 13.8 kB to the viewer (scripts/cost.mjs --payload), and the player never reaches it (test/browser.test.ts)
 export class ErrorReplayChunk extends Data.TaggedError('ErrorReplayChunk')<{
   readonly reason: 'unzip' | 'json'
+  /** Which chunk of its visit, when its reader said (`unzipped`, `chunk_events`). */
+  readonly seq: number | undefined
+  /** Its size as it was kept. */
+  readonly bytes: number
+  /** What went wrong with it: never a word of what it holds. */
+  readonly why: string
 }> {}
 
 /* ── The wire, read ──────────────────────────────────────────────────────── */
 
-/** A value of the wire before it is read: rrweb's events say nothing of their data's shape. */
-// effect-allow(no-unknown): the input the censor and the check below read, by Predicate guards: the player never reaches effect/Schema (test/browser.test.ts; 13.8 kB to the viewer)
-type TWire = unknown
-/** An object of the wire (an array is one too), its fields not yet read. */
-type TFields = { readonly [key: string]: TWire }
-
-const is_fields = (value: TWire): value is TFields => Predicate.isObjectOrArray(value)
 /** A serialised node, as far as the panel reads one: an object with a kind. */
 const is_node = (value: TWire): value is TFields => is_fields(value) && Predicate.isNumber(value['type'])
 /** An object's own fields, copied, or none. */
 const record_of = (value: TWire): TFields => (is_fields(value) ? { ...value } : {})
-/** A list of objects from a field, or none. */
-const objects_of = (value: TWire): ReadonlyArray<TFields> => (Arr.isArray(value) ? value.filter(is_fields) : [])
 /** The nodes a serialised node holds, or none. */
 const children_of = (node: TFields): ReadonlyArray<TWire> => {
   const children = node['childNodes']
@@ -88,42 +75,51 @@ const by_time = /* @__PURE__ */ Order.mapInput(Order.Number, (event: TDomEvent) 
 /** Is this gzip, by its first two bytes? */
 const is_gzip = (bytes: Uint8Array): boolean => bytes[0] === 0x1f && bytes[1] === 0x8b
 
+/** Which chunk a span is of, when its reader said. */
+const seq_said = (seq: number | undefined) => (Predicate.isUndefined(seq) ? {} : { 'replay.seq': seq })
+
 /**
  * A chunk's text: its bytes unzipped, as every chunk is kept (the store's
- * `chunk`), or as they are when they were never zipped.
+ * `chunk`), or as they are when they were never zipped. `seq` is its place in
+ * its visit, for its span and its failure to say.
  */
-export const unzipped = /* @__PURE__ */ Effect.fn('replay.dom.unzip')(function* (bytes: ArrayBuffer | Uint8Array) {
+export const unzipped = /* @__PURE__ */ Effect.fn('replay.dom.unzip')(function* (bytes: ArrayBuffer | Uint8Array, seq?: number) {
   const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)
   const gzip = is_gzip(view)
-  yield* Effect.annotateCurrentSpan({ 'replay.bytes': view.byteLength, 'replay.gzip': gzip })
+  yield* Effect.annotateCurrentSpan({ 'replay.bytes': view.byteLength, 'replay.gzip': gzip, ...seq_said(seq) })
   if (!gzip) return new TextDecoder().decode(view)
   // A copy of the view alone: a Node `Buffer`'s own `slice` shares the pool it was cut from.
   const copy = new Uint8Array(view).buffer
   return yield* Effect.tryPromise({
     try: () => new Response(new Blob([copy]).stream().pipeThrough(new DecompressionStream('gzip'))).text(),
-    catch: () => new ErrorReplayChunk({ reason: 'unzip' }),
+    catch: (cause) => new ErrorReplayChunk({ reason: 'unzip', seq, bytes: view.byteLength, why: String(cause) }),
   })
 })
 
-/** A chunk's text as JSON, whatever it holds, or nothing for text that is not JSON. */
-// effect-allow(no-json, no-unknown): Schema.fromJsonString would bring effect/Schema into the player (test/browser.test.ts; 13.8 kB to the viewer); what it reads is decoded at once, by is_dom_event
-const json_of = Option.liftThrowable((text: string): unknown => JSON.parse(text))
+/** The list a chunk's text is, its entries not yet read, or nothing for text that is no JSON list. */
+const list_in = (text: string): Option.Option<ReadonlyArray<TWire>> =>
+  // @effect-diagnostics-next-line globalJson:off Schema.fromJsonString would add 13.8 kB to the viewer (scripts/cost.mjs --payload); each entry is decoded at once, by is_dom_event
+  Option.filter(Option.liftThrowable((): TWire => JSON.parse(text))(), (said) => Arr.isArray(said))
+
+/** The events of a chunk's list, in the order they happened: an entry that is not one is left out. */
+const events_of = (entries: ReadonlyArray<TWire>): ReadonlyArray<TDomEvent> => Arr.sort(Arr.filter(entries, is_dom_event), by_time)
 
 /**
  * A chunk's events from its text, in the order they happened: anything in it
  * that is not one of rrweb's events is left out, never the chunk. Text that is
- * not a JSON array is none.
+ * not a JSON array is none; `chunk_events` fails on it, saying which chunk.
  */
-export const events_in = (text: string): ReadonlyArray<TDomEvent> =>
-  Option.match(json_of(text), {
-    onNone: () => [],
-    onSome: (parsed) => (Arr.isArray(parsed) ? Arr.sort(parsed.filter(is_dom_event), by_time) : []),
-  })
+export const events_in = (text: string): ReadonlyArray<TDomEvent> => Option.match(list_in(text), { onNone: () => [], onSome: events_of })
 
-/** A chunk's events, from its bytes as the store keeps them. */
-export const chunk_events = /* @__PURE__ */ Effect.fn('player-dom.chunk_events')(function* (bytes: ArrayBuffer | Uint8Array) {
-  const events = events_in(yield* unzipped(bytes))
-  yield* Effect.annotateCurrentSpan({ 'replay.events': events.length })
+/** A chunk's events, from its bytes as the store keeps them; `seq` as `unzipped` takes it. */
+export const chunk_events = /* @__PURE__ */ Effect.fn('replay.dom.read')(function* (bytes: ArrayBuffer | Uint8Array, seq?: number) {
+  const text = yield* unzipped(bytes, seq)
+  const entries = yield* Effect.fromOption(
+    list_in(text),
+    () => new ErrorReplayChunk({ reason: 'json', seq, bytes: bytes.byteLength, why: 'no JSON list' }),
+  )
+  const events = events_of(entries)
+  yield* Effect.annotateCurrentSpan({ 'replay.events': events.length, 'replay.dropped': entries.length - events.length, ...seq_said(seq) })
   return events
 })
 
@@ -165,8 +161,8 @@ export type TDomMarks = {
 export const marks_of = (events: ReadonlyArray<TDomEvent>): TDomMarks => {
   const first = events[0]?.timestamp ?? 0
   return {
-    pages: events.filter(is_page).map((event) => ({ at: event.timestamp - first, href: page_href(event) })),
-    taps: events.flatMap((event) =>
+    pages: Arr.map(Arr.filter(events, is_page), (event) => ({ at: event.timestamp - first, href: page_href(event) })),
+    taps: Arr.flatMap(events, (event) =>
       Option.match(tap_of(event), {
         onNone: () => [],
         onSome: ({ x, y }) => [{ at: event.timestamp - first, x, y }],
@@ -183,7 +179,7 @@ export const marks_of = (events: ReadonlyArray<TDomEvent>): TDomMarks => {
 export const story_of_dom = (events: ReadonlyArray<TDomEvent>): ReadonlyArray<TStoryMoment> => {
   const first = events[0]?.timestamp ?? 0
   return story_moments(
-    events.flatMap((event) =>
+    Arr.flatMap(events, (event) =>
       event.type !== DOM_EVENT.Custom || data_field(event, 'tag') !== STORY_TAG
         ? []
         : Option.match(Option.fromNullishOr(mark_of(data_field(event, 'payload'))), {
@@ -197,7 +193,7 @@ export const story_of_dom = (events: ReadonlyArray<TDomEvent>): ReadonlyArray<TS
 /**
  * Where a live follow starts: the reader's latest page, from its Meta event
  * (the one before its full picture) — so a player following a visit as it
- * goes draws the page they are on, not the whole visit. 0 for none.
+ * goes draws the page they are on, not the whole visit. With no picture yet, the first event.
  */
 export const latest_page_from = (events: ReadonlyArray<TDomEvent>): number =>
   Option.match(
@@ -210,7 +206,7 @@ export const latest_page_from = (events: ReadonlyArray<TDomEvent>): number =>
 
 /** How long the visit is so far, first event to last. */
 export const length_of = (events: ReadonlyArray<TDomEvent>): number =>
-  events.length < 2 ? 0 : (events.at(-1)?.timestamp ?? 0) - (events[0]?.timestamp ?? 0)
+  (events.at(-1)?.timestamp ?? 0) - (events[0]?.timestamp ?? 0)
 
 /* ── Kept back, drawn as kept back ───────────────────────────────────────── */
 
@@ -261,7 +257,7 @@ const censored_node = (node: TFields): TFields => {
   return {
     ...node,
     ...(Predicate.isString(value) ? { attributes: { ...attributes, value: barred(value) } } : {}),
-    ...(Arr.isArray(children) ? { childNodes: children.map((child) => (is_fields(child) ? censored_node(child) : child)) } : {}),
+    ...(Arr.isArray(children) ? { childNodes: Arr.map(children, (child) => (is_fields(child) ? censored_node(child) : child)) } : {}),
   }
 }
 
@@ -291,15 +287,15 @@ export const censorer = (): (<E extends TDomEvent>(event: E) => E) => {
       ...event,
       data: {
         ...record_of(event.data),
-        adds: objects_of(data_field(event, 'adds')).map((add) => {
+        adds: Arr.map(objects_of(data_field(event, 'adds')), (add) => {
           const added = add['node']
           return is_node(added) ? { ...add, node: censored_node(added) } : add
         }),
-        texts: objects_of(data_field(event, 'texts')).map((change) => {
+        texts: Arr.map(objects_of(data_field(event, 'texts')), (change) => {
           const value = change['value']
           return Predicate.isString(value) ? { ...change, value: barred(value) } : change
         }),
-        attributes: objects_of(data_field(event, 'attributes')).map((change) => {
+        attributes: Arr.map(objects_of(data_field(event, 'attributes')), (change) => {
           const next = record_of(change['attributes'])
           const value = next['value']
           const named = next['class']
@@ -321,16 +317,7 @@ export const censorer = (): (<E extends TDomEvent>(event: E) => E) => {
       // click, a move in it) names a node the player never built, which rrweb passes over.
       onNone: (): E =>
         data_field(recorded, 'source') === DOM_SOURCE.Mutation
-          ? {
-              ...recorded,
-              data: {
-                ...Object.fromEntries(Object.entries(record_of(recorded.data)).filter(([key]) => key !== 'isAttachIframe')),
-                adds: [],
-                removes: [],
-                texts: [],
-                attributes: [],
-              },
-            }
+          ? { ...recorded, data: { source: DOM_SOURCE.Mutation, adds: [], removes: [], texts: [], attributes: [] } }
           : recorded,
       onSome: (event): E => shown(event),
     })
@@ -355,13 +342,13 @@ const body_of = (node: TWire): Option.Option<TFields> => {
 
 /** Has any full picture in these events a body with something in it? None when there is no picture. */
 const pictured = (events: ReadonlyArray<TDomEvent>): Option.Option<boolean> => {
-  const pictures = events.filter((event) => event.type === DOM_EVENT.FullSnapshot)
+  const pictures = Arr.filter(events, (event) => event.type === DOM_EVENT.FullSnapshot)
   return pictures.length === 0
     ? Option.none()
     : Option.some(
-        pictures.some((event) =>
+        Arr.some(pictures, (event) =>
           Option.exists(body_of(data_field(event, 'node')), (body) =>
-            children_of(body).some((child) => is_fields(child) && child['type'] === DOM_NODE.Element),
+            Arr.some(children_of(body), (child) => is_fields(child) && child['type'] === DOM_NODE.Element),
           ),
         ),
       )

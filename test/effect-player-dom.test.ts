@@ -7,9 +7,12 @@
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import { afterAll, assert, beforeAll, describe, it } from '@effect/vitest'
 import { gzipSync } from 'node:zlib'
+import * as Arr from 'effect/Array'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
+import * as Logger from 'effect/Logger'
 import * as Option from 'effect/Option'
+import * as References from 'effect/References'
 import { TestClock } from 'effect/testing'
 
 import {
@@ -41,7 +44,7 @@ import {
   type TDomEvent,
   type TDomPlayer,
 } from '../src/player-dom'
-import { NO_SHELL, shell_draw, shell_of } from '../src/player-dom/shell'
+import { shell_draw, shell_of } from '../src/player-dom/shell'
 
 beforeAll(() => {
   GlobalRegistrator.register({ url: 'https://sample.test/', width: 390, height: 844, settings: { enableIframePageLoading: true } })
@@ -111,6 +114,16 @@ const VISIT: ReadonlyArray<TDomEvent> = [meta(0), full(1), added(500, 20, 'Later
 const on_test_frames = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   Effect.provideService(effect, DomPlayerFrame, Effect.sleep(Duration.millis(16)))
 
+/** What was logged, each line with its annotations, in place of the console. */
+const logged = () => {
+  const lines = new Array<{ readonly message: unknown; readonly why: unknown; readonly annotations: object }>()
+  const logger = Logger.make(({ fiber, message }) => {
+    const [words, why] = Arr.ensure(message)
+    lines.push({ message: words, why, annotations: fiber.getRef(References.CurrentLogAnnotations) })
+  })
+  return { lines, layer: Logger.layer([logger]) }
+}
+
 /** A box to draw into, gone after the test. */
 const box = () => {
   const root = document.createElement('div')
@@ -123,13 +136,14 @@ const text_of = (player: TDomPlayer): string => player.iframe.contentDocument?.b
 /* ── A chunk ─────────────────────────────────────────────────────────────── */
 
 describe('a chunk', () => {
-  const said = JSON.stringify([{ type: 3, timestamp: T + 2, data: {} }, { nothing: true }, { type: 4, timestamp: T, data: {} }, 'x'])
+  const said = `[{"type":3,"timestamp":${T + 2},"data":{}},{"nothing":true},{"type":4,"timestamp":${T},"data":{}},"x"]`
 
   it.effect('is read as it is, or unzipped', () =>
     Effect.gen(function* () {
-      assert.strictEqual(yield* unzipped(new TextEncoder().encode('plain')), 'plain')
-      assert.strictEqual(yield* unzipped(gzipSync(said)), said)
-      assert.strictEqual(yield* unzipped(new Uint8Array(gzipSync(said)).buffer), said)
+      const plain = yield* unzipped(new TextEncoder().encode('plain'))
+      const from_view = yield* unzipped(gzipSync(said))
+      const from_buffer = yield* unzipped(new Uint8Array(gzipSync(said)).buffer)
+      assert.deepStrictEqual([plain, from_view, from_buffer], ['plain', said, said])
     }),
   )
 
@@ -139,6 +153,22 @@ describe('a chunk', () => {
       assert.instanceOf(failed, ErrorReplayChunk)
       assert.strictEqual(failed._tag, 'ErrorReplayChunk')
       assert.strictEqual(failed.reason, 'unzip')
+      assert.isUndefined(failed.seq)
+    }),
+  )
+
+  it.effect('that does not read says which chunk, how large, and why, and nothing it holds', () =>
+    Effect.gen(function* () {
+      const cut = yield* Effect.flip(chunk_events(gzipSync(said).subarray(0, 20), 7))
+      assert.deepStrictEqual([cut.reason, cut.seq, cut.bytes], ['unzip', 7, 20])
+      assert.isAbove(cut.why.length, 0)
+      // Cut short, and JSON that is no list: never a visit with nothing in it.
+      for (const text of ['[{"type":4,"data":"Somchai"', '{"name":"Somchai"}']) {
+        const failed = yield* Effect.flip(chunk_events(new TextEncoder().encode(text), 8))
+        assert.deepInclude(failed, { reason: 'json', seq: 8, bytes: text.length, why: 'no JSON list' })
+      }
+      const none = yield* chunk_events(new TextEncoder().encode('[]'))
+      assert.deepStrictEqual(none, [])
     }),
   )
 
@@ -146,7 +176,7 @@ describe('a chunk', () => {
     Effect.gen(function* () {
       const events = yield* chunk_events(gzipSync(said))
       assert.deepStrictEqual(
-        events.map((event) => event.timestamp - T),
+        Arr.map(events, (event) => event.timestamp - T),
         [0, 2],
       )
     }),
@@ -158,7 +188,7 @@ describe('a chunk', () => {
     assert.deepStrictEqual(events_in('[{"type":4,"timestamp":1e400}]'), [])
     const same = events_in('[{"type":5,"timestamp":1,"data":"a"},{"type":5,"timestamp":0},{"type":5,"timestamp":1,"data":"b"}]')
     assert.deepStrictEqual(
-      same.map((event) => event.data),
+      Arr.map(same, (event) => event.data),
       [undefined, 'a', 'b'],
     )
   })
@@ -167,7 +197,7 @@ describe('a chunk', () => {
     const page = meta(5)
     const line = visit_events([[page, click(9)], [full(6)], []])
     assert.deepStrictEqual(
-      line.map((event) => event.timestamp - T),
+      Arr.map(line, (event) => event.timestamp - T),
       [5, 6, 9],
     )
     assert.strictEqual(line[0], page)
@@ -215,7 +245,7 @@ describe('the line', () => {
       { type: 5, timestamp: T + 990, data: { tag: 'story', payload: { k: 'rage', at: T - 50, x: 3, y: 4 } } },
     ]
     assert.deepStrictEqual(
-      story_of_dom(story).map(({ at, mark }) => [at, mark.k]),
+      Arr.map(story_of_dom(story), ({ at, mark }) => [at, mark.k]),
       [
         [0, 'rage'],
         [400, 'dead'],
@@ -313,26 +343,26 @@ describe('the phone a visit on a phone is drawn in', () => {
     assert.strictEqual(shell.root.firstElementChild, shell.screen)
     assert.lengthOf(shell.buttons, 5)
     assert.deepStrictEqual(
-      shell.buttons.map((button) => button.side),
+      Arr.map(shell.buttons, (button) => button.side),
       ['left', 'left', 'left', 'right', 'right'],
     )
-    shell_draw(shell, { width: 402, height: 874 })
+    shell_draw(shell, Option.some({ width: 402, height: 874 }))
     assert.strictEqual(shell.root.style.display, 'block')
     assert.strictEqual(shell.root.style.left, `${-14}px`)
     assert.strictEqual(shell.buttons[0]?.knob.style.top, '182px')
-    shell_draw(shell, { width: 1280, height: 800 })
+    shell_draw(shell, Option.some({ width: 1280, height: 800 }))
     assert.strictEqual(shell.root.style.display, 'none')
-    shell_draw(shell, NO_SHELL)
+    shell_draw(shell, Option.none())
     assert.strictEqual(shell.root.style.display, 'none')
   })
 
   it('stands beside the page, and a page is fitted in a box with it', () => {
     assert.isTrue(is_phone({ width: 390, height: 844 }))
-    assert.isFalse(is_phone(NO_SHELL))
+    assert.isFalse(is_phone({ width: 0, height: 0 }))
     assert.strictEqual(shell_side({ width: 402, height: 874 }), 14)
     const fit = fitted({ width: 402, height: 874 }, { width: 430, height: 874 }, true)
     assert.deepStrictEqual(fit, { scale: 1, left: 14, top: 0 })
-    assert.deepStrictEqual(fitted(NO_SHELL, { width: 1, height: 1 }, true), { scale: 1, left: 0, top: 0 })
+    assert.deepStrictEqual(fitted({ width: 0, height: 0 }, { width: 1, height: 1 }, true), { scale: 1, left: 0, top: 0 })
   })
 })
 
@@ -376,7 +406,7 @@ describe('the player', () => {
     assert.isNull(doc?.body.getAttribute('onclick') ?? null)
     assert.include(doc?.querySelector('style[data-rp-player]')?.textContent ?? '', '.mine{color:red}')
     const sheet = [...(doc?.styleSheets ?? [])][0]
-    assert.include([...(sheet?.cssRules ?? [])].map((rule) => rule.cssText).join(' '), '.card.rp-hover')
+    assert.include(Arr.join(Arr.map([...(sheet?.cssRules ?? [])], (rule) => rule.cssText), ' '), '.card.rp-hover')
     assert.strictEqual(Reflect.get(doc?.querySelector('input') ?? {}, 'value'), 'Ada')
     assert.strictEqual(doc?.querySelector('.scroller')?.scrollTop, 40)
     off()
@@ -463,6 +493,101 @@ describe('the player', () => {
       // An event older than what is drawn is drawn at once, in its place.
       player.add(typed(20, 'Cy'))
       assert.deepStrictEqual(cast, [0, 1, 50, 150, 20])
+    }).pipe(on_test_frames, Effect.scoped),
+  )
+
+  it.effect('says once what it could not draw, when and what kind, and draws the rest', () => {
+    const { lines, layer } = logged()
+    return Effect.gen(function* () {
+      const player = yield* start_dom_player([...VISIT, meta(1_200, 400), added(1_300, 40, 'After')], { root: box() })
+      player.on('resize', ({ width }) => {
+        if (width === 400) throw new RangeError('no room')
+      })
+      player.pause(1_300)
+      assert.include(text_of(player), 'After')
+      // Drawn again on the way back to it: said already.
+      player.pause(0)
+      player.pause(1_300)
+      yield* Effect.yieldNow
+      assert.lengthOf(lines, 1)
+      assert.strictEqual(lines[0]?.message, 'player-dom: an event could not be drawn')
+      assert.deepStrictEqual(lines[0]?.annotations, { 'replay.at': 1_200, 'replay.type': 4, 'replay.source': undefined })
+      assert.instanceOf(lines[0]?.why, RangeError)
+    }).pipe(Effect.scoped, Effect.provide(layer))
+  })
+
+  it.effect('says at which event a frame failed', () => {
+    const { lines, layer } = logged()
+    return Effect.gen(function* () {
+      const player = yield* start_dom_player(VISIT, { root: box() })
+      player.on('cast', (event) => {
+        if (event.timestamp === T + 500) throw new RangeError('the console broke')
+      })
+      player.play(0)
+      yield* TestClock.adjust('600 millis')
+      assert.lengthOf(lines, 1)
+      assert.strictEqual(lines[0]?.message, 'player-dom: a frame could not be drawn')
+      assert.deepInclude(lines[0]?.annotations, { 'replay.type': 3, 'replay.source': 0 })
+      assert.instanceOf(lines[0]?.why, RangeError)
+    }).pipe(on_test_frames, Effect.scoped, Effect.provide(layer))
+  })
+
+  it('leaves out a node of a kind it does not know, and draws what is beside it', () => {
+    const change: TDomEvent = {
+      type: 3,
+      timestamp: T + 2,
+      data: {
+        source: 0,
+        adds: [
+          { parentId: 8, nextId: null, node: { type: 2, id: 50, tagName: 'ul', attributes: {}, childNodes: [{ type: 9, id: 51 }, 'x', { type: 3, id: 52, textContent: 'Known' }] } },
+          { parentId: 8, nextId: null, node: { type: 9, id: 53 } },
+        ],
+        removes: [],
+        texts: [],
+        attributes: [],
+      },
+    }
+    const player = dom_player([meta(0), full(1), change], { root: box() })
+    player.pause(2)
+    assert.strictEqual(player.iframe.contentDocument?.querySelector('ul')?.childNodes.length, 1)
+    assert.include(text_of(player), 'Known')
+    player.destroy()
+  })
+
+  it('changes a style by its properties alone, as rrweb wrote it: set, set as important, taken away, the rest kept', () => {
+    const styled = (at: number, style: unknown): TDomEvent => ({
+      type: 3,
+      timestamp: T + at,
+      data: { source: 0, adds: [], removes: [], texts: [], attributes: [{ id: 9, attributes: { style } }] },
+    })
+    const player = dom_player(
+      [meta(0), full(1), styled(2, 'color: red; top: 1px; left: 2px;'), styled(3, { color: 'blue', left: false, width: ['9px', 'important'] })],
+      { root: box() },
+    )
+    player.pause(3)
+    const style = player.iframe.contentDocument?.querySelector('h1')?.style
+    assert.deepStrictEqual(
+      [style?.color, style?.top, style?.left, style?.width, style?.getPropertyPriority('width')],
+      ['blue', '1px', '', '9px', 'important'],
+    )
+    player.destroy()
+  })
+
+  it.effect('built before its visit has an event stands at its start once it has', () =>
+    Effect.gen(function* () {
+      for (const begin of ['play', 'pause'] as const) {
+        const player = yield* start_dom_player([], { root: box() })
+        assert.deepStrictEqual([player.total(), player.time(), player.size()], [0, 0, { width: 0, height: 0 }])
+        player[begin]()
+        yield* TestClock.adjust('100 millis')
+        for (const event of VISIT) player.add(event)
+        assert.deepStrictEqual([player.total(), player.time()], [1_000, 0])
+        player.play()
+        yield* TestClock.adjust('100 millis')
+        assert.strictEqual(player.time(), 101)
+        assert.include(text_of(player), 'Book a table')
+        assert.notInclude(text_of(player), 'Later')
+      }
     }).pipe(on_test_frames, Effect.scoped),
   )
 
