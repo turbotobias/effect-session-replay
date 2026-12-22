@@ -49,6 +49,9 @@ const HEAD_HEADER = 'x-replay-head'
 /** Where the probe's own pages are served, at each product's origin: never a page of the product's. */
 const OWN = '/__replay-probe'
 
+/** How many places on a page the probe taps, looking for one where nothing answers. */
+const SPOTS_MOST = 5
+
 const args = process.argv.slice(2)
 const value_of = (flag) => {
   const at = args.indexOf(flag)
@@ -235,22 +238,43 @@ const probe_one = async (product) => {
   })
   const page = await recording.newPage()
   let tapped = false
+  /** What the page did while it was tapped, at each spot tried. */
+  const answered = []
   try {
     await page.goto(`${probe.origin}${visit_path}`, { waitUntil: 'load', timeout: 30_000 })
     await wait(1_500)
     for (const [x, y] of [[60, 120], [180, 260], [240, 420], [120, 360]]) await page.mouse.move(x, y, { steps: 4 })
-    // A click a person might make on nothing in particular: a heading or a paragraph, never a link or a control.
-    const plain = await page.evaluate(() => {
-      for (const element of document.querySelectorAll('h1, h2, p')) {
-        if (element.closest('a, button, label, input, select, textarea, summary, [role="button"], [onclick]') !== null) continue
+    // Clicks a person might make on nothing in particular: a heading or a paragraph, never a link or a control.
+    const spots = await page.evaluate(() =>
+      [...document.querySelectorAll('h1, h2, p')].flatMap((element) => {
+        if (element.closest('a, button, label, input, select, textarea, summary, [role="button"], [onclick]') !== null) return []
         const box = element.getBoundingClientRect()
-        if (box.width > 20 && box.height > 8 && box.top >= 0 && box.bottom <= innerHeight) return { x: box.left + Math.min(10, box.width / 2), y: box.top + box.height / 2 }
-      }
-      return null
-    })
-    // Three on the same spot within a second: the story's rage (v0.4.0), on something that does nothing.
-    tapped = plain !== null
-    if (plain !== null) for (let tap = 0; tap < 3; tap += 1) await page.mouse.click(plain.x, plain.y, { delay: 40 })
+        if (box.width <= 20 || box.height <= 8 || box.top < 0 || box.bottom > innerHeight) return []
+        const spot = { x: box.left + Math.min(10, box.width / 2), y: box.top + box.height / 2 }
+        return element.contains(document.elementFromPoint(spot.x, spot.y)) ? [spot] : []
+      }),
+    )
+    // Three on the same spot within a second: the story's rage (v0.4.0), on something that does nothing. A page that
+    // changed as it was tapped answered, and is no rage (v0.8.3), so the next spot is tried, further than a burst away.
+    for (const spot of spots.slice(0, SPOTS_MOST)) {
+      await page.evaluate(() => {
+        globalThis.__probe_seen = []
+        globalThis.__probe_watch = new MutationObserver((changes) => {
+          for (const { type, attributeName, target } of changes)
+            globalThis.__probe_seen.push(`${type}${attributeName === null ? '' : ` ${attributeName}`} on <${(target.nodeType === 1 ? target : target.parentElement)?.localName}>`)
+        })
+        globalThis.__probe_watch.observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true })
+      })
+      for (let tap = 0; tap < 3; tap += 1) await page.mouse.click(spot.x, spot.y, { delay: 40 })
+      const changed = await page.evaluate(() => {
+        globalThis.__probe_watch.disconnect()
+        return [...new Set(globalThis.__probe_seen)].slice(0, 3)
+      })
+      tapped = changed.length === 0
+      if (tapped) break
+      answered.push(changed.join(', '))
+      await wait(1_100)
+    }
     // A request to the product's own origin that fails: the probe's own missing page, answered here, never the product.
     await page.evaluate((path) => fetch(path).then(() => undefined, () => undefined), `${OWN}/gone`)
     await page.mouse.wheel(0, 500)
@@ -325,7 +349,8 @@ const probe_one = async (product) => {
     if (!story.some((mark) => mark.k === 'request' && mark.path === `${OWN}/gone` && mark.status === 404))
       problems.push(`its story is missing the failed request (it holds: ${[...kinds].join(', ') || 'nothing'})`)
     if (tapped && !kinds.has('rage')) problems.push(`its story is missing the three taps (it holds: ${[...kinds].join(', ') || 'nothing'})`)
-    if (!tapped) problems.push('the probe found nothing plain to tap, so the story’s taps went unchecked')
+    if (!tapped)
+      problems.push(`the probe found nothing plain to tap, so the story’s taps went unchecked${answered.length === 0 ? '' : ` (the page changed under each: ${answered.join('; ')})`}`)
     const said = (() => {
       try {
         return JSON.parse(sent.filter((chunk) => chunk.id === id).at(-1)?.summary ?? '{}').story

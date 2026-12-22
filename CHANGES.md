@@ -51,6 +51,8 @@ A product must: nothing. A test that reads a chunk's frames itself, and not thro
 product that records marks on a page with no Effect of its own can call the plain `record_marks()` instead, and leave its
 seams out: `ReplayTransport` is `endpoint`, `ReplayPages` is `private` and `here`, `ReplayMarksBlocks` is `block` and `chat`,
 `ReplayMarksTags` is `language` and `wrote`, `ReplayStory` is `cut`.
+Its recorder is then a file of the core's own (`marks-page`), and not of a module of yours: a service worker that keeps an
+app's files by their names leaves that one out (Setyang's did not, and its test said so).
 
 ## v0.11.1 — 2026-12-22 · Type-checks beside Cloudflare's types
 
