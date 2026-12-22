@@ -60,6 +60,7 @@ export const record = (options: TRecordOptions = {}): (() => void) => {
         person: (event) => event.isTrusted,
         sending: (send) => void send().then((sent) => sent.failed && warn('a chunk was not sent', sent)),
         not_captured: (why) => warn('this page is not recorded', why),
+        missed: (cause) => warn('a change was not recorded', cause),
       })
       stop = page.stop
     })

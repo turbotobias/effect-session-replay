@@ -230,6 +230,9 @@ export type TEngineOptions = {
   /** Do this send, and say what came of it: it starts before this returns, and never rejects. */
   readonly sending: (send: () => Promise<TSent>) => void
   readonly not_captured: (why: TNotCaptured) => void
+  /** A change of the page was not recorded: what was thrown. */
+  // effect-allow(no-unknown): as above
+  readonly missed: (cause: unknown) => void
 }
 
 /** A recording: what its page, or a test, can do with it. */
@@ -336,7 +339,8 @@ export const record_dom = (options: TEngineOptions): TEngine => {
     const as_is = Predicate.isString(body)
     if (!as_is) {
       was.visit = { ...was.visit, head: { ...was.visit.head, bytes: was.visit.head.bytes + bytes } }
-      keep(was.visit)
+      // Another visit may have begun while this was gzipped: the tab keeps that one.
+      if (current === null || current === was) keep(was.visit)
     }
     try {
       const { status } = await options.fetch(chunk.url, {
@@ -414,7 +418,7 @@ export const record_dom = (options: TEngineOptions): TEngine => {
         else if (started.events.length >= FLUSH_EVENTS) flush(false)
         else go_soon()
       }
-      started.page = watch({ emit, personal, blocked, now }, later)
+      started.page = watch({ emit, personal, blocked, now, missed: options.missed }, later)
     } catch (cause) {
       current = null
       started.over = true

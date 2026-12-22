@@ -77,10 +77,11 @@ export class ErrorReplayCapture extends Data.TaggedError('ErrorReplayCapture')<{
  * unmasked.
  */
 export const capture = Effect.fnUntraced(function* (options: TCaptureOptions) {
-  const { later } = yield* from_page()
+  const { later, run } = yield* from_page()
+  const missed = (cause: Parameters<NonNullable<TCaptureOptions['missed']>>[0]) => void run(Effect.logWarning('replay: a change was not recorded', cause))
   const { custom, settle } = yield* Effect.acquireRelease(
     Effect.try({
-      try: () => watch(options, later),
+      try: () => watch({ missed, ...options }, later),
       catch: (cause) => new ErrorReplayCapture({ personal: options.personal, blocked: options.blocked, cause }),
     }),
     (page) => Effect.sync(page.stop),

@@ -6,7 +6,7 @@
  * tab kept read as `DomVisit` reads it, and `record_page` until it is interrupted.
  */
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
-import { afterAll, afterEach, assert, beforeAll, describe, it } from '@effect/vitest'
+import { afterAll, afterEach, assert, beforeAll, describe, it, vi } from '@effect/vitest'
 import * as Arr from 'effect/Array'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
@@ -257,6 +257,40 @@ describe('the capture, on Effect’s clock', () => {
       yield* TestClock.adjust(100)
       assert.lengthOf(made.of(DOM_SOURCE.Scroll), 0)
     }).pipe(Effect.scoped),
+  )
+
+  it.effect('lets a page’s own call through, whatever the recorder makes of it', () =>
+    Effect.gen(function* () {
+      document.body.innerHTML = '<style>p { color: red; }</style><p>x</p>'
+      const style = document.querySelector('style')
+      const sheet = style?.sheet ?? assert.fail('no sheet')
+      const { prototype } = CSSStyleSheet
+      Object.defineProperty(prototype, 'insertRule', { value: Reflect.get(prototype, 'insertRule'), configurable: true, writable: true })
+      Object.defineProperty(sheet, 'ownerNode', { value: style })
+      const missed: Array<unknown> = []
+      yield* capture({ ...options(() => {}), missed: (cause) => void missed.push(cause) })
+      const paragraph = document.querySelector('p') ?? assert.fail('no paragraph')
+      paragraph.setAttribute('class', 'a')
+      // What changed is read before the rule goes in: this one cannot be.
+      Object.defineProperty(paragraph, 'getAttribute', { value: () => assert.fail('not to be read'), configurable: true })
+      assert.strictEqual(sheet.insertRule('h1 { color: blue; }', 1), 1)
+      assert.lengthOf(sheet.cssRules, 2)
+      assert.include(String(missed[0]), 'not to be read', 'said, and not thrown')
+      Reflect.deleteProperty(paragraph, 'getAttribute')
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('leaves nothing of itself on a page it could not watch', () =>
+    Effect.gen(function* () {
+      document.body.innerHTML = '<input>'
+      const own = () => Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')
+      const was = own()
+      const refused = vi.spyOn(window, 'addEventListener').mockImplementation(() => assert.fail('no listener here'))
+      const error = yield* capture(options(() => {})).pipe(Effect.scoped, Effect.flip)
+      refused.mockRestore()
+      assert.instanceOf(error, ErrorReplayCapture)
+      assert.deepStrictEqual(own(), was)
+    }),
   )
 
   it.effect('says each press as the wire names it, a finger’s apart from a mouse’s', () =>
@@ -616,6 +650,42 @@ describe('the DOM recorder, on Effect’s clock', () => {
       assert.isTrue(Option.isNone(recording.visit()))
       assert.lengthOf(sent, 2)
     }),
+  )
+
+  it.effect('keeps the visit that began while the last one’s chunk was gzipped', () =>
+    Effect.gen(function* () {
+      document.body.innerHTML = `<p>${'The menu. '.repeat(500)}</p>`
+      const shared = { id: ID, changed: () => {} }
+      const sent: Array<string> = []
+      yield* start_dom_recording({
+        person: () => true,
+        now: () => 2_000,
+        fetch: (url) => {
+          sent.push(url)
+          return Promise.resolve(new Response(null, { status: 204 }))
+        },
+      }).pipe(
+        Effect.provide([
+          sample_seams(),
+          Layer.succeed(ReplayMask, SAMPLE_MASK),
+          Layer.succeed(ReplayShare, {
+            now: () => ({ _tag: 'Shared', id: shared.id, started: 1_000 }),
+            heard: (then) => {
+              shared.changed = then
+              return () => {}
+            },
+          }),
+        ]),
+      )
+      window.dispatchEvent(new Event('keydown'))
+      const next = 'd'.repeat(32)
+      shared.id = next
+      shared.changed()
+      yield* until_sent(sent, 1)
+      assert.include(sent[0], ID)
+      const kept_now = visit_kept(sessionStorage.getItem(DOM_VISIT_KEY))
+      assert.strictEqual(Option.map(kept_now, ({ id }) => id).pipe(Option.getOrUndefined), next)
+    }).pipe(Effect.scoped),
   )
 
   it.effect('says which chunk the Worker refused, and what it answered', () =>

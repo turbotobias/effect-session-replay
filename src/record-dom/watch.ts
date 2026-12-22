@@ -40,6 +40,9 @@ export type TCaptureOptions = {
   readonly blocked: string
   /** The clock. */
   readonly now: () => number
+  /** A change of the page that could not be read, with what was thrown: the page goes on, and so does the recording. */
+  // effect-allow(no-unknown): whatever the browser threw, carried to the log and never read
+  readonly missed?: (cause: unknown) => void
 }
 
 /** What a custom event carries: a mark of the visit's story, or the page alive (`DomCustom`). */
@@ -228,8 +231,17 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
   for (const selector of [personal, blocked]) document.createDocumentFragment().querySelector(selector)
 
   let stopped = false
-  /** What puts each hook and listener back, last first. */
+  /** What puts each hook and listener back. */
   const undo: Array<() => void> = []
+
+  /** The recorder's own work inside a call of the page's: a throw of it is said, and never reaches the page. */
+  const quietly = (work: () => void) => {
+    try {
+      work()
+    } catch (cause) {
+      options.missed?.(cause)
+    }
+  }
 
   /* ── What is sent, in order ────────────────────────────────────────────── */
 
@@ -803,7 +815,7 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
     pictured = null
     incremental({ source: DOM_SOURCE.Mutation, removes, adds, texts: text_changes, attributes: attribute_changes })
   }
-  const observer = new MutationObserver(changed)
+  const observer = new MutationObserver((records) => quietly(() => changed(records)))
   /** What changed before now, told first. */
   const caught_up = () => {
     const records = observer.takeRecords()
@@ -854,10 +866,7 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
 
   /* ── A stylesheet changed by script, or loaded late ────────────────────── */
 
-  /**
-   * A method of the page's own, wrapped to `say` what it did once it did it, and put back as it was on
-   * stop. A throw in `say` is the recorder's: the page's call went through.
-   */
+  /** A method of the page's own, wrapped to `say` what it did once it did it, and put back as it was on stop. */
   const hook_method = <T extends object, K extends keyof T & string>(proto: T, name: K, wrapped: (own: T[K]) => T[K]) => {
     const own = Object.getOwnPropertyDescriptor(proto, name)
     if (own === undefined || !(own.value instanceof Function)) return
@@ -870,13 +879,9 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
     before?: (self: T) => void,
   ) =>
     function (this: T, ...args: A): R {
-      if (before !== undefined && !stopped) before(this)
+      if (before !== undefined && !stopped) quietly(() => before(this))
       const result = own.apply(this, args)
-      try {
-        say(this, args, result)
-      } catch {
-        // The recorder's own: the page's call went through.
-      }
+      quietly(() => say(this, args, result))
       return result
     }
   /** A getter of the page's own, wrapped the same: `say` runs as the page asks. */
@@ -1158,29 +1163,44 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
     undo.push(() => target.removeEventListener(type, heard, at_once))
   }
 
-  picture()
-  observer.observe(document, { childList: true, subtree: true, attributes: true, characterData: true })
-  hook(HTMLInputElement.prototype, 'value')
-  hook(HTMLInputElement.prototype, 'checked')
-  hook(HTMLTextAreaElement.prototype, 'value')
-  hook(HTMLSelectElement.prototype, 'value')
-  hook(HTMLSelectElement.prototype, 'selectedIndex')
-  hook(HTMLOptionElement.prototype, 'selected')
-  hook_sheets()
-  for (const [name, type, touch] of PRESSES) listen(document, name, (event) => pressed(event, type, touch))
-  listen(document, 'pointermove', on_pointer_move)
-  listen(document, 'touchmove', on_touch_move)
-  listen(document, 'input', on_input)
-  listen(document, 'change', on_input)
-  listen(document, 'scroll', on_scroll)
-  listen(document, 'toggle', on_toggle)
-  listen(document, 'load', on_load)
-  listen(window, 'resize', on_resize)
+  /** Everything put on the page, taken off. */
+  const off = () => {
+    stopped = true
+    observer.disconnect()
+    panel_sizes?.disconnect()
+    for (const put_back of undo) put_back()
+    waiting.length = 0
+  }
+  let watching = false
+  try {
+    picture()
+    observer.observe(document, { childList: true, subtree: true, attributes: true, characterData: true })
+    hook(HTMLInputElement.prototype, 'value')
+    hook(HTMLInputElement.prototype, 'checked')
+    hook(HTMLTextAreaElement.prototype, 'value')
+    hook(HTMLSelectElement.prototype, 'value')
+    hook(HTMLSelectElement.prototype, 'selectedIndex')
+    hook(HTMLOptionElement.prototype, 'selected')
+    hook_sheets()
+    for (const [name, type, touch] of PRESSES) listen(document, name, (event) => pressed(event, type, touch))
+    listen(document, 'pointermove', on_pointer_move)
+    listen(document, 'touchmove', on_touch_move)
+    listen(document, 'input', on_input)
+    listen(document, 'change', on_input)
+    listen(document, 'scroll', on_scroll)
+    listen(document, 'toggle', on_toggle)
+    listen(document, 'load', on_load)
+    listen(window, 'resize', on_resize)
+    watching = true
+  } finally {
+    // A page that lets none of its own methods be wrapped, say: it keeps none that were.
+    if (!watching) off()
+  }
 
   const settle = (all: boolean) => {
     if (stopped) return
-    caught_up()
-    if (all && waiting.length > 0) slice(true)
+    quietly(caught_up)
+    if (all && waiting.length > 0) quietly(() => slice(true))
     send_moves()
     rules_said()
   }
@@ -1189,10 +1209,7 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
     stop: () => {
       if (stopped) return
       settle(true)
-      stopped = true
-      observer.disconnect()
-      for (const put_back of undo) put_back()
-      waiting.length = 0
+      off()
     },
     custom: (tag, payload) => {
       if (!stopped) emit({ type: DOM_EVENT.Custom, data: { tag, payload }, timestamp: now() })

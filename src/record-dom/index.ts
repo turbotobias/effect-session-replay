@@ -167,6 +167,7 @@ export const start_dom_recording = /* @__PURE__ */ Effect.fn('replay.dom.start')
         person: options.person ?? ((event) => event.isTrusted),
         sending: (send) => void run(sending(send)),
         not_captured: (why) => void run(Effect.logWarning('replay: this page is not recorded', new ErrorReplayCapture(why))),
+        missed: (cause) => void run(Effect.logWarning('replay: a change was not recorded', cause)),
       }),
     ),
     // What is unsent goes, and nothing begins after.
