@@ -5,9 +5,14 @@
  * is the decision of record in the product the core came from.)
  */
 import { assert, describe, it } from '@effect/vitest'
+import * as Arr from 'effect/Array'
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
+import * as Record from 'effect/Record'
 import * as Schema from 'effect/Schema'
+import * as Str from 'effect/String'
+
+import { found_json } from '../src/conformance'
 
 import {
   AD_CLICKS,
@@ -65,7 +70,7 @@ describe('a replay’s name and keys', () => {
   it('sorts newest first by the bucket’s own order, and carries its id', () => {
     const older = replay_name(T0, ID)
     const newer = replay_name(T0 + 1, OTHER)
-    assert.isBelow(newer.localeCompare(older), 0)
+    assert.isBelow(Str.localeCompare(older)(newer), 0)
     assert.strictEqual(id_of_name(older), ID)
     assert.isNull(id_of_name(`x-${ID}`))
     assert.isNull(id_of_name(older.replace(ID, 'z'.repeat(32))))
@@ -201,7 +206,7 @@ describe('who the visitor is, read as a visit starts (D433)', () => {
     assert.notProperty(Option.getOrThrow(decode(none)), 'utm')
     // A head that fits keeps every tag it had.
     const light = head({ utm: { source: 'facebook', content: 'hero' } })
-    assert.strictEqual(head_header(light), JSON.stringify(light))
+    assert.strictEqual(head_header(light), found_json(light))
   })
 })
 
@@ -319,7 +324,7 @@ describe('more of the browser, and the ad click’s name, read as a visit starts
       ad: 'msclkid',
     })
     assert.deepStrictEqual(Option.getOrThrow(decode(head_header(full))), full)
-    assert.deepStrictEqual(Option.getOrThrow(decode(JSON.stringify(head()))), head())
+    assert.deepStrictEqual(Option.getOrThrow(decode(found_json(head()))), head())
   })
 
   it('lets the browser’s details go before the campaign tags, when the head is too heavy', () => {
@@ -342,7 +347,7 @@ describe('more of the browser, and the ad click’s name, read as a visit starts
       ad: 'gclid',
     })
     // Written in ASCII, every Thai letter is six characters: over the line, but not by much.
-    assert.isAbove(JSON.stringify(heavy).replace(/[^ -~]/g, '\\u0e17').length, MAX_HEAD_CHARS)
+    assert.isAbove(found_json(heavy).replace(/[^ -~]/g, '\\u0e17').length, MAX_HEAD_CHARS)
     const slim = head_header(heavy)
     assert.isAtMost(slim.length, MAX_HEAD_CHARS)
     const kept = Option.getOrThrow(decode(slim))
@@ -382,7 +387,7 @@ describe('the bucket', () => {
 
       const listed = yield* replays.list(null)
       assert.deepStrictEqual(
-        listed.replays.map((each) => each.name),
+        Arr.map(listed.replays, (each) => each.name),
         [newer, older],
       )
       // The head is written over: the last chunk's word is the one kept.
@@ -396,7 +401,7 @@ describe('the bucket', () => {
 
       yield* replays.forget(older)
       assert.deepStrictEqual(
-        Object.keys(bucket.objects).filter((key) => key.includes(ID)),
+        Arr.filter(Record.keys(bucket.objects), (key) => key.includes(ID)),
         [],
       )
       const gone = yield* Effect.flip(replays.open(older))
@@ -421,16 +426,19 @@ describe('retention', () => {
         body: new Uint8Array([9]).buffer,
         head: row({ started: T0 + 5_000, last: T0 + 90_000 }),
       })
-      assert.strictEqual(yield* replays.sweep(T0 + 60_000), 1)
+      const swept = yield* replays.sweep(T0 + 60_000)
+      assert.strictEqual(swept, 1)
       assert.deepStrictEqual(
-        Object.keys(bucket.objects).filter((key) => key.includes(ID)),
+        Arr.filter(Record.keys(bucket.objects), (key) => key.includes(ID)),
         [],
       )
+      const listed = yield* replays.list(null)
       assert.deepStrictEqual(
-        (yield* replays.list(null)).replays.map((each) => each.name),
+        Arr.map(listed.replays, (each) => each.name),
         [kept],
       )
-      assert.strictEqual(yield* replays.sweep(T0 + 60_000), 0, 'nothing twice')
+      const again = yield* replays.sweep(T0 + 60_000)
+      assert.strictEqual(again, 0, 'nothing twice')
     }).pipe(Effect.provide(Replays.layerFrom(bucket)))
   })
 })

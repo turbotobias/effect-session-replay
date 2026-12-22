@@ -5,9 +5,14 @@
  * wire or the stored log, never a refactor's.
  */
 import { assert, describe, it } from '@effect/vitest'
+import * as Arr from 'effect/Array'
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
+import * as Record from 'effect/Record'
 import * as Schema from 'effect/Schema'
+import * as Str from 'effect/String'
+
+import { found_json } from '../src/conformance'
 
 import {
   ALIVE_TAG,
@@ -23,7 +28,7 @@ import {
 } from '../src/domain/dom'
 import { PLAYER_NAME, REPLAY_PROBLEMS, page_problem, type TDrawnDocument } from '../src/domain/drawn'
 import { LogChunk, LogChunkJson, STAND_IN, filled, log_chunk_of, stand_ins, type TLogChunk } from '../src/domain/log'
-import { contacts_masked, masked_text, stars } from '../src/domain/mask'
+import { EMAIL, contacts_masked, masked_text, stars } from '../src/domain/mask'
 import {
   LOG_FORMAT,
   MAX_HEAD_CHARS,
@@ -440,10 +445,10 @@ const EXPORTS: Readonly<Record<string, ReadonlyArray<string>>> = {
 
 /** The pinned rows, each as v0.8.4 answered: the same value, its keys in the same order (a head's JSON is the wire). */
 const each = <I, O>(rows: ReadonlyArray<readonly [I, O]>, of: (input: I) => O) =>
-  rows.forEach(([input, expected]) => {
+  Arr.forEach(rows, ([input, expected]) => {
     const said = of(input)
-    assert.deepStrictEqual(said, expected, JSON.stringify(input))
-    assert.strictEqual(JSON.stringify(said), JSON.stringify(expected))
+    assert.deepStrictEqual(said, expected, found_json(input))
+    assert.strictEqual(found_json(said), found_json(expected))
   })
 
 describe('pinned: the Schemas say what the hand parsing said', () => {
@@ -473,7 +478,7 @@ describe('pinned: the Schemas say what the hand parsing said', () => {
     ))
   it('a drawn page’s problem (page_problem)', () => each(PAGE_PROBLEM, ([doc, status]) => page_problem(doc, status)))
   it('a value’s size past a budget (size_past)', () => each(SIZE_PAST, ([value, most]) => size_past(value, most)))
-  it('what each entry exports, by name and kind', () =>
+  it.effect('what each entry exports, by name and kind', () =>
     Effect.gen(function* () {
       const entries = {
         domain,
@@ -481,22 +486,25 @@ describe('pinned: the Schemas say what the hand parsing said', () => {
         conformance_marks: yield* Effect.promise(() => import('../src/conformance-marks')),
         untouched: yield* Effect.promise(() => import('../src/conformance/untouched')),
       }
-      Object.entries(EXPORTS).forEach(([entry, names]) =>
-        names.forEach((named) => {
-          const [name = '', kind] = named.split(':')
+      Arr.forEach(Record.toEntries(EXPORTS), ([entry, names]) =>
+        Arr.forEach(names, (named) => {
+          const [name = '', kind] = Str.split(named, ':')
           assert.strictEqual(typeof Reflect.get(entries[entry as keyof typeof entries], name), kind, `${entry}: ${name}`)
         }),
       )
-    }).pipe(Effect.runPromise))
+    }),
+  )
 })
 
 /* ── Property: the Schemas and the guest’s checks agree ──────────────────── */
 
 const ID = '0b9e1f2a3c4d4e5f8a6b7c8d9e0f1a2b'
 
-/** An event as anything might send it: a kind and a moment of any of the kinds JSON has. */
+/** An event as anything might send it: a kind and a moment of any of the kinds JSON has, or no number at all. */
 const AnyEvent = Schema.Struct({
+  // @effect-diagnostics-next-line schemaNumber:off NaN and Infinity are what the property must see turned away
   type: Schema.Union([Schema.Number, Schema.String, Schema.Null, Schema.Boolean]),
+  // @effect-diagnostics-next-line schemaNumber:off as above
   timestamp: Schema.Union([Schema.Number, Schema.String, Schema.Null]),
   data: Schema.optionalKey(Schema.Unknown),
 })
@@ -526,8 +534,9 @@ describe('the Schemas and what a guest’s tab checks by hand agree', () => {
     Effect.gen(function* () {
       const events: ReadonlyArray<TDomEvent> = [{ type: 4, timestamp: 1, data: { href: 'https://example.com/', width: 390, height: 844 } }]
       const json = yield* Schema.encodeEffect(DomEventsJson)(events)
-      assert.strictEqual(json, JSON.stringify(events))
-      assert.deepStrictEqual(yield* Schema.decodeUnknownEffect(DomEventsJson)(json), events)
+      assert.strictEqual(json, '[{"type":4,"timestamp":1,"data":{"href":"https://example.com/","width":390,"height":844}}]')
+      const back = yield* Schema.decodeEffect(DomEventsJson)(json)
+      assert.deepStrictEqual(back, events)
     }),
   )
   it.prop('a head with what visitor_of keeps always decodes at the Worker', [BrowserSaid], ([said]) => {
@@ -535,7 +544,7 @@ describe('the Schemas and what a guest’s tab checks by hand agree', () => {
   })
   it.prop('tags_of keeps only what Tags decodes, at most TAGS_MOST', [TagsSaid], ([said]) => {
     const tags = tags_of(said)
-    assert.isTrue(tags === undefined || (Schema.is(Tags)(tags) && Object.keys(tags).length <= TAGS_MOST))
+    assert.isTrue(tags === undefined || (Schema.is(Tags)(tags) && Record.keys(tags).length <= TAGS_MOST))
   })
   it.prop(
     'a chunk’s key gives back its number, branded',
@@ -561,8 +570,8 @@ describe('the Schemas and what a guest’s tab checks by hand agree', () => {
   it.prop('marked says every mark, and only when there is one', [TrimMarks], ([marks]) => {
     const frame = { _tag: 'Update', props: { a: 1 }, source: { _tag: 'Mount', args: [1] } }
     const out = marked(frame, marks)
-    assert.strictEqual(any_marks(marks), Object.keys(marks).length > 0)
-    ;(['props', 'model', 'message', 'queries', 'result', 'args'] as const).forEach((field) =>
+    assert.strictEqual(any_marks(marks), Reflect.ownKeys(marks).length > 0)
+    Arr.forEach(['props', 'model', 'message', 'queries', 'result', 'args'] as const, (field) =>
       assert.deepStrictEqual(Reflect.get(out, field), marks[field] ?? Reflect.get(frame, field)),
     )
     assert.deepStrictEqual(out.source.args, marks.source_args ?? [1])
@@ -582,11 +591,11 @@ describe('shape', () => {
     assert.strictEqual(chunk_key(ID, 7), `chunks/${ID}/00007`)
   })
   it('browser_of and os_of name only what BROWSERS and SYSTEMS list', () => {
-    BROWSER_OF.forEach(([agent]) => assert.include(BROWSERS, browser_of(agent)))
-    OS_OF.forEach(([agent]) => assert.include(SYSTEMS, os_of(agent)))
+    Arr.forEach(BROWSER_OF, ([agent]) => assert.include(BROWSERS, browser_of(agent)))
+    Arr.forEach(OS_OF, ([agent]) => assert.include(SYSTEMS, os_of(agent)))
   })
   it('robot_network is the list it says', () => {
-    ROBOT_NETWORKS.forEach((asn) => assert.isTrue(robot_network(asn)))
+    Arr.forEach(ROBOT_NETWORKS, (asn) => assert.isTrue(robot_network(asn)))
     assert.isFalse(robot_network(13335))
   })
   it('the DOM and drawn Schemas decode what the recorder and the players send', () => {
@@ -640,14 +649,14 @@ describe('plain', () => {
     const heavy = head({
       language: 'th',
       languages: ['th'],
-      tags: Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`k${i}`, 'ก'.repeat(120)])),
+      tags: Record.fromEntries(Arr.makeBy(8, (i) => [`k${i}`, 'ก'.repeat(120)] as const)),
     })
     const text = head_header(heavy)
     assert.isTrue(text.length <= MAX_HEAD_CHARS)
     assert.match(text, /^[\x20-\x7e]*$/)
-    const back = Schema.decodeUnknownSync(Schema.fromJsonString(ReplayHead))(text)
+    const back = Option.getOrThrow(Schema.decodeOption(Schema.fromJsonString(ReplayHead))(text))
     assert.isUndefined(back.languages)
-    assert.strictEqual(head_header(head()), JSON.stringify(head()))
+    assert.strictEqual(head_header(head()), found_json(head()))
   })
   it('tags_of: none for nothing said', () => assert.isUndefined(tags_of({ '': 'x', 'a b': 'y' })))
   it('the formats a head says', () => assert.strictEqual(LOG_FORMAT, 'eui-log'))
@@ -682,6 +691,27 @@ describe('dom', () => {
     assert.isUndefined(parts.kept(into))
     assert.isTrue(parts.panel(3) === false && is_left_out({ attributes: { rr_height: '' } }))
   })
+  it('left_out: a page that leaves nothing out passes whole, and a change is cut only of what is inside', () => {
+    const parts = left_out()
+    const change = (data: object) => event({ source: DOM_SOURCE.Mutation, adds: [], removes: [], texts: [], attributes: [], ...data })
+    const text = change({ texts: [{ id: 3, value: 'x' }] })
+    assert.strictEqual(parts.kept(text), text, 'the same event, before anything is left out')
+    const panel = { type: 2, id: 2, tagName: 'div', attributes: { rr_height: '9px' }, childNodes: [] }
+    const added = change({ adds: [{ parentId: 1, nextId: null, node: panel }] })
+    assert.strictEqual(parts.kept(added), added, 'a panel is sent')
+    assert.isTrue(parts.panel(2))
+    const inside = { parentId: 2, nextId: null, node: { type: 2, id: 3, tagName: 'p', attributes: {}, childNodes: [{ type: 3, id: 4, textContent: 'secret' }] } }
+    assert.isUndefined(parts.kept(change({ adds: [inside] })))
+    const mixed = parts.kept(change({ texts: [{ id: 4, value: 'secret' }, { id: 9, value: 'open' }] }))
+    assert.deepStrictEqual(mixed, change({ texts: [{ id: 9, value: 'open' }] }))
+    const moved = parts.kept(event({ source: DOM_SOURCE.MouseMove, positions: [{ id: 3, x: 1, y: 1 }, { id: 9, x: 2, y: 2 }] }))
+    assert.deepStrictEqual(moved, event({ source: DOM_SOURCE.MouseMove, positions: [{ id: 9, x: 2, y: 2 }] }))
+    assert.isUndefined(parts.kept(event({ source: DOM_SOURCE.Scroll, id: 4, x: 0, y: 5 })))
+    const again: TDomEvent = { type: DOM_EVENT.FullSnapshot, timestamp: 2, data: { node: { type: 0, id: 1, childNodes: [] } } }
+    parts.kept(again)
+    assert.isFalse(parts.panel(2), 'a new picture starts again')
+    assert.strictEqual(parts.kept(text), text)
+  })
   it('the tags the recorder sets', () => assert.notStrictEqual(ALIVE_TAG, ''))
 })
 
@@ -699,7 +729,8 @@ describe('log', () => {
   it.effect('a chunk’s JSON decodes as LogChunkJson', () =>
     Effect.gen(function* () {
       const chunk: TLogChunk = { format: LOG_FORMAT, wire: 1, build: 'b', frames: [], side: [{ _tag: 'Page', at: 1, path: '/' }] }
-      assert.deepStrictEqual(yield* Schema.decodeUnknownEffect(LogChunkJson)(JSON.stringify(chunk)), chunk)
+      const read = yield* Schema.decodeEffect(LogChunkJson)(found_json(chunk))
+      assert.deepStrictEqual(read, chunk)
     }),
   )
 })
@@ -722,7 +753,7 @@ describe('trim', () => {
     assert.deepStrictEqual(trimmed(held, { _tag: 'Update', instance: 1, props: { a: 1 } })[1], {}, 'equal is not the same')
     const [out, marks] = trimmed(held, { _tag: 'Log', message: 'x'.repeat(100) }, 10)
     assert.isUndefined(out.message)
-    assert.deepStrictEqual(Object.keys(marks), ['message'])
+    assert.deepStrictEqual(Reflect.ownKeys(marks), ['message'])
     trimmed(held, { _tag: 'Unmounted', instance: 1 })
     assert.deepStrictEqual(held, held_none())
   })
@@ -733,6 +764,18 @@ describe('mask and story', () => {
     assert.strictEqual(stars('ab c'), '** *')
     assert.strictEqual(contacts_masked('mail a.b@c.no now'), `mail ${stars('a.b@c.no')} now`)
     assert.strictEqual(contacts_masked('plain words'), 'plain words')
+  })
+  it.prop(
+    'contacts_masked masks the emails EMAIL finds, and nothing else, in any text',
+    [Schema.Array(Schema.Literals(['a', 'ก', '@', '.', ' ', '<', ')', '\n', '1', 'x@y.no', '😀']))],
+    ([parts]) => {
+      const text = Arr.join(parts, '')
+      assert.strictEqual(contacts_masked(text), text.replace(EMAIL, stars))
+    },
+  )
+  it('contacts_masked reads a long text without a space once, not once a letter', { timeout: 2_000 }, () => {
+    const thai = 'ก'.repeat(100_000)
+    assert.strictEqual(contacts_masked(`${thai} a@b.no`), `${thai} ${stars('a@b.no')}`)
   })
   it('masked_text masks every letter inside a personal element', () => {
     const inside = { closest: (selectors: string) => (selectors === '.personal' ? {} : null) }

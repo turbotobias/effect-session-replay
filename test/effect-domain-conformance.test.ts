@@ -4,13 +4,13 @@
  * walk of a product's files, as before.
  */
 import { assert, describe, it } from '@effect/vitest'
+import * as Arr from 'effect/Array'
 import * as Effect from 'effect/Effect'
-import * as Exit from 'effect/Exit'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 
 import {
   CONFORMANCE_ID,
@@ -25,6 +25,7 @@ import {
   says_every,
 } from '../src/conformance'
 import { MARKS_CONFORMANCE_ID, conformance_marks } from '../src/conformance-marks'
+import { check } from '../src/conformance/check'
 import {
   ErrorUntouched,
   MANIFEST,
@@ -37,6 +38,7 @@ import {
   untouched,
   untouched_problems,
 } from '../src/conformance/untouched'
+import { WORDS_EN } from '../src/seams'
 import { SAMPLE_MARKS_PRODUCT, SAMPLE_PRODUCT } from '../src/testing'
 
 const write = (path: string, text: string) => {
@@ -56,19 +58,23 @@ describe('a check’s parts', () => {
 
   it('found_json writes what a check found as JSON.stringify did', () => {
     const found = { plan: 'pro', n: [1, 'x', null], deep: { a: true } }
-    assert.strictEqual(found_json(found), JSON.stringify(found))
+    assert.strictEqual(found_json(found), '{"plan":"pro","n":[1,"x",null],"deep":{"a":true}}')
     assert.strictEqual(found_json({}), '{}')
   })
 
   it.effect('body_as: the body decoded, none for one that is not JSON or not the shape', () =>
     Effect.gen(function* () {
-      assert.deepStrictEqual(yield* body_as(HealthCount)(new Response('{"undrawn":0}')), Option.some({ undrawn: 0 }))
-      assert.isTrue(Option.isNone(yield* body_as(HealthCount)(new Response('not json'))))
-      assert.isTrue(Option.isNone(yield* body_as(HealthCount)(new Response('{"undrawn":"0"}'))))
+      const counted = yield* body_as(HealthCount)(new Response('{"undrawn":0}'))
+      assert.deepStrictEqual(counted, Option.some({ undrawn: 0 }))
+      const not_json = yield* body_as(HealthCount)(new Response('not json'))
+      assert.isTrue(Option.isNone(not_json))
+      const not_a_count = yield* body_as(HealthCount)(new Response('{"undrawn":"0"}'))
+      assert.isTrue(Option.isNone(not_a_count))
       const bytes = new Uint8Array([0x1f, 0x8b, 0, 255])
-      const chunks = yield* body_as(ProbeChunks)(new Response(JSON.stringify({ chunks: [btoa(String.fromCharCode(...bytes))] })))
-      assert.deepStrictEqual(Option.map(chunks, (taken) => taken.chunks.map((chunk) => [...chunk])), Option.some([[...bytes]]))
-      assert.isTrue(Option.isNone(yield* body_as(ProbeChunks)(new Response('{"chunks":["%%%"]}'))), 'not base64')
+      const chunks = yield* body_as(ProbeChunks)(new Response('{"chunks":["H4sA/w=="]}'))
+      assert.deepStrictEqual(Option.map(chunks, (taken) => Arr.map(taken.chunks, (chunk) => [...chunk])), Option.some([[...bytes]]))
+      const not_base64 = yield* body_as(ProbeChunks)(new Response('{"chunks":["%%%"]}'))
+      assert.isTrue(Option.isNone(not_base64), 'not base64')
     }),
   )
 
@@ -78,7 +84,7 @@ describe('a check’s parts', () => {
       { name: 'b', ok: false },
       { name: 'c', ok: false, detail: 'answered 500' },
     ]
-    assert.isTrue(checks.every(Schema.is(Check)))
+    assert.isTrue(Arr.every(checks, (check) => Schema.is(Check)(check)))
     assert.deepStrictEqual(failures(checks), ['b', 'c — answered 500'])
   })
 
@@ -90,8 +96,80 @@ describe('a check’s parts', () => {
 
   it.effect('both suites pass against the sample products', () =>
     Effect.gen(function* () {
-      assert.deepStrictEqual(failures(yield* conformance(SAMPLE_PRODUCT)), [])
-      assert.deepStrictEqual(failures(yield* conformance_marks(SAMPLE_MARKS_PRODUCT)), [])
+      const log = yield* conformance(SAMPLE_PRODUCT)
+      assert.deepStrictEqual(failures(log), [])
+      const marks = yield* conformance_marks(SAMPLE_MARKS_PRODUCT)
+      assert.deepStrictEqual(failures(marks), [])
+    }),
+  )
+})
+
+describe('a check that fails says what it asked, what it expected and what came back', () => {
+  const failed = (lines: ReadonlyArray<string>, name: string) =>
+    Option.getOrThrow(Arr.findFirst(lines, (line) => line.startsWith(name)))
+
+  it('check: what is named must be equal; the rest is there to be read', () => {
+    assert.deepStrictEqual(check('a', 'b', { n: [1], o: { x: 1 } }, { n: [1], o: { x: 1 }, more: 2 }), { name: 'a', ok: true })
+    assert.deepStrictEqual(check('a', 'the store', { kept: 0 }, { kept: 2, status: 204 }), {
+      name: 'a',
+      ok: false,
+      detail: 'asked the store; expected {"kept":0}; came back {"kept":2,"status":204}',
+    })
+    const long = check('a', 'b', { text: 'short' }, { text: 'x'.repeat(10_000) })
+    assert.isBelow(long.detail?.length ?? 0, 1_000, 'a long find is cut')
+  })
+
+  it.effect('a Worker that answers 500: each check that asked it says the request, the status and the body', () =>
+    Effect.gen(function* () {
+      const broken = {
+        ...SAMPLE_PRODUCT,
+        door: (admits: boolean) => ({
+          ...SAMPLE_PRODUCT.door(admits),
+          fetch: () => Promise.resolve(new Response('{"error":"no table"}', { status: 500 })),
+        }),
+      }
+      const checks = yield* conformance(broken)
+      assert.lengthOf(checks, 25, 'every check is still made')
+      const forgets = failed(failures(checks), 'ingest: a tab forgets')
+      assert.match(forgets, /asked POST \/\S+\/forget\?started=\d+; expected \{"status":204,"kept":0\}; came back \{"status":500,/)
+      assert.include(forgets, 'no table')
+      assert.include(failed(failures(checks), 'store: the visit is listed'), '"stopped":"ErrorReplays')
+    }),
+  )
+
+  it.effect('a Worker or a bucket that throws is a failed check that says what it threw, never the end of the run', () =>
+    Effect.gen(function* () {
+      const threw = () => Promise.reject(new TypeError('no such binding: DB'))
+      const log = yield* conformance({ ...SAMPLE_PRODUCT, door: (admits) => ({ ...SAMPLE_PRODUCT.door(admits), fetch: threw }) })
+      assert.lengthOf(log, 25)
+      assert.include(failed(failures(log), 'ingest: two chunks sent'), 'no such binding: DB')
+      assert.include(failed(failures(log), 'health:'), 'no such binding: DB')
+      const marks = yield* conformance_marks({
+        ...SAMPLE_MARKS_PRODUCT,
+        door: (admits) => {
+          const door = SAMPLE_MARKS_PRODUCT.door(admits)
+          return { ...door, bucket: { ...door.bucket, get: threw, list: threw } }
+        },
+      })
+      assert.lengthOf(marks, 30)
+      assert.include(failed(failures(marks), 'ingest: a gzipped chunk is kept'), 'no such binding: DB')
+      assert.include(failed(failures(marks), 'ingest: an empty chunk'), 'no such binding: DB')
+    }),
+  )
+
+  it.effect('the gate and the words name the page, and the language and its missing word', () =>
+    Effect.gen(function* () {
+      const checks = yield* conformance({
+        ...SAMPLE_PRODUCT,
+        private_pages: ['/console', '/open'],
+        words: [WORDS_EN, { ...WORDS_EN, play: ' ' }],
+      })
+      const lines = failures(checks)
+      assert.lengthOf(lines, 2)
+      assert.include(failed(lines, 'gate: never records a private page'), '"path":"/open","expected":"private","came":"recorded"')
+      const words = failed(lines, 'words: every key')
+      assert.include(words, '"language":2')
+      assert.include(words, 'play')
     }),
   )
 })
@@ -101,7 +179,7 @@ describe('untouched’s walk', () => {
     const root = mkdtempSync(join(tmpdir(), 'effect-domain-untouched-'))
     write(join(root, '.git', 'HEAD'), 'ref: refs/heads/main\n')
     write(join(root, '.gitignore'), '# built\ndist/\n/apps/web/public/v/\n*.log/\n!keep/\nnode_modules\n')
-    write(join(root, 'apps', 'web', 'package.json'), JSON.stringify({ name: 'web' }))
+    write(join(root, 'apps', 'web', 'package.json'), found_json({ name: 'web' }))
     write(join(root, 'apps', 'web', '.gitignore'), 'cache/\n')
     write(join(root, 'apps', 'web', 'src', 'b.ts'), 'b')
     write(join(root, 'apps', 'web', 'src', 'a.ts'), 'a')
@@ -141,13 +219,30 @@ describe('untouched’s walk', () => {
     assert.isTrue(PIN.test('github:turbotobias/effect-session-replay#v0.8.4'))
   })
 
-  it('untouched_problems names a missing pin; untouched fails as ErrorUntouched where there is no package', () =>
+  it.effect('untouched_problems names a missing pin; untouched fails as ErrorUntouched where there is no package', () =>
     Effect.gen(function* () {
       const { web } = tree()
-      const options = Schema.decodeUnknownSync(UntouchedOptions)({ package_dir: web, candidate: 'none' })
-      assert.match(untouched_problems(options).join('\n'), /the pin is missing/)
-      const exit = yield* Effect.exit(untouched({ package_dir: join(web, 'nowhere') }))
-      assert.isTrue(Exit.isFailure(exit))
-      assert.isTrue(Exit.findErrorOption(exit).pipe(Option.exists((error) => error instanceof ErrorUntouched && error._tag === 'ErrorUntouched')))
-    }).pipe(Effect.runPromise))
+      const options = yield* Schema.decodeEffect(UntouchedOptions)({ package_dir: web, candidate: 'none' })
+      assert.match(Arr.join(untouched_problems(options), '\n'), /the pin is missing/)
+      const error = yield* Effect.flip(untouched({ package_dir: join(web, 'nowhere') }))
+      assert.isTrue(Schema.is(ErrorUntouched)(error) && error._tag === 'ErrorUntouched')
+      assert.strictEqual(error.path, join(web, 'nowhere', 'package.json'), 'it names the file')
+      assert.include(error.message, error.path)
+    }),
+  )
+
+  it.effect('a manifest or a package.json that does not decode is a failure that names the file', () =>
+    Effect.gen(function* () {
+      const { web } = tree()
+      const listing = join(web, 'node_modules', 'effect-session-replay', MANIFEST)
+      write(listing, '{"version":1}')
+      const at_manifest = yield* Effect.flip(untouched({ package_dir: web, candidate: 'none' }))
+      assert.strictEqual(basename(dirname(at_manifest.path)), 'effect-session-replay')
+      assert.strictEqual(basename(at_manifest.path), MANIFEST)
+      write(join(web, 'package.json'), 'not json')
+      const at_package = yield* Effect.flip(untouched({ package_dir: web, candidate: 'none' }))
+      assert.strictEqual(at_package.path, join(web, 'package.json'))
+      assert.throws(() => untouched_problems({ package_dir: web, candidate: 'none' }), join(web, 'package.json'))
+    }),
+  )
 })

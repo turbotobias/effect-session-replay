@@ -1,4 +1,6 @@
 /** `pnpm lint`: oxlint's type-aware rules run on the project's tsrs (`tsrs --lint`), never tsgolint. */
+import * as Option from 'effect/Option'
+import * as Schema from 'effect/Schema'
 import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -6,10 +8,9 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
-const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as {
-  scripts: Record<string, string>
-  devDependencies: Record<string, string>
-}
+const Words = Schema.Record(Schema.String, Schema.String)
+const Package = Schema.fromJsonString(Schema.Struct({ scripts: Words, devDependencies: Words }))
+const pkg = Option.getOrThrow(Schema.decodeOption(Package)(readFileSync(join(ROOT, 'package.json'), 'utf8')))
 
 describe('pnpm lint', () => {
   it('names tsrs-lint as the backend, and installs no tsgolint', () => {
