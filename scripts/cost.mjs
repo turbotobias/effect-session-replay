@@ -329,7 +329,7 @@ for (const [name, target] of [
   symlinkSync(target, join(project, 'node_modules', name))
 writeFileSync(join(project, 'index.html'), PAGE(null))
 const { createServer } = await import('vite')
-const { sessionReplay } = await import('../src/vite/index.js')
+const { sessionReplay } = await import('../dist/vite.js')
 const dev_once = async (plugins) => {
   rmSync(join(project, 'node_modules', '.vite'), { recursive: true, force: true })
   rmSync(join(project, '.session-replay'), { recursive: true, force: true })

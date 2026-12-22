@@ -4,7 +4,7 @@
 import * as Effect9 from "effect/Effect";
 import * as Layer8 from "effect/Layer";
 import * as Option11 from "effect/Option";
-import * as Predicate10 from "effect/Predicate";
+import * as Predicate12 from "effect/Predicate";
 import * as Schema10 from "effect/Schema";
 import { HttpRouter as HttpRouter2, HttpServerRequest as HttpServerRequest3 } from "effect/http";
 
@@ -13,11 +13,13 @@ import * as Schema3 from "effect/Schema";
 import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiMiddleware, HttpApiSchema } from "effect/http-api";
 
 // src/domain/shape.ts
-import * as Arr2 from "effect/Array";
+import * as Arr3 from "effect/Array";
+import * as Num from "effect/Number";
 import * as Option3 from "effect/Option";
-import * as Predicate4 from "effect/Predicate";
-import * as Record2 from "effect/Record";
+import * as Predicate5 from "effect/Predicate";
+import * as Record3 from "effect/Record";
 import * as Schema2 from "effect/Schema";
+import * as Str from "effect/String";
 
 // src/domain/drawn.ts
 import * as Predicate from "effect/Predicate";
@@ -39,7 +41,15 @@ import * as Schema from "effect/Schema";
 // src/story/mark.ts
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
+import * as Predicate3 from "effect/Predicate";
+import * as Record from "effect/Record";
+
+// src/domain/mask.ts
 import * as Predicate2 from "effect/Predicate";
+var EMAIL = /[^\s@<>()]+@[^\s@<>()]+\.[^\s@<>()]+/g;
+var EMAIL_FROM_START = new RegExp(`(^|[\\s@<>()])(${EMAIL.source})`, "g");
+
+// src/story/mark.ts
 var STEPS_KEPT = 12;
 var COUNT_MOST = 1e5;
 var LOAD_MOST = 6e5;
@@ -77,9 +87,10 @@ var StorySummary = Schema.Struct({
 });
 
 // src/domain/plain.ts
+import * as Arr2 from "effect/Array";
 import * as Option2 from "effect/Option";
-import * as Predicate3 from "effect/Predicate";
-import * as Record from "effect/Record";
+import * as Predicate4 from "effect/Predicate";
+import * as Record2 from "effect/Record";
 var REPLAY_ID = /^[0-9a-f]{32}$/;
 var VISIT_GAP_MS = 30 * 60 * 1e3;
 var PAGES_NAMED = 12;
@@ -122,35 +133,22 @@ var without = (head, detail) => {
 };
 var utm_kept = (head, keep) => {
   const { utm, ...bare } = head;
-  return Option2.fromUndefinedOr(utm).pipe(
-    Option2.flatMap((had) => Option2.fromUndefinedOr(utm_with(had, UTM_KEYS.slice(0, keep)))),
-    Option2.match({ onNone: () => bare, onSome: (kept) => ({ ...bare, utm: kept }) })
-  );
+  const kept = Arr2.flatMap(UTM_KEYS.slice(0, keep), (key) => {
+    const value = utm?.[key];
+    return Predicate4.isUndefined(value) ? [] : [[key, value]];
+  });
+  return kept.length > 0 ? { ...bare, utm: Record2.fromEntries(kept) } : bare;
 };
 var tags_kept = (head, keep) => {
   const { tags, ...bare } = head;
-  return Option2.fromUndefinedOr(tags).pipe(
-    Option2.map((had) => Object.entries(had).slice(0, keep)),
-    Option2.filter((entries) => entries.length > 0),
-    Option2.match({ onNone: () => bare, onSome: (kept) => ({ ...bare, tags: Object.fromEntries(kept) }) })
-  );
+  const kept = Record2.toEntries(tags ?? {}).slice(0, keep);
+  return kept.length > 0 ? { ...bare, tags: Record2.fromEntries(kept) } : bare;
 };
 var LET_GO = [
-  ...DETAILS.map((detail) => (head) => without(head, detail)),
-  ...UTM_KEYS.map((_, at) => (head) => utm_kept(head, UTM_KEYS.length - 1 - at)),
+  ...Arr2.map(DETAILS, (detail) => (head) => without(head, detail)),
+  ...Arr2.map(UTM_KEYS, (_, at) => (head) => utm_kept(head, UTM_KEYS.length - 1 - at)),
   ...Array.from({ length: TAGS_MOST }, (_, at) => (head) => tags_kept(head, TAGS_MOST - 1 - at))
 ];
-var utm_with = (utm, keys3) => {
-  const none4 = {};
-  const kept = keys3.reduce(
-    (said, key) => Option2.match(Option2.fromUndefinedOr(utm[key]), {
-      onNone: () => said,
-      onSome: (value) => ({ ...said, ...Record.singleton(key, value) })
-    }),
-    none4
-  );
-  return Object.keys(kept).length === 0 ? void 0 : kept;
-};
 
 // src/domain/shape.ts
 var ReplayId = Schema2.String.check(Schema2.isPattern(REPLAY_ID)).pipe(
@@ -228,23 +226,22 @@ var ReplayHead = Schema2.Struct({
   save_data: Schema2.optionalKey(Schema2.Boolean),
   ad: Schema2.optionalKey(Schema2.Literals(AD_CLICKS)),
   /**
-   * The format the chunks are in — Effect UI's message log, or rrweb's events
-   * (from effect-session-replay v0.2.0) — and the build that recorded them, which the
-   * player compares with its own. A head without them is a product's older
-   * recorder's (Pace's rrweb, before 2026-12-05): rrweb too.
+   * The format the chunks are in — Effect UI's message log, or rrweb's events —
+   * and the build that recorded them, which the player compares with its own. A
+   * head without them is an older recorder's: rrweb too.
    */
   format: Schema2.optionalKey(ReplayFormat),
   build: Schema2.optionalKey(Schema2.String.check(Schema2.isMaxLength(BUILD_KEPT))),
   /**
-   * The product's own words for whose visit it is (`ReplayTags`, v0.2.0): at
+   * The product's own words for whose visit it is (`ReplayTags`): at
    * most eight, each a short name and a value. The Worker tells them to the
    * product's `ReplayVisits`, and keeps on the head only those it says to.
    */
   tags: Schema2.optionalKey(Tags),
   /**
-   * What the visit's story says so far (v0.4.0, `effect-session-replay/story`): its errors, requests failed
+   * What the visit's story says so far (`effect-session-replay/story`): its errors, requests failed
    * and slow, rage and dead taps, its slowest load and the product's steps reached. What a list
-   * filters by. A head from before has none.
+   * filters by.
    */
   story: Schema2.optionalKey(StorySummary)
 });
@@ -279,7 +276,6 @@ var BrowserSaid = Schema2.Struct({
   save_data: Schema2.optionalKey(Schema2.Unknown)
 });
 var is_language = Schema2.is(Language);
-var decode_languages = Schema2.decodeUnknownOption(Schema2.Array(Schema2.Unknown));
 var decode_display = Schema2.decodeUnknownOption(Display);
 var decode_touch_points = Schema2.decodeUnknownOption(TouchPoints);
 var decode_cores = Schema2.decodeUnknownOption(Cores);
@@ -297,15 +293,15 @@ var ReplayWhere = Schema2.Struct({
   /**
    * The system under the browser (`os_of`), the town Cloudflare reads the
    * address to be in, and whether the visit came from a known robot's
-   * network (`robot_network`). Pace kept them from 2026-10-29; a head from
-   * before has none of the three.
+   * network (`robot_network`). An older head has none of these, nor of the
+   * keys below.
    */
   os: Schema2.optionalKey(Schema2.String),
   city: Schema2.optionalKey(Schema2.String),
   bot: Schema2.optionalKey(Schema2.Boolean),
   /**
-   * More of what Cloudflare reads off the address, from 2026-10-30 (D440),
-   * each only when it said it: the region (*California*, *Bangkok*), the
+   * More of what Cloudflare reads off the address, each only when it said it:
+   * the region (*California*, *Bangkok*), the
    * continent (`EU`), who runs the network (`asOrganization`) and its number,
    * the data centre that answered (`OSL`) and the round trip to it in ms
    * (`clientTcpRtt`). Never the postal code or the coordinates.
@@ -334,7 +330,7 @@ var HeadStored = Schema2.fromJsonString(
   Schema2.Struct({ ...ReplayHead.fields, ...ReplayWhere.fields })
 );
 var END = 9999999999999;
-var replay_name = (started, id) => `${String(END - Math.min(Math.max(0, Math.trunc(started)), END)).padStart(13, "0")}-${id}`;
+var replay_name = (started, id) => `${String(END - Num.clamp(Math.trunc(started), { minimum: 0, maximum: END })).padStart(13, "0")}-${id}`;
 var decode_id = Schema2.decodeUnknownOption(ReplayId);
 var decode_seq = Schema2.decodeUnknownOption(ChunkSeq);
 var id_of_name = (name) => Option3.fromNullishOr(REPLAY_NAME.exec(name)?.[2]).pipe(Option3.flatMap(decode_id), Option3.getOrNull);
@@ -343,7 +339,7 @@ var HEADS = "heads/";
 var chunks_prefix = (id) => `chunks/${id}/`;
 var chunk_key = (id, seq) => `${chunks_prefix(id)}${String(seq).padStart(5, "0")}`;
 var seq_of_key = (key) => Option3.fromNullishOr(/\/(\d{5})$/.exec(key)?.[1]).pipe(Option3.map(Number), Option3.flatMap(decode_seq), Option3.getOrNull);
-var named = (signs, agent) => Arr2.findFirst(signs, ([sign]) => sign.test(agent)).pipe(
+var named = (signs, agent) => Arr3.findFirst(signs, ([sign]) => sign.test(agent)).pipe(
   Option3.match({ onNone: () => "Other", onSome: ([, name]) => name })
 );
 var BROWSER_SIGNS = [
@@ -366,32 +362,32 @@ var browser_of = (agent) => named(BROWSER_SIGNS, agent);
 var os_of = (agent) => named(SYSTEM_SIGNS, agent);
 var device_of = (agent) => /iPad|Tablet|Android(?!.*Mobile)/.test(agent) ? "tablet" : /Mobi|iPhone|Android/.test(agent) ? "phone" : "desktop";
 var DomEvent = Schema2.Struct({
-  type: Schema2.Number,
+  type: Schema2.Finite,
   timestamp: Schema2.Finite,
   data: Schema2.optionalKey(Schema2.Unknown),
   /** Set by rrweb's own player as it plays, never recorded. */
-  delay: Schema2.optionalKey(Schema2.Number)
+  delay: Schema2.optionalKey(Schema2.Finite)
 });
-var DomEventsJson = Schema2.fromJsonString(Schema2.Array(DomEvent));
-var DomAttribute = Schema2.Union([Schema2.String, Schema2.Number, Schema2.Boolean, Schema2.Null]);
+var DomEventsJson = DomEvent.pipe(Schema2.Array, Schema2.fromJsonString);
+var DomAttribute = Schema2.Union([Schema2.String, Schema2.Finite, Schema2.Boolean, Schema2.Null]);
 var DomChildren = Schema2.Array(Schema2.suspend(() => DomNode));
 var DomNode = Schema2.Union([
   Schema2.Struct({
     type: Schema2.Literal(0),
-    id: Schema2.Number,
+    id: Schema2.Finite,
     childNodes: DomChildren,
     compatMode: Schema2.optionalKey(Schema2.String)
   }),
   Schema2.Struct({
     type: Schema2.Literal(1),
-    id: Schema2.Number,
+    id: Schema2.Finite,
     name: Schema2.String,
     publicId: Schema2.String,
     systemId: Schema2.String
   }),
   Schema2.Struct({
     type: Schema2.Literal(2),
-    id: Schema2.Number,
+    id: Schema2.Finite,
     tagName: Schema2.String,
     attributes: Schema2.Record(Schema2.String, DomAttribute),
     childNodes: DomChildren,
@@ -400,18 +396,18 @@ var DomNode = Schema2.Union([
   }),
   Schema2.Struct({
     type: Schema2.Literal(3),
-    id: Schema2.Number,
+    id: Schema2.Finite,
     textContent: Schema2.String,
     isStyle: Schema2.optionalKey(Schema2.Literal(true))
   }),
-  Schema2.Struct({ type: Schema2.Literals([4, 5]), id: Schema2.Number, textContent: Schema2.String })
+  Schema2.Struct({ type: Schema2.Literals([4, 5]), id: Schema2.Finite, textContent: Schema2.String })
 ]);
-var DomOffset = Schema2.Struct({ left: Schema2.Number, top: Schema2.Number });
+var DomOffset = Schema2.Struct({ left: Schema2.Finite, top: Schema2.Finite });
 var DomWords = Schema2.Struct({ hidden: Schema2.String });
 var DrawnReport = Schema2.Struct({ player: Schema2.String, problem: Schema2.Literals(REPLAY_PROBLEMS) });
 var DrawnDocument = Schema2.Struct({
   documentElement: Schema2.Unknown,
-  body: Schema2.NullOr(Schema2.Struct({ childElementCount: Schema2.Number }))
+  body: Schema2.NullOr(Schema2.Struct({ childElementCount: Count2 }))
 });
 var TagsSaid = Schema2.Record(Schema2.String, Schema2.Unknown);
 
@@ -550,9 +546,8 @@ import * as Effect2 from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 // src/domain/dom.ts
-import * as Arr3 from "effect/Array";
-import * as MutableRef from "effect/MutableRef";
-import * as Predicate5 from "effect/Predicate";
+import * as Arr4 from "effect/Array";
+import * as Predicate6 from "effect/Predicate";
 var DOM_INTERACTION = {
   MouseUp: 0,
   MouseDown: 1,
@@ -646,11 +641,11 @@ var replay_visits = (given) => ({
 });
 
 // src/server/door.ts
-import * as Arr4 from "effect/Array";
+import * as Arr5 from "effect/Array";
 import * as Effect3 from "effect/Effect";
 import * as Layer2 from "effect/Layer";
 import * as Option4 from "effect/Option";
-import * as Predicate6 from "effect/Predicate";
+import * as Predicate7 from "effect/Predicate";
 import * as Schema4 from "effect/Schema";
 import * as SchemaIssue from "effect/SchemaIssue";
 import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http";
@@ -678,8 +673,8 @@ var refused = Effect3.fnUntraced(function* (error, why, sizes) {
   return yield* Effect3.fail(error);
 });
 var issues_of = SchemaIssue.makeFormatterStandardSchemaV1();
-var fields_of = (error) => Arr4.join(
-  new Set(Arr4.map(issues_of(error.issue).issues, ({ path }) => Arr4.join(Arr4.map((path ?? []).slice(0, 2), String), "."))),
+var fields_of = (error) => Arr5.join(
+  new Set(Arr5.map(issues_of(error.issue).issues, ({ path }) => Arr5.join(Arr5.map((path ?? []).slice(0, 2), String), "."))),
   ","
 );
 var weighed = (bytes2, most) => ({ "replay.bytes": bytes2, "replay.most": most });
@@ -712,8 +707,8 @@ var chunk_answer = (bytes2) => HttpServerResponse.uint8Array(new Uint8Array(byte
   contentType: BYTES,
   headers: { "cache-control": "private, max-age=86400, immutable" }
 });
-var is_undecoded = (defect) => Predicate6.isTagged(defect, "HttpApiSchemaError");
-var is_unread = (defect) => Predicate6.isTagged(defect, "HttpServerError");
+var is_undecoded = (defect) => Predicate7.isTagged(defect, "HttpApiSchemaError");
+var is_unread = (defect) => Predicate7.isTagged(defect, "HttpServerError");
 var undecoded = (defect) => {
   if (is_undecoded(defect))
     return turned_away(defect.name, "undecoded", { "replay.part": defect.kind, "replay.fields": fields_of(defect.cause) });
@@ -725,22 +720,32 @@ var mounted = (method, path, endpoint) => endpoint.pipe(Effect3.map((answer) => 
 var over_seams = (routes2, seams) => routes2.pipe(HttpRouter.provideRequest(seams), Layer2.provide([seams, HttpServer.layerServices]));
 
 // src/server/ingest.ts
-import * as Arr9 from "effect/Array";
+import * as Arr11 from "effect/Array";
 import * as ByteSize from "effect/ByteSize";
 import * as Clock2 from "effect/Clock";
 import * as Effect8 from "effect/Effect";
 import * as Layer7 from "effect/Layer";
 import * as Option10 from "effect/Option";
-import * as Predicate9 from "effect/Predicate";
-import * as Record6 from "effect/Record";
+import * as Predicate11 from "effect/Predicate";
+import * as Record8 from "effect/Record";
 import * as Schema9 from "effect/Schema";
-import * as Str from "effect/String";
+import * as Str3 from "effect/String";
 import * as Struct8 from "effect/Struct";
 import { HttpIncomingMessage, HttpServerRequest as HttpServerRequest2, HttpServerResponse as HttpServerResponse2 } from "effect/http";
 import { HttpApiBuilder } from "effect/http-api";
 
 // src/story/model.ts
+import * as Arr6 from "effect/Array";
 import * as Option5 from "effect/Option";
+import * as Order from "effect/Order";
+import * as Record5 from "effect/Record";
+import * as Str2 from "effect/String";
+
+// src/say/index.ts
+import * as Predicate8 from "effect/Predicate";
+var STEP_NAME = /^[a-z][a-z0-9-]{0,39}$/;
+
+// src/story/model.ts
 var PLAIN = {
   problem: { _tag: "Problem" },
   error: { _tag: "Error" },
@@ -749,17 +754,33 @@ var PLAIN = {
   rage: { _tag: "Rage" },
   dead: { _tag: "Dead" }
 };
-var story_filter_of = (said) => Option5.getOrUndefined(
-  Option5.flatMap(Option5.fromNullishOr(said), (word) => Option5.orElse(Option5.fromUndefinedOr(PLAIN[word]), () => step_filter(word)))
+var story_filter_of = (said) => Option5.fromNullishOr(said).pipe(
+  Option5.flatMap((word) => Option5.orElse(Record5.get(PLAIN, word), () => step_filter(word))),
+  Option5.getOrUndefined
 );
-var step_filter = (word) => Option5.map(
-  Option5.fromNullishOr(/^(reached|left):([a-z][a-z0-9-]{0,39})$/.exec(word)),
-  (step) => step[1] === "reached" ? { _tag: "Reached", step: step[2] ?? "" } : { _tag: "LeftAt", step: step[2] ?? "" }
-);
-var story_filter_said = (filter12) => filter12._tag === "Reached" ? `reached:${filter12.step}` : filter12._tag === "LeftAt" ? `left:${filter12.step}` : filter12._tag.toLowerCase();
-var story_matches = (summary, filter12) => Option5.exists(Option5.fromUndefinedOr(summary), (said) => summary_matches(said, filter12));
-var summary_matches = (summary, filter12) => {
-  switch (filter12._tag) {
+var step_filter = (word) => {
+  const [way, step = "", ...rest] = Str2.split(word, ":");
+  if (rest.length > 0 || !STEP_NAME.test(step)) return Option5.none();
+  return way === "reached" ? Option5.some({ _tag: "Reached", step }) : way === "left" ? Option5.some({ _tag: "LeftAt", step }) : Option5.none();
+};
+var story_filter_said = (filter14) => {
+  switch (filter14._tag) {
+    case "Reached":
+      return `reached:${filter14.step}`;
+    case "LeftAt":
+      return `left:${filter14.step}`;
+    case "Problem":
+    case "Error":
+    case "Failed":
+    case "Slow":
+    case "Rage":
+    case "Dead":
+      return Str2.toLowerCase(filter14._tag);
+  }
+};
+var story_matches = (summary, filter14) => Option5.exists(Option5.fromUndefinedOr(summary), (said) => summary_matches(said, filter14));
+var summary_matches = (summary, filter14) => {
+  switch (filter14._tag) {
     case "Problem":
       return problems_of(summary) > 0;
     case "Error":
@@ -773,9 +794,9 @@ var summary_matches = (summary, filter12) => {
     case "Dead":
       return summary.dead > 0;
     case "Reached":
-      return summary.steps.includes(filter12.step);
+      return summary.steps.includes(filter14.step);
     case "LeftAt":
-      return summary.steps.at(-1) === filter12.step;
+      return Option5.contains(Arr6.last(summary.steps), filter14.step);
   }
 };
 var problems_of = (summary) => Option5.match(Option5.fromUndefinedOr(summary), {
@@ -784,7 +805,7 @@ var problems_of = (summary) => Option5.match(Option5.fromUndefinedOr(summary), {
 });
 
 // src/server/health.ts
-import * as Arr6 from "effect/Array";
+import * as Arr8 from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as Effect5 from "effect/Effect";
 import * as Layer4 from "effect/Layer";
@@ -794,14 +815,14 @@ import * as Stream2 from "effect/Stream";
 import { Base64 } from "effect/encoding";
 
 // src/server/bucket.ts
-import * as Arr5 from "effect/Array";
+import * as Arr7 from "effect/Array";
 import * as Context3 from "effect/Context";
 import * as Effect4 from "effect/Effect";
 import * as Layer3 from "effect/Layer";
 import * as ManagedRuntime from "effect/ManagedRuntime";
 import * as Option6 from "effect/Option";
-import * as Order from "effect/Order";
-import * as Predicate7 from "effect/Predicate";
+import * as Order2 from "effect/Order";
+import * as Predicate9 from "effect/Predicate";
 import * as Schema5 from "effect/Schema";
 import * as Stream from "effect/Stream";
 var BucketCall = Schema5.Literals(["put", "get", "read", "list", "delete"]);
@@ -856,7 +877,7 @@ function objects_of(bucket) {
       called(
         "put",
         key,
-        () => bucket.put(key, body, Predicate7.isUndefined(meta) ? void 0 : { customMetadata: { ...meta } })
+        () => bucket.put(key, body, Predicate9.isUndefined(meta) ? void 0 : { customMetadata: { ...meta } })
       )
     ),
     get: (key) => called("get", key, () => bucket.get(key)).pipe(
@@ -869,16 +890,16 @@ function objects_of(bucket) {
     ),
     list: (listing) => called("list", listing.prefix, () => bucket.list(r2_listing(listing))),
     // No key asks nothing of the bucket.
-    delete: (keys3) => Arr5.isReadonlyArrayNonEmpty(keys3) ? called("delete", keys3[0], () => bucket.delete([...keys3]), { "replay.keys": keys3.length }) : Effect4.void
+    delete: (keys4) => Arr7.isReadonlyArrayNonEmpty(keys4) ? called("delete", keys4[0], () => bucket.delete([...keys4]), { "replay.keys": keys4.length }) : Effect4.void
   };
 }
 var objects_under = (objects, prefix) => ({
   put: (key, body, meta) => objects.put(prefix + key, body, meta),
   get: (key) => objects.get(prefix + key),
-  delete: (keys3) => objects.delete(Arr5.map(keys3, (key) => prefix + key)),
+  delete: (keys4) => objects.delete(Arr7.map(keys4, (key) => prefix + key)),
   list: (listing) => Effect4.map(objects.list({ ...listing, prefix: prefix + listing.prefix }), (page) => ({
     ...page,
-    objects: Arr5.map(page.objects, (object) => ({ ...object, key: object.key.slice(prefix.length) }))
+    objects: Arr7.map(page.objects, (object) => ({ ...object, key: object.key.slice(prefix.length) }))
   }))
 });
 var next_of = (page) => page.truncated ? Option6.fromUndefinedOr(page.cursor) : Option6.none();
@@ -893,9 +914,9 @@ var keys_under = (objects, prefix) => listed(objects, { prefix }).pipe(
 var DELETE_MOST = 1e3;
 var LIST_MOST = 1e3;
 var AT_ONCE = 6;
-var delete_all = Effect4.fn("replay.bucket.delete_all")(function* (objects, keys3) {
-  yield* Effect4.annotateCurrentSpan({ "replay.keys": keys3.length });
-  yield* Effect4.forEach(Arr5.chunksOf(keys3, DELETE_MOST), (some3) => objects.delete(some3), {
+var delete_all = Effect4.fn("replay.bucket.delete_all")(function* (objects, keys4) {
+  yield* Effect4.annotateCurrentSpan({ "replay.keys": keys4.length });
+  yield* Effect4.forEach(Arr7.chunksOf(keys4, DELETE_MOST), (some4) => objects.delete(some4), {
     concurrency: AT_ONCE,
     discard: true
   });
@@ -903,14 +924,14 @@ var delete_all = Effect4.fn("replay.bucket.delete_all")(function* (objects, keys
 var decode_offset = Schema5.decodeEffect(
   Schema5.FiniteFromString.check(Schema5.isInt(), Schema5.isGreaterThanOrEqualTo(0))
 );
-var page_of = Effect4.fnUntraced(function* (keys3, listing, most) {
+var page_of = Effect4.fnUntraced(function* (keys4, listing, most) {
   const from = yield* Option6.match(Option6.fromUndefinedOr(listing.cursor), {
     onNone: () => Effect4.succeed(0),
     onSome: (cursor) => Effect4.mapError(decode_offset(cursor), (cause) => ErrorBucket.make({ call: "list", key: listing.prefix, cause }))
   });
-  const under = Arr5.sort(
-    Arr5.filter(keys3, (key) => key.startsWith(listing.prefix)),
-    Order.String
+  const under = Arr7.sort(
+    Arr7.filter(keys4, (key) => key.startsWith(listing.prefix)),
+    Order2.String
   );
   const taken = under.slice(from, from + most);
   const next = from + taken.length;
@@ -929,7 +950,7 @@ var bucket_over = (run) => ({
     )
   ),
   list: (options) => run((objects) => objects.list(options)),
-  delete: (keys3) => run((objects) => objects.delete(Predicate7.isString(keys3) ? [keys3] : keys3))
+  delete: (keys4) => run((objects) => objects.delete(Predicate9.isString(keys4) ? [keys4] : keys4))
 });
 var bucket_of_layer = (layer) => {
   const runtime = ManagedRuntime.make(layer);
@@ -952,8 +973,8 @@ var keep_drawn = Effect5.fn("replay.drawn.keep")(function* (objects, visit, repo
 var drawn_kept = (objects) => listed(objects, { prefix: DRAWN, include: ["customMetadata"] });
 var count_drawn = Effect5.fn("replay.drawn.count")(function* (objects, since) {
   const reports = yield* Stream2.runCollect(drawn_kept(objects));
-  const times = Arr6.getSomes(Arr6.map(reports, heard_at));
-  const heard = Arr6.filter(times, (at) => at >= since).length;
+  const times = Arr8.getSomes(Arr8.map(reports, heard_at));
+  const heard = Arr8.filter(times, (at) => at >= since).length;
   yield* Effect5.annotateCurrentSpan({ "replay.undrawn": heard, "replay.unread": reports.length - times.length });
   return heard;
 });
@@ -969,7 +990,7 @@ var sweep_drawn = Effect5.fn("replay.drawn.sweep")(function* (objects, before) {
 });
 
 // src/server/store.ts
-import * as Arr8 from "effect/Array";
+import * as Arr10 from "effect/Array";
 import * as Context4 from "effect/Context";
 import * as Effect7 from "effect/Effect";
 import * as Layer6 from "effect/Layer";
@@ -978,12 +999,12 @@ import * as Schema8 from "effect/Schema";
 import * as Stream3 from "effect/Stream";
 
 // src/testing/bucket.ts
-import * as Arr7 from "effect/Array";
+import * as Arr9 from "effect/Array";
 import * as Effect6 from "effect/Effect";
 import * as Layer5 from "effect/Layer";
 import * as Option8 from "effect/Option";
-import * as Predicate8 from "effect/Predicate";
-import * as Record5 from "effect/Record";
+import * as Predicate10 from "effect/Predicate";
+import * as Record7 from "effect/Record";
 import * as Schema7 from "effect/Schema";
 var Kept = Schema7.Struct({
   body: Schema7.NullOr(Schema7.instanceOf(ArrayBuffer)),
@@ -991,20 +1012,20 @@ var Kept = Schema7.Struct({
 });
 var memory_objects = (objects, page = 2) => ({
   put: (key, body, meta) => Effect6.sync(() => {
-    objects[key] = Predicate8.isUndefined(meta) ? { body } : { body, meta };
+    objects[key] = Predicate10.isUndefined(meta) ? { body } : { body, meta };
   }),
   get: (key) => Effect6.sync(() => Option8.fromNullishOr(objects[key]?.body)),
-  list: (listing) => Effect6.suspend(() => page_of(Record5.keys(objects), listing, Math.min(listing.limit ?? LIST_MOST, page))).pipe(
+  list: (listing) => Effect6.suspend(() => page_of(Record7.keys(objects), listing, Math.min(listing.limit ?? LIST_MOST, page))).pipe(
     Effect6.map(({ taken, rest }) => ({
-      objects: Arr7.map(taken, (key) => ({
+      objects: Arr9.map(taken, (key) => ({
         key,
         customMetadata: listing.include?.includes("customMetadata") === true ? objects[key]?.meta : void 0
       })),
       ...rest
     }))
   ),
-  delete: (keys3) => Effect6.sync(() => {
-    Arr7.forEach(keys3, (key) => {
+  delete: (keys4) => Effect6.sync(() => {
+    Arr9.forEach(keys4, (key) => {
       delete objects[key];
     });
   })
@@ -1044,16 +1065,16 @@ var Replays = class _Replays extends Context4.Service()("effect-session-replay/R
   /** Over the product's bucket (`ReplayStorage`). */
   static layer = Layer6.effect(
     _Replays,
-    ReplayObjects.useSync((objects) => _Replays.of(make3(objects)))
+    ReplayObjects.useSync((objects) => _Replays.of(make2(objects)))
   ).pipe(Layer6.provide(ReplayObjects.layer));
   /** Over a bucket in hand. */
-  static layerFrom = (bucket) => Layer6.succeed(_Replays, _Replays.of(make3(objects_of(bucket))));
+  static layerFrom = (bucket) => Layer6.succeed(_Replays, _Replays.of(make2(objects_of(bucket))));
   /** Over a bucket in memory — what the tests write and read. */
   static layerTest = (objects = memory_bucket()) => _Replays.layerFrom(objects);
 };
 var found = (kept, key) => Effect7.fromOption(kept, () => ErrorReplays.make({ reason: "not_found", key }));
 var named2 = (name) => found(id_in(name), name);
-var rows_of = (heads) => Arr8.getSomes(Arr8.map(heads, (head) => row_of(head.key, head.customMetadata)));
+var rows_of = (heads) => Arr10.getSomes(Arr10.map(heads, (head) => row_of(head.key, head.customMetadata)));
 var from_cursor = (at) => Option9.match(at, { onNone: () => ({}), onSome: (cursor) => ({ cursor }) });
 var heads_from = Effect7.fnUntraced(function* (objects, at, kept, read, size, keeps) {
   const page = yield* objects.list({
@@ -1062,7 +1083,7 @@ var heads_from = Effect7.fnUntraced(function* (objects, at, kept, read, size, ke
     include: ["customMetadata"],
     ...from_cursor(at)
   });
-  const rows = [...kept, ...Arr8.filter(rows_of(page.objects), keeps)];
+  const rows = [...kept, ...Arr10.filter(rows_of(page.objects), keeps)];
   const next = page.truncated ? Option9.fromUndefinedOr(page.cursor) : Option9.none();
   const now_read = read + page.objects.length;
   return Option9.isSome(next) && rows.length < size && now_read < SCAN_MOST ? yield* heads_from(objects, next, rows, now_read, size, keeps) : { replays: rows, cursor: Option9.getOrNull(next) };
@@ -1077,8 +1098,8 @@ var plain = (objects) => ({
     yield* stored(objects.put(chunk_key(id, seq), body));
     yield* stored(objects.put(head_key(name), null, { head: said }));
   }),
-  list: Effect7.fn("replay.store.list")(function* (cursor, size = LIST_PAGE, filter12) {
-    const asked2 = Option9.fromUndefinedOr(filter12);
+  list: Effect7.fn("replay.store.list")(function* (cursor, size = LIST_PAGE, filter14) {
+    const asked2 = Option9.fromUndefinedOr(filter14);
     if (Option9.isSome(asked2)) yield* Effect7.annotateCurrentSpan({ "replay.filter": story_filter_said(asked2.value) });
     const keeps = (row) => Option9.match(asked2, { onNone: () => true, onSome: (said) => story_matches(row.story, said) });
     const page = yield* stored(heads_from(objects, Option9.fromNullOr(cursor), [], 0, size, keeps));
@@ -1088,19 +1109,19 @@ var plain = (objects) => ({
   open: Effect7.fn("replay.store.open")(function* (name) {
     const id = yield* named2(name);
     const key = head_key(name);
-    const [heads, keys3] = yield* Effect7.all(
+    const [heads, keys4] = yield* Effect7.all(
       [
         stored(objects.list({ prefix: key, limit: 1, include: ["customMetadata"] })),
         stored(keys_under(objects, chunks_prefix(id)))
       ],
       { concurrency: 2 }
     );
-    const head = Arr8.findFirst(heads.objects, (object) => object.key === key);
+    const head = Arr10.findFirst(heads.objects, (object) => object.key === key);
     const replay = yield* found(
       Option9.flatMap(head, (object) => row_of(object.key, object.customMetadata)),
       key
     );
-    const chunks = Arr8.getSomes(Arr8.map(keys3, (at) => Option9.fromNullOr(seq_of_key(at))));
+    const chunks = Arr10.getSomes(Arr10.map(keys4, (at) => Option9.fromNullOr(seq_of_key(at))));
     yield* Effect7.annotateCurrentSpan({ "replay.id": id, "replay.chunks": chunks.length });
     return { replay, chunks };
   }),
@@ -1115,25 +1136,25 @@ var plain = (objects) => ({
   }),
   forget: Effect7.fn("replay.store.forget")(function* (name) {
     const id = yield* named2(name);
-    const keys3 = yield* stored(keys_under(objects, chunks_prefix(id)));
-    yield* Effect7.annotateCurrentSpan({ "replay.id": id, "replay.chunks": keys3.length });
-    yield* stored(delete_all(objects, keys3));
+    const keys4 = yield* stored(keys_under(objects, chunks_prefix(id)));
+    yield* Effect7.annotateCurrentSpan({ "replay.id": id, "replay.chunks": keys4.length });
+    yield* stored(delete_all(objects, keys4));
     yield* stored(objects.delete([head_key(name)]));
   }),
   sweep: Effect7.fn("replay.store.sweep")(function* (before) {
     const heads = yield* listed(objects, { prefix: HEADS, include: ["customMetadata"] }).pipe(Stream3.runCollect, stored);
     const rows = rows_of(heads);
-    const old = Arr8.filter(rows, (row) => row.last < before);
-    const ids = Arr8.getSomes(Arr8.map(old, (row) => id_in(row.name)));
-    const keys3 = yield* stored(
+    const old = Arr10.filter(rows, (row) => row.last < before);
+    const ids = Arr10.getSomes(Arr10.map(old, (row) => id_in(row.name)));
+    const keys4 = yield* stored(
       Effect7.forEach(ids, (id) => keys_under(objects, chunks_prefix(id)), { concurrency: AT_ONCE })
     );
-    const chunks = keys3.flat();
+    const chunks = keys4.flat();
     yield* stored(delete_all(objects, chunks));
     yield* stored(
       delete_all(
         objects,
-        Arr8.map(old, (row) => head_key(row.name))
+        Arr10.map(old, (row) => head_key(row.name))
       )
     );
     yield* Effect7.annotateCurrentSpan({
@@ -1144,7 +1165,7 @@ var plain = (objects) => ({
     return old.length;
   })
 });
-var make3 = (objects) => {
+var make2 = (objects) => {
   const readers = plain(objects);
   const probes = plain(objects_under(objects, PROBES));
   return {
@@ -1191,8 +1212,8 @@ var CfSaid = Schema9.Struct({
 });
 var decode_cf = Schema9.decodeUnknownOption(CfSaid);
 var CF_FIELDS = Struct8.keys(CfSaid.fields);
-var trimmed = (value, most) => clip(Str.trim(value ?? ""), most);
-var when = (value, make4) => Option10.match(value, { onNone: () => ({}), onSome: make4 });
+var trimmed = (value, most) => clip(Str3.trim(value ?? ""), most);
+var when = (value, make3) => Option10.match(value, { onNone: () => ({}), onSome: make3 });
 var filled = (text) => Option10.liftPredicate(text, (said) => said !== "");
 var where_said = (cloudflare, agent) => {
   const city = trimmed(cloudflare.city, WHERE_KEPT);
@@ -1215,12 +1236,12 @@ var where_said = (cloudflare, agent) => {
     ...when(Option10.filter(Option10.fromUndefinedOr(cloudflare.clientTcpRtt), (ms) => ms > 0), (found2) => ({ rtt_ms: found2 }))
   };
 };
-var cf_of = (request) => Predicate9.hasProperty(request.source, "cf") ? Option10.getOrElse(decode_cf(request.source.cf), () => ({})) : {};
+var cf_of = (request) => Predicate11.hasProperty(request.source, "cf") ? Option10.getOrElse(decode_cf(request.source.cf), () => ({})) : {};
 var cf_unread = (request, read) => {
-  const cf = Predicate9.hasProperty(request.source, "cf") ? request.source.cf : void 0;
-  return Arr9.filter(
+  const cf = Predicate11.hasProperty(request.source, "cf") ? request.source.cf : void 0;
+  return Arr11.filter(
     CF_FIELDS,
-    (field) => Predicate9.hasProperty(cf, field) && Predicate9.isNotNullish(cf[field]) && Predicate9.isUndefined(read[field])
+    (field) => Predicate11.hasProperty(cf, field) && Predicate11.isNotNullish(cf[field]) && Predicate11.isUndefined(read[field])
   );
 };
 var door = Effect8.map(
@@ -1229,7 +1250,7 @@ var door = Effect8.map(
     Effect8.fn("replay.door.check")(function* (endpoint) {
       const request = yield* HttpServerRequest2.HttpServerRequest;
       if (Option10.contains(choice_of(request, gate.cookie), "off")) return HttpServerResponse2.empty({ status: 204 });
-      const head_chars = Str.length(request.headers[HEAD_HEADER] ?? "");
+      const head_chars = Str3.length(request.headers[HEAD_HEADER] ?? "");
       if (head_chars > MAX_HEAD_CHARS) {
         const sizes = { "replay.head_chars": head_chars, "replay.most": MAX_HEAD_CHARS };
         return yield* refused(ReplayRefused.make({ reason: "head" }), "head_heavy", sizes);
@@ -1257,7 +1278,7 @@ var stored_head = (head, visits) => {
   const { tags, ...bare } = head;
   return Option10.fromUndefinedOr(tags).pipe(
     Option10.map(visits.stored),
-    Option10.filter((kept) => !Record6.isEmptyReadonlyRecord(kept)),
+    Option10.filter((kept) => !Record8.isEmptyReadonlyRecord(kept)),
     Option10.match({ onNone: () => bare, onSome: (kept) => ({ ...bare, tags: kept }) })
   );
 };
@@ -1280,7 +1301,7 @@ var chunk_endpoint = /* @__PURE__ */ HttpApiBuilder.endpoint(
     const agent = request.headers["user-agent"] ?? "";
     const cloudflare = cf_of(request);
     const unread = cf_unread(request, cloudflare);
-    if (unread.length > 0) yield* Effect8.annotateCurrentSpan({ "replay.cf_unread": Arr9.join(unread, ",") });
+    if (unread.length > 0) yield* Effect8.annotateCurrentSpan({ "replay.cf_unread": Arr11.join(unread, ",") });
     const where = where_said(cloudflare, agent);
     const name = replay_name(head.started, id);
     const body = yield* gzipped(payload);
@@ -1385,7 +1406,7 @@ var asked = Effect9.fn("replay.handler.ask")(
     const answer = yield* Effect9.try({
       try: () => {
         const said = ask();
-        return Predicate10.isPromiseLike(said) ? Effect9.tryPromise({ try: () => said, catch: failed }) : Effect9.succeed(said);
+        return Predicate12.isPromiseLike(said) ? Effect9.tryPromise({ try: () => said, catch: failed }) : Effect9.succeed(said);
       },
       catch: failed
     });
