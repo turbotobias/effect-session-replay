@@ -125,6 +125,23 @@ describe('the DOM recorder', () => {
     }).pipe(Effect.scoped),
   )
 
+  it.live('sends the rest of a big page as soon as it is read, before a chunk’s time is up', () =>
+    Effect.gen(function* () {
+      sessionStorage.clear()
+      page(`<ul>${Arr.join(Arr.makeBy(900, (at) => `<li><b>${at}</b></li>`), '')}</ul>`)
+      const started = yield* Clock.currentTimeMillis
+      const { start, sent } = recorded({ share: () => ({ _tag: 'Shared', id: ID, started }) })
+      yield* start
+      touch()
+      yield* sends(sent, 2)
+      assert.lengthOf(sent, 2, 'the picture, then its rest')
+      assert.isBelow((yield* Clock.currentTimeMillis) - started, 2_000)
+      const [first, rest] = yield* Effect.forEach(sent, ({ init }) => read(init.body), { concurrency: 1 })
+      assert.notInclude(first ?? '', '"899"')
+      assert.include(rest ?? '', '"899"')
+    }).pipe(Effect.scoped),
+  )
+
   it.live('sends a closing page’s small last chunk as it is, and stops when the Worker says the visit is over', () =>
     Effect.gen(function* () {
       sessionStorage.clear()

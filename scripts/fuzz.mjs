@@ -436,15 +436,23 @@ const in_page = () => {
       truths.push({ at: Date.now(), said: said_of(document, true) })
       await rested(20)
     }
+    // A last change, and what was sent is read once all of it is there: a chunk is gzipped in a worker, which
+    // takes its time on a loaded machine. Ten seconds, or it never comes.
+    document.documentElement.setAttribute('data-fuzz-last', '')
+    await rested(150)
     for (const name of names) globalThis[name].flush()
-    await rested(300)
+    const lost = new Set(names)
+    for (let tries = 0; tries < 100 && lost.size > 0; tries += 1) {
+      await rested(100)
+      for (const name of lost) if (await globalThis[name].whole('data-fuzz-last')) lost.delete(name)
+    }
     const texts = {}
     const events = {}
     for (const name of names) {
       texts[name] = (await globalThis[name].texts()).join('\n')
       events[name] = await globalThis[name].events()
     }
-    return { truths, texts, events, heard }
+    return { truths, texts, events, heard, lost: [...lost] }
   }
   /** These events played by this player: what is drawn at each moment asked for, in turn. */
   const played = (name, events, moments) => {
@@ -527,13 +535,14 @@ const note = (what, seed, problem) => {
 }
 const one = async (seed) => {
   const { page, failures, close } = await opened(PAGE)
-  const { truths, texts, events, heard } = await page.evaluate(([seed, names]) => globalThis.fuzz.run(seed, names), [seed, names])
+  const { truths, texts, events, heard, lost } = await page.evaluate(([seed, names]) => globalThis.fuzz.run(seed, names), [seed, names])
   await close()
   for (const failure of failures) note('a page without an error', seed, { failure })
   const stage = await opened('<!doctype html><body></body>')
   // Forward, back, and about.
   const order = [0, 1, 2, 3, 4, 5, 3, 0, 5, 2, 4, 1]
   for (const recorded of names) {
+    note(`${recorded} records: all of it sent`, seed, lost.includes(recorded) ? { lost: true } : null)
     for (const kept of ['zqsecret']) note(`${recorded} records: nothing private sent`, seed, texts[recorded].includes(kept) ? { leaked: texts[recorded].slice(texts[recorded].indexOf(kept) - 200, texts[recorded].indexOf(kept) + 40) } : null)
     for (const player of names) {
       const drawn = await stage.page.evaluate(([name, events, moments]) => globalThis.fuzz.played(name, events, moments), [player, events[recorded], order.map((at) => truths[at].at)])

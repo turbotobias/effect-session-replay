@@ -418,7 +418,11 @@ export const record_dom = (options: TEngineOptions): TEngine => {
         else if (started.events.length >= FLUSH_EVENTS) flush(false)
         else go_soon()
       }
-      started.page = watch({ emit, personal, blocked, now, missed: options.missed }, later)
+      // A big page's rest goes at once, as its picture did: a person who leaves soon would take it along.
+      const whole = () => {
+        if (started.visit.proved) flush(false)
+      }
+      started.page = watch({ emit, personal, blocked, now, missed: options.missed, whole }, later)
     } catch (cause) {
       current = null
       started.over = true

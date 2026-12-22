@@ -7,7 +7,6 @@ import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as ManagedRuntime from 'effect/ManagedRuntime'
 
-import { HEAD_HEADER } from '../src/domain'
 import type { TDomEvent } from '../src/domain/dom'
 import { events_in, unzipped } from '../src/player-dom'
 import { dom_player } from '../src/player-dom/play'
@@ -35,9 +34,10 @@ const start = () => {
         build: 'fuzz',
         worker: true,
         person: () => true,
-        fetch: (_url, init) => {
+        fetch: (url, init) => {
           const { body } = init
-          const { seq } = JSON.parse(new Headers(init.headers).get(HEAD_HEADER) ?? '{"seq":0}')
+          // Its address ends in its number: one still being gzipped is overtaken by a short one after it.
+          const seq = Number(/\d+$/.exec(url)?.[0])
           if (typeof body === 'string' || body instanceof ArrayBuffer || body instanceof Uint8Array) chunks.push({ seq, body: Promise.resolve(body) })
           else if (body instanceof Blob) chunks.push({ seq, body: body.arrayBuffer() })
           return Promise.resolve(new Response(null, { status: 204 }))
@@ -59,11 +59,18 @@ const texts = async (): Promise<ReadonlyArray<string>> => {
   return said
 }
 
+/** Are all chunks here, up to the one that says `last`? A short one goes as it is, and overtakes one still being gzipped. */
+const whole = async (last: string): Promise<boolean> => {
+  const numbers = new Set(chunks.map(({ seq }) => seq))
+  return chunks.every(({ seq }) => seq < numbers.size) && (await texts()).some((text) => text.includes(last))
+}
+
 Object.assign(globalThis, {
   [FUZZ_NAME]: {
     start,
     flush: () => flush(),
     texts,
+    whole,
     events: async (): Promise<ReadonlyArray<TDomEvent>> => (await texts()).flatMap((text) => events_in(text)),
     player: (events: ReadonlyArray<TDomEvent>, root: HTMLElement) => dom_player(events, { root }),
   },

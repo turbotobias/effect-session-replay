@@ -43,6 +43,8 @@ export type TCaptureOptions = {
   /** A change of the page that could not be read, with what was thrown: the page goes on, and so does the recording. */
   // effect-allow(no-unknown): whatever the browser threw, carried to the log and never read
   readonly missed?: (cause: unknown) => void
+  /** A big page's rest, read in slices after its first picture, is all said now. */
+  readonly whole?: () => void
 }
 
 /** What a custom event carries: a mark of the visit's story, or the page alive (`DomCustom`). */
@@ -76,8 +78,9 @@ const RESIZE_MS = 200
 const ADOPTED_MS = 500
 /** How many nodes the first picture holds at most: about 4 ms of a fast Mac, 16 of a mid phone. */
 const FIRST_NODES = 2_000
-/** How long one slice of the rest may take, and how many nodes one part of it holds at most. */
+/** How long one slice of the rest may take: the least, and the most where the browser says it is idle for longer. How many nodes one part of it holds at most. */
 const SLICE_MS = 4
+const SLICE_MOST_MS = 12
 const SLICE_NODES = 250
 
 const HTML = 'http://www.w3.org/1999/xhtml'
@@ -584,13 +587,22 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
 
   /** When the picture was taken, while nothing has changed since: what is sent of it later is of that moment. */
   let pictured: number | null = null
-  const idle = (then: () => void) => {
-    if ('requestIdleCallback' in globalThis) requestIdleCallback(then, { timeout: 500 })
-    else setTimeout(then, 30)
+  /** `then`, told how long it may take: when the browser is idle, or, in one that never says (Safari), a little later. */
+  const idle = (then: (ms: number) => void) => {
+    if ('requestIdleCallback' in globalThis)
+      requestIdleCallback(
+        (idle_now) => {
+          const free = idle_now.timeRemaining()
+          then(free < SLICE_MS ? SLICE_MS : free > SLICE_MOST_MS ? SLICE_MOST_MS : free)
+        },
+        { timeout: 500 },
+      )
+    else setTimeout(() => then(SLICE_MS), 8)
   }
   /** Of what waits: as much as one slice may take, or all of it. */
-  const slice = (all: boolean) => {
-    const till = all ? Number.POSITIVE_INFINITY : performance.now() + SLICE_MS
+  const slice = (ms: number) => {
+    const all = ms === Number.POSITIVE_INFINITY
+    const till = performance.now() + ms
     const adds: Array<typeof DomAdd.Type> = []
     let at = 0
     for (; at < waiting.length && (at === 0 || performance.now() < till); at += 1) {
@@ -609,10 +621,11 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
     room = Number.POSITIVE_INFINITY
     if (adds.length > 0) incremental({ source: DOM_SOURCE.Mutation, removes: [], adds, texts: [], attributes: [] }, pictured ?? now())
   }
-  const slices = () => {
+  const slices = (ms: number) => {
     if (stopped || waiting.length === 0) return
-    slice(false)
+    slice(ms)
     if (waiting.length > 0) idle(slices)
+    else options.whole?.()
   }
 
   const picture = () => {
@@ -1205,7 +1218,7 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
   const settle = (all: boolean) => {
     if (stopped) return
     quietly(caught_up)
-    if (all && waiting.length > 0) quietly(() => slice(true))
+    if (all && waiting.length > 0) quietly(() => slice(Number.POSITIVE_INFINITY))
     send_moves()
     rules_said()
   }
