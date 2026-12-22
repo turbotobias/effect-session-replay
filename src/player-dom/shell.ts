@@ -1,17 +1,16 @@
 /**
- * The phone a visit on a phone is drawn in (v0.8.3; owner, Keawloon, 2026-12-09: "include the
- * shell of an iPhone … it's okay that you crop the top and bottom … We don't want to take any
- * vertical space, but we do want to utilize a bit more of the width … iPhone 18 Pro … in the
- * core"). Its sides stand beside the visitor's page, in the width a player leaves either side of
- * a tall page; above and below, it runs on past the page, and is cut where the player's box ends.
+ * The phone a visit on a phone is drawn in (v0.8.3). Its sides stand beside the visitor's page, in
+ * the width a player leaves either side of a tall page; above and below, it runs on past the page,
+ * and is cut where the player's box ends, so it takes none of the height.
  *
  * Drawn at the page's own scale, in the player's wrapper: a product's transform moves and scales
  * it with the page. Its sizes are an iPhone's in points over a screen 402 wide, scaled to the
  * visitor's window: the screen 874 tall, its corners 62, a black edge of 6 inside a metal band of
  * 8, the buttons on its sides where they are.
- *
- * Plain DOM, no Effect and no Schema: a console that only draws carries none.
  */
+import * as Arr from 'effect/Array'
+import * as Option from 'effect/Option'
+
 import type { TPlayerSize } from './play'
 
 /** The phone's screen, in points. */
@@ -28,9 +27,6 @@ const BUTTONS: ReadonlyArray<{ readonly side: 'left' | 'right'; readonly top: nu
   { side: 'right', top: 268, long: 100 }, // the side button
   { side: 'right', top: 580, long: 56 }, // Camera Control
 ]
-
-/** A window drawn without a phone: no phone's. */
-export const NO_SHELL: TPlayerSize = { width: 0, height: 0 }
 
 /** The phone's parts, as built: drawn again at every size. */
 // effect-allow(prefer-schema): the elements a player built, never data to decode
@@ -51,27 +47,27 @@ export const shell_of = (host: Document): TShell => {
   const root = host.createElement('div')
   root.className = 'replayer-shell'
   root.setAttribute('aria-hidden', 'true')
-  Object.assign(root.style, { position: 'absolute', pointerEvents: 'none', display: 'none', boxSizing: 'border-box' })
+  root.style.display = 'none'
   const screen = host.createElement('div')
   screen.className = 'replayer-shell-screen'
-  Object.assign(screen.style, { position: 'absolute', background: '#050505' })
   root.appendChild(screen)
-  const buttons = BUTTONS.map((button) => {
+  const buttons = Arr.map(BUTTONS, (button) => {
     const knob = host.createElement('div')
     knob.className = `replayer-shell-button replayer-shell-${button.side}`
-    Object.assign(knob.style, { position: 'absolute', background: 'linear-gradient(90deg, #9a958d, #cfcac2)' })
     root.appendChild(knob)
     return { ...button, knob }
   })
   return { root, screen, buttons }
 }
 
-/** The phone round a window of this size, or none where the window is not a phone's. */
-export const shell_draw = ({ root: shell, screen, buttons }: TShell, size: TPlayerSize): void => {
-  if (!is_phone(size)) {
+/** The phone round a window of this size; none round a window that is not a phone's, nor round none. */
+export const shell_draw = ({ root: shell, screen, buttons }: TShell, window: Option.Option<TPlayerSize>): void => {
+  const phone = Option.filter(window, is_phone)
+  if (Option.isNone(phone)) {
     shell.style.display = 'none'
     return
   }
+  const size = phone.value
   const unit = size.width / SCREEN.width
   const edge = EDGE * unit
   const band = BAND * unit
@@ -80,32 +76,16 @@ export const shell_draw = ({ root: shell, screen, buttons }: TShell, size: TPlay
   const tall = Math.max(size.height, SCREEN.height * unit)
   const top = (size.height - tall) / 2 - side
   const corner = SCREEN.corner * unit
-  Object.assign(shell.style, {
-    display: 'block',
-    left: `${-side}px`,
-    top: `${top}px`,
-    width: `${size.width + side * 2}px`,
-    height: `${tall + side * 2}px`,
-    borderRadius: `${corner + side}px`,
-    background: 'linear-gradient(90deg, #8f8a83 0%, #d8d4cd 2.5%, #b4afa7 6%, #c9c4bc 50%, #b4afa7 94%, #d8d4cd 97.5%, #8f8a83 100%)',
-    boxShadow: `0 ${4 * unit}px ${24 * unit}px rgba(0,0,0,.18)`,
+  shell.style.cssText =
+    `position:absolute;box-sizing:border-box;pointer-events:none;left:${-side}px;top:${top}px;width:${size.width + side * 2}px;` +
+    `height:${tall + side * 2}px;border-radius:${corner + side}px;box-shadow:0 ${4 * unit}px ${24 * unit}px rgba(0,0,0,.18);` +
+    'background:linear-gradient(90deg,#8f8a83 0%,#d8d4cd 2.5%,#b4afa7 6%,#c9c4bc 50%,#b4afa7 94%,#d8d4cd 97.5%,#8f8a83 100%);display:block'
+  screen.style.cssText = `position:absolute;inset:${band}px;border-radius:${corner + edge}px;background:#050505`
+  Arr.forEach(buttons, ({ knob, side: on, top: from, long }) => {
+    knob.style.cssText =
+      `position:absolute;${on}:${-2 * unit}px;top:${from * unit}px;width:${2.5 * unit}px;height:${long * unit}px;` +
+      `border-radius:${1.5 * unit}px;background:linear-gradient(90deg,#9a958d,#cfcac2)`
   })
-  Object.assign(screen.style, {
-    left: `${band}px`,
-    top: `${band}px`,
-    right: `${band}px`,
-    bottom: `${band}px`,
-    borderRadius: `${corner + edge}px`,
-  })
-  buttons.forEach(({ knob, side: on, top: from, long }) =>
-    Object.assign(knob.style, {
-      top: `${from * unit}px`,
-      height: `${long * unit}px`,
-      width: `${2.5 * unit}px`,
-      borderRadius: `${1.5 * unit}px`,
-      ...(on === 'left' ? { left: `${-2 * unit}px`, right: '' } : { right: `${-2 * unit}px`, left: '' }),
-    }),
-  )
 }
 
 /**
