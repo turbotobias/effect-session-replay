@@ -195,7 +195,8 @@
             ],
             "options": {
               "diagnosticSeverity": {
-                "strictEffectProvide": "off"
+                "strictEffectProvide": "off",
+                "nodeBuiltinImport": "off"
               }
             }
           }
