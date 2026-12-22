@@ -30,7 +30,8 @@ Put right:
   followed is not drawn over a newer one.
 - **Viewer.** What could not be read is said on the page. A chunk that is gone is asked for once. Following a visit
   with nothing yet, an older list answering late, and a refused `follow()` work.
-- **Masking emails** takes time in proportion to the text (it was quadratic); it masks the same ones.
+- **Masking emails** takes time in proportion to the text: 40,000 letters without a space took 3 s of a guest's tab, now
+  0.2 ms. It masks the same ones (400,000 random texts, old against new).
 
 Behaviour a product may notice:
 - Spans are named `replay.*`; the closing page's own span is part of `replay.dom.send`.
