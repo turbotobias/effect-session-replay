@@ -66,12 +66,15 @@ Hot paths and what every visitor downloads are plain code, each file saying so i
 each:
 
 - **In a recorded page**, with no Effect at all but its guards (`test/browser.test.ts` holds them to it):
-  `src/browser/record.ts`, `src/record-dom/engine.ts`, `watch.ts`, `pack.ts` and `page.ts`, `src/story/gather.ts`.
-  `record_page` and `capture` are the Effects around them.
-- **In the player**: `src/player-dom/page.ts` and `play.ts`.
+  `src/browser/record.ts`, `marks.ts` and `marks-page.ts`, `src/record-dom/engine.ts`, `watch.ts`, `pack.ts`, `page.ts` and `touch.ts`,
+  `src/record-marks/engine.ts`, `kept.ts` and `client.ts`, `src/marks/plain.ts` and `count.ts`, `src/story/gather.ts`.
+  `record_page`, `capture` and `start_marks` are the Effects around them.
+- **In an Effect UI app**, whose page has Effect already: `src/record/frames.ts`, which every `update` goes through.
+- **In the player**: `src/player-dom/page.ts` and `play.ts`; the lookups of `src/player/index.ts`.
 
-After a change to one, `node scripts/stress.mjs --base <the last release>` says what it costs on a big page, and
-`node scripts/fuzz.mjs` whether what is drawn is still what was there.
+After a change to one, `node scripts/stress.mjs --base <the last release>` says what it costs on a big page,
+`node scripts/formats.mjs --base <the last release>` the same for the marks and the log, and `node scripts/fuzz.mjs`
+whether what is drawn is still what was there.
 
 ## What must not change
 

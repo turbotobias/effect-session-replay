@@ -10,6 +10,7 @@ import * as Predicate from 'effect/Predicate'
 
 import { not_recorded, tab_now } from '../gate'
 import { DEFAULT_ENDPOINT, ReplayGate, ReplayMask, ReplayPages, ReplayTags, ReplayTransport } from '../seams'
+import { hear_touch } from '../record-dom/touch'
 import { mask_of, rules_of, tags_now, type TRecordOptions } from './record'
 
 /** The recorder's chunk did not load: offline, or a build gone since the page came. */
@@ -35,13 +36,16 @@ export const recording = /* @__PURE__ */ Effect.fn('replay.browser.record')(func
     ReplayTransport.layer(options.endpoint ?? DEFAULT_ENDPOINT),
   )
   const { build, worker = true } = options
+  // As `record`: a person's touch before the recorder has come is heard.
+  const { touched, stop } = hear_touch()
   // The recorder's own chunk, fetched only now: a tab turned away above never loads it.
   yield* Effect.tryPromise({
     try: () => import('../record-dom'),
     catch: (cause) => new ErrorReplayLoad({ cause }),
   }).pipe(
-    Effect.flatMap(({ record_page }) => record_page(Predicate.isUndefined(build) ? { worker } : { build, worker })),
+    Effect.flatMap(({ record_page }) => record_page(Predicate.isUndefined(build) ? { worker, touched } : { build, worker, touched })),
     Effect.catch((error) => Effect.logWarning('replay: this page is not recorded', error)),
+    Effect.ensuring(Effect.sync(stop)),
     // @effect-diagnostics-next-line strictEffectProvide:off the entry point of a page with no Effect of its own: the one place its seams are provided
     Effect.provide(seams),
     Effect.provideService(ReplayMask, mask_of(options)),

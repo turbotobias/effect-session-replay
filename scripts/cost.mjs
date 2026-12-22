@@ -52,6 +52,7 @@ Effect.runFork(app)
 `
 const TABS = {
   record: `import { record } from './src/browser/index.ts'\nrecord()\n`,
+  record_marks: `import { record_marks } from './src/browser/index.ts'\nrecord_marks()\n`,
   effect_app: EFFECT_APP,
   recording: `${EFFECT_APP}import { recording } from './src/browser/index.ts'\nEffect.runFork(recording({}))\n`,
   viewer: `import { viewer } from './src/viewer/index.ts'\nviewer(document.body)\n`,
@@ -100,6 +101,7 @@ const worker = await bundle(
 )
 const payload = {
   record: { start: kb(built.record.start), later: kb(built.record.later) },
+  record_marks: { start: kb(built.record_marks.start), later: kb(built.record_marks.later) },
   recording: {
     start: kb(built.recording.start - built.effect_app.start),
     later: kb(built.recording.later),

@@ -3,6 +3,7 @@
  * masks. Their own module, with no Effect: `record()` is in a page's first load, and the seams
  * (`./index.ts`, which gives all of this too) are Effect's services.
  */
+import type { TMarksBlocks } from './marks'
 
 /** Where the replay routes are mounted when nobody says (v0.7.0, `record` and `handler`): `/api/replay/:id/:seq`. */
 export const DEFAULT_ENDPOINT = '/api'
@@ -63,3 +64,6 @@ export const OWN_VISIT: TShareSeam = { now: () => ({ _tag: 'Own' }), heard: () =
 
 /** Whether a product's recorders collect a visit's story, and how a request's path is cut before it is kept (`ReplayStory`). */
 export type TStorySeam = { readonly on: boolean; readonly cut: (path: string) => string }
+
+/** What the marks recorder leaves out unless the product says: `data-replay-block` names nothing, and there is no chat. */
+export const MARKS_BLOCKS_DEFAULT: TMarksBlocks = { unnamed: '[data-replay-block]', chat: null }

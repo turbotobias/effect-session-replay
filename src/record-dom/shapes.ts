@@ -71,6 +71,9 @@ export const DomVisit = Schema.Struct({
 /** What the tab sends with: the browser's `fetch`, or a test's own. */
 const is_send = <A>(value: A): value is A & ((input: string, init: RequestInit) => Promise<Response>) =>
   Predicate.isFunction(value)
+/** Had a person touched the page? */
+const is_touched = <A>(value: A): value is A & (() => boolean) => Predicate.isFunction(value)
+
 /** Is this input a person's own? */
 const is_person = <A>(value: A): value is A & ((event: Event) => boolean) => Predicate.isFunction(value)
 /** A clock: the time now, in milliseconds. */
@@ -91,6 +94,8 @@ export const DomOptions = Schema.Struct({
   fetch: Schema.optionalKey(Schema.declare(is_send, { expected: 'a fetch' })),
   /** Is this input a person's own? The browser's `isTrusted`; a test says so for its own. */
   person: Schema.optionalKey(Schema.declare(is_person, { expected: 'a test of an event' })),
+  /** Had a person touched the page before the recorder came (`hear_touch`, `./touch.ts`)? The visit is then theirs from the start. */
+  touched: Schema.optionalKey(Schema.declare(is_touched, { expected: 'whether a person has touched the page' })),
   /** The clock: Effect's (`Clock`); a test's own. */
   now: Schema.optionalKey(Schema.declare(is_clock, { expected: 'a clock' })),
 })

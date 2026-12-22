@@ -35,6 +35,11 @@ export const json = <A>(value: A): string =>
   // @effect-diagnostics-next-line globalJson:off what a Schema's encoder makes would be the Schema's word for it, not the wire's
   JSON.stringify(value)
 
+/** JSON read back: a value as the other side of the wire has it. */
+export const wired = (text: string): unknown =>
+  // @effect-diagnostics-next-line globalJson:off the wire's own word, as `json`'s
+  JSON.parse(text)
+
 export type TAsked = { readonly url: URL; readonly headers: Readonly<Record<string, string | undefined>>; readonly body: Uint8Array }
 
 /** The Worker, faked: every request kept, each given `answer`'s status. */

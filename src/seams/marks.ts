@@ -15,6 +15,7 @@ import * as Data from 'effect/Data'
 import * as Effect from 'effect/Effect'
 import type * as Option from 'effect/Option'
 
+import { MARKS_BLOCKS_DEFAULT } from './defaults'
 import type { MarksAbout, MarksBlocks, MarksKept, MarksPlayerWords } from './shapes'
 
 /** The page, as `ReplayMarksTags`' default reads it: said here, so a Worker's types (no DOM) read the seams too. */
@@ -34,8 +35,7 @@ declare const document: { readonly documentElement: { readonly lang: string } }
  */
 export type TMarksBlocks = typeof MarksBlocks.Type
 
-/** The core's: `data-replay-block` names nothing, and there is no chat. */
-export const MARKS_BLOCKS_DEFAULT: TMarksBlocks = { unnamed: '[data-replay-block]', chat: null }
+export { MARKS_BLOCKS_DEFAULT }
 
 export const ReplayMarksBlocks = /* @__PURE__ */ Context.Reference<TMarksBlocks>('effect-session-replay/ReplayMarksBlocks', {
   defaultValue: () => MARKS_BLOCKS_DEFAULT,

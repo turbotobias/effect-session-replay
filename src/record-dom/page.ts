@@ -4,6 +4,7 @@
  */
 // effect-allow-file(no-try, no-nullish-compare, no-promise): the recorder a page loads carries no Effect (scripts/cost.mjs --payload; docs/effect-rules.md, hot paths)
 // @effect-diagnostics preferEffectArray:off preferEffectString:off the same
+import * as Predicate from 'effect/Predicate'
 
 /** Text longer than this is gzipped as a `Blob`'s stream: 64 kB a task, so a big chunk never holds the page. */
 const ONE_PIECE = 64_000
@@ -45,5 +46,25 @@ export const text_kept = (win: Window, key: string, text: string): boolean => {
     return true
   } catch {
     return false
+  }
+}
+
+/**
+ * The time zone the browser resolves (`Asia/Bangkok`): none where it throws, or says no name. Asked of
+ * `Temporal` first, where there is one: a tab's first `Intl.DateTimeFormat` is 30 ms of script in the
+ * bench's visit, nearly half of the marks recorder's, for the same name. `Intl` still says UTC, which
+ * it may call `+00:00`.
+ */
+export const zone_now = (): string | undefined => {
+  const zone = asked(() => Temporal.Now.timeZoneId())
+  const said = zone === undefined || zone === 'UTC' ? asked(() => Intl.DateTimeFormat().resolvedOptions().timeZone) : zone
+  return Predicate.isString(said) ? said : undefined
+}
+/** What the browser answers, or nothing where asking throws. */
+const asked = <A>(ask: () => A): A | undefined => {
+  try {
+    return ask()
+  } catch {
+    return undefined
   }
 }

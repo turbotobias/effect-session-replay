@@ -21,7 +21,7 @@
 import * as Arr from 'effect/Array'
 import * as Option from 'effect/Option'
 import * as Predicate from 'effect/Predicate'
-import * as Record from 'effect/Record'
+import * as Rec from 'effect/Record'
 import * as Schema from 'effect/Schema'
 
 import { LOG_FORMAT } from './shape'
@@ -109,26 +109,50 @@ export const log_chunk_of = (value: unknown): Option.Option<TLogChunk> =>
 type TFrame = TLogChunk['frames'][number]
 
 /** Is this a mark the recorder put in a value's place: an object with that one key (`{ "~same": true }`, `./trim.ts`). */
-const is_mark = (value: TFrame, key: '~same' | '~redacted'): boolean =>
-  Predicate.isObject(value) && Record.size(value) === 1 && Record.has(value, key)
+const is_mark = <K extends '~same' | '~redacted' | '~moved'>(value: TFrame, key: K): value is { readonly [key in K]: TFrame } =>
+  Predicate.isObject(value) && Predicate.isNotUndefined(value[key]) && Rec.size(value) === 1
+
+/** The values of a frame the recorder may say in part (`../record/frames.ts`). */
+const FILLED = ['props', 'model', 'queries'] as const
+/** An instance's last ones, each whole. */
+type TLast = { -readonly [field in (typeof FILLED)[number]]?: TFrame }
+
+/** A value put back whole from the last one its instance had: a mark with no last one stays as it is. */
+const put_back = (value: TFrame, last: TFrame): TFrame => {
+  if (Predicate.isUndefined(last)) return value
+  if (is_mark(value, '~same')) return last
+  if (!is_mark(value, '~moved') || !Predicate.isObject(last)) return value
+  const fields = value['~moved']
+  return Predicate.isObject(fields) ? { ...last, ...fields } : value
+}
 
 /**
- * The frames with every `~same` put back as the props its instance last had,
- * from its `Mounted`, `PropsChanged` or an earlier `Update`: as the runtime
- * gave them, so `Story.fromLog` and a player read every frame whole. A
- * `~same` whose instance never said its props stays as it is.
+ * The frames whole again, as the runtime gave them, so `Story.fromLog` and a player read each alone: a
+ * `~same` put back as the props (or Model) its instance last had, from any earlier frame of its own, and
+ * a `~moved` as the last ones with those fields moved. A mark whose instance never said the value before
+ * stays as it is.
  */
 export const filled = (frames: TLogChunk['frames']): TLogChunk['frames'] => {
-  /** Each instance's last props, by its number. */
-  const last = new Map<number, TFrame>()
+  /** What each instance last had, by its number. */
+  const instances = new Map<number, TLast>()
   return Arr.map(frames, (frame) => {
     if (!Predicate.isObject(frame)) return frame
-    const { _tag, instance, props } = frame
+    const { _tag, instance } = frame
     if (!Predicate.isNumber(instance)) return frame
-    if (_tag === 'Unmounted') last.delete(instance)
-    else if (is_mark(props, '~same')) return last.has(instance) ? { ...frame, props: last.get(instance) } : frame
-    else if (Predicate.isNotUndefined(props)) last.set(instance, props)
-    return frame
+    if (_tag === 'Unmounted') {
+      instances.delete(instance)
+      return frame
+    }
+    const last = instances.get(instance) ?? {}
+    instances.set(instance, last)
+    return Arr.reduce(FILLED, frame, (whole, field) => {
+      const said = frame[field]
+      if (Predicate.isUndefined(said)) return whole
+      const value = put_back(said, last[field])
+      // A mark nothing was put back for is no value to put back later.
+      if (value !== said || !(is_mark(said, '~same') || is_mark(said, '~moved'))) last[field] = value
+      return value === said ? whole : { ...whole, [field]: value }
+    })
   })
 }
 
@@ -140,10 +164,28 @@ export const STAND_IN = '•••'
  * component's Schemas read it — a `Schema.Redacted(Schema.String)` takes a
  * string from JSON — and a player draws the field as filled, never with what
  * filled it. A truncated or unserialisable value stays what it is: nothing
- * reads it, and the player keeps the state it had (`../player`).
+ * reads it, and the player keeps the state it had (`../player`). A value with
+ * nothing redacted in it is handed back itself, not a copy.
  */
 export const stand_ins = (value: TFrame): TFrame => {
-  if (Arr.isArray(value)) return Arr.map(value, stand_ins)
+  if (Arr.isArray(value)) {
+    // effect-allow(no-let): copied only once something in it is redacted, and most lists hold nothing that is
+    let drawn: Array<TFrame> | undefined
+    // effect-allow(no-loop): every value of a visit's log goes through here as a player opens it
+    for (const [at, item] of value.entries()) {
+      const shown = stand_ins(item)
+      if (shown !== item) (drawn ??= Arr.copy(value))[at] = shown
+    }
+    return drawn ?? value
+  }
   if (!Predicate.isObject(value)) return value
-  return is_mark(value, '~redacted') ? STAND_IN : Record.map(value, stand_ins)
+  if (is_mark(value, '~redacted')) return STAND_IN
+  // effect-allow(no-let): as above
+  let drawn: Record<string, TFrame> | undefined
+  // effect-allow(no-loop): as above
+  for (const key of Rec.keys(value)) {
+    const shown = stand_ins(value[key])
+    if (shown !== value[key]) (drawn ??= { ...value })[key] = shown
+  }
+  return drawn ?? value
 }

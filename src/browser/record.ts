@@ -7,6 +7,7 @@
 // @effect-diagnostics preferEffectArray:off globalTimers:off globalFetch:off globalConsole:off the same
 import { not_recorded, tab_now } from '../gate'
 import type { RecordOptions } from '../record-dom/shapes'
+import { hear_touch } from '../record-dom/touch'
 import { DEFAULT_COOKIE, DEFAULT_ENDPOINT, DOM_MASK, OWN_VISIT } from '../seams/defaults'
 
 /** What `record` can be told; every part has a default (`RecordOptions`, `../record-dom/shapes.ts`). */
@@ -16,7 +17,7 @@ export type TRecordOptions = typeof RecordOptions.Type
 const NO_PAGE = /(?!)/
 
 /** What `record` and `recording` both make of what they are told: who is not recorded, and what is masked. */
-export const rules_of = (options: TRecordOptions) => ({
+export const rules_of = (options: Pick<TRecordOptions, 'cookie' | 'private'>) => ({
   cookie: options.cookie ?? DEFAULT_COOKIE,
   private: options.private ?? NO_PAGE,
 })
@@ -40,6 +41,8 @@ export const record = (options: TRecordOptions = {}): (() => void) => {
   let stopped = false
   // A server's global has no `document`, whatever its types say.
   if (globalThis.document === undefined || not_recorded(tab_now(), rules_of(options)) !== null) return stop
+  // Somebody may tap and leave before the recorder has come: that they did is heard from now.
+  const early = hear_touch()
   void import('../record-dom/engine')
     .then(({ DOM_VISIT_KEY, cut_path, record_dom }) => {
       if (stopped) return
@@ -58,6 +61,7 @@ export const record = (options: TRecordOptions = {}): (() => void) => {
         worker: options.worker ?? true,
         fetch: (input, init) => fetch(input, init),
         person: (event) => event.isTrusted,
+        touched: early.touched,
         sending: (send) => void send().then((sent) => sent.failed && warn('a chunk was not sent', sent)),
         not_captured: (why) => warn('this page is not recorded', why),
         missed: (cause) => warn('a change was not recorded', cause),
@@ -65,6 +69,7 @@ export const record = (options: TRecordOptions = {}): (() => void) => {
       stop = page.stop
     })
     .catch((cause) => warn('this page is not recorded', cause))
+    .finally(early.stop)
   return () => {
     stopped = true
     stop()

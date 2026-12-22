@@ -7,7 +7,7 @@
  *
  * The state is the log's own: each part's Model as its last `Mounted` or
  * `Update` before the moment sent it, its props as its last `Mounted`,
- * `PropsChanged` or `Update` gave them (`~same` put back first, `filled`), every
+ * `PropsChanged` or `Update` gave them (what it left out put back first, `filled`), every
  * redacted value a stand-in (`stand_ins`). Nothing is run again: a Model is
  * what the reader's build computed, so a console on another build reads it as
  * it was.
@@ -46,7 +46,8 @@ type TFrame = TVisitLog['frames'][number]
 
 /** The visit's chunks, in their order, as one log: the build is the first chunk's. */
 export const visit_log_of = (chunks: ReadonlyArray<TLogChunk>): TVisitLog => ({
-  frames: Arr.map(filled(Arr.flatMap(chunks, (chunk) => chunk.frames)), stand_ins),
+  // Stood in before they are filled, so that what an instance said once is one value in every frame it is put back in.
+  frames: filled(Arr.map(Arr.flatMap(chunks, (chunk) => chunk.frames), stand_ins)),
   side: Arr.flatMap(chunks, (chunk) => chunk.side),
   build: chunks[0]?.build ?? '',
 })
@@ -88,7 +89,84 @@ export const parts_of = (log: TVisitLog): ReadonlyArray<TPart> => {
       : []
   })
   // The first of each path, in the order each first came.
-  return Arr.dedupeWith(mounted, (a, b) => a.path === b.path)
+  const seen = new Set<string>()
+  return Arr.filter(mounted, ({ path }) => !seen.has(path) && seen.add(path).has(path))
+}
+
+/* ── A moment of the log ─────────────────────────────────────────────────── */
+
+/**
+ * A visit's log as a player asks after it, every frame it draws: what each part was in after each of its
+ * own frames, and where each kind of sample is, so that a moment is found and not walked to.
+ */
+// effect-allow(prefer-schema): made and read here alone, for every frame a player draws; its maps are filled as they are asked for
+type TIndex = {
+  /** The latest moment any frame up to each one said: what a moment is looked up in. */
+  readonly frames_at: ReadonlyArray<number>
+  /** Each part's own frames, by its path: their places in the log. */
+  readonly by_path: ReadonlyMap<string, ReadonlyArray<number>>
+  /** Each part's state after each of its own frames, made when it is first asked after. */
+  readonly states: Map<string, ReadonlyArray<TPartState | null>>
+  /** As `frames_at`, over the samples beside the log. */
+  readonly side_at: ReadonlyArray<number>
+  /** Each kind's samples, by its tag: their places. */
+  readonly by_tag: ReadonlyMap<TSide['_tag'], ReadonlyArray<number>>
+}
+
+/** Each log's index, for as long as the log is held. */
+const indexes = new WeakMap<TVisitLog, TIndex>()
+
+/** The latest of the moments up to each one: one that does not say when is as late as those before it. */
+const latest = (moments: ReadonlyArray<Option.Option<number>>): ReadonlyArray<number> =>
+  Arr.drop(
+    Arr.scan(moments, Number.NEGATIVE_INFINITY, (last, at) =>
+      at.pipe(
+        Option.filter((when) => when > last),
+        Option.getOrElse(() => last),
+      ),
+    ),
+    1,
+  )
+
+/** Where each value is, by what it is called. */
+const places = <A, K>(values: ReadonlyArray<A>, name: (value: A) => K): ReadonlyMap<K, ReadonlyArray<number>> => {
+  const found = new Map<K, Array<number>>()
+  Arr.forEach(values, (value, at) => {
+    const key = name(value)
+    const held = found.get(key)
+    if (Predicate.isUndefined(held)) found.set(key, [at])
+    else held.push(at)
+  })
+  return found
+}
+
+const index_of = (log: TVisitLog): TIndex => {
+  const known = indexes.get(log)
+  if (Predicate.isNotUndefined(known)) return known
+  const index: TIndex = {
+    frames_at: latest(Arr.map(log.frames, at_of)),
+    by_path: places(log.frames, (frame) => string_of(frame, 'path')),
+    states: new Map(),
+    side_at: latest(Arr.map(log.side, (item) => Option.some(item.at))),
+    by_tag: places(log.side, (item) => item._tag),
+  }
+  indexes.set(log, index)
+  return index
+}
+
+/** How many of `sorted` come before the first that is `past`: halved to, since they only grow. */
+const before = (sorted: ReadonlyArray<number>, past: (value: number) => boolean): number => {
+  // effect-allow(no-let): a binary search, in every frame a player draws
+  let from = 0
+  // effect-allow(no-let): as above
+  let to = sorted.length
+  // effect-allow(no-loop): as above
+  while (from < to) {
+    const middle = (from + to) >> 1
+    if (past(sorted[middle] ?? Number.POSITIVE_INFINITY)) to = middle
+    else from = middle + 1
+  }
+  return from
 }
 
 /** One part's state at a moment, as the log sent it: its Model, props and results are the product's own. */
@@ -101,15 +179,18 @@ export const PartState = Schema.Struct({
 })
 export type TPartState = typeof PartState.Type
 
-/** The state `path` was in at `at`: its last Model, props and results the log sent before it. */
-export const state_at = (log: TVisitLog, path: string, at: number): TPartState | null =>
-  Option.getOrNull(
-    Arr.reduce(
-      Arr.takeWhile(log.frames, (frame) => !Option.exists(at_of(frame), (when) => when > at)),
-      Option.none<TPartState>(),
-      (state, frame) => (field(frame, 'path') === path ? stepped(state, frame) : state),
-    ),
-  )
+/** The state `path` was in at `at`: its last Model, props and results the log sent before it. The same moment's is the same value. */
+export const state_at = (log: TVisitLog, path: string, at: number): TPartState | null => {
+  const { frames_at, by_path, states } = index_of(log)
+  const own = path === '' ? [] : (by_path.get(path) ?? [])
+  const known = states.get(path)
+  const made =
+    known ?? Arr.map(Arr.drop(Arr.scan(own, Option.none<TPartState>(), (state, place) => stepped(state, log.frames[place])), 1), Option.getOrNull)
+  if (Predicate.isUndefined(known)) states.set(path, made)
+  // The log up to the first frame after the moment; of it, the part's own.
+  const said = before(frames_at, (when) => when > at)
+  return made[before(own, (place) => place >= said) - 1] ?? null
+}
 
 /** A part's state after one frame of its own. A frame that sends no results keeps the last ones. */
 const stepped = (state: Option.Option<TPartState>, frame: TFrame): Option.Option<TPartState> => {
@@ -172,11 +253,15 @@ export const moments_of = (
 }
 
 /** The last sample of a kind at or before `at`. */
-const last_at = <T extends TSide['_tag']>(log: TVisitLog, tag: T, at: number): Option.Option<Extract<TSide, { readonly _tag: T }>> =>
-  Arr.findLast(
-    Arr.takeWhile(log.side, (item) => item.at <= at),
+const last_at = <T extends TSide['_tag']>(log: TVisitLog, tag: T, at: number): Option.Option<Extract<TSide, { readonly _tag: T }>> => {
+  const { side_at, by_tag } = index_of(log)
+  const own = by_tag.get(tag) ?? []
+  const said = before(side_at, (when) => !(when <= at))
+  return Option.filter(
+    Option.fromUndefinedOr(log.side[own[before(own, (place) => place >= said) - 1] ?? -1]),
     (item): item is Extract<TSide, { readonly _tag: T }> => item._tag === tag,
   )
+}
 
 /** The window the reader had before the visit said, a laptop's. */
 export const WINDOW_FIRST = { width: 1280, height: 800 } as const
@@ -207,9 +292,10 @@ export const stage_at = (log: TVisitLog, at: number): TStage => {
     path: Option.match(last_at(log, 'Page', at), { onNone: () => '', onSome: (page) => page.path }),
     scroll: Option.match(scroll, { onNone: () => ({ x: 0, y: 0 }), onSome: ({ x, y }) => ({ x, y }) }),
     pointer: Option.match(last_at(log, 'Pointer', at), { onNone: () => null, onSome: ({ x, y }) => ({ x, y }) }),
-    presses: Arr.flatMap(log.side, (item) =>
-      item._tag === 'Press' && item.at <= at && at - item.at < PRESS_MS ? [{ x: item.x, y: item.y, age: at - item.at }] : [],
-    ),
+    presses: Arr.flatMap(index_of(log).by_tag.get('Press') ?? [], (place) => {
+      const item = log.side[place]
+      return item?._tag === 'Press' && item.at <= at && at - item.at < PRESS_MS ? [{ x: item.x, y: item.y, age: at - item.at }] : []
+    }),
     visible: Option.match(last_at(log, 'Visibility', at), { onNone: () => true, onSome: (said) => said.visible }),
   }
 }
