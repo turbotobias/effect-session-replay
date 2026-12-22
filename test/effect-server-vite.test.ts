@@ -1,5 +1,5 @@
 /**
- * The Vite plugin (`../src/vite`), plain JavaScript over Effect: what it says
+ * The Vite plugin (`../src/vite`): what it says
  * to a page, which addresses may watch, its hooks as Vite calls them, and the
  * dev server's middleware over a real Node server.
  */
@@ -12,7 +12,7 @@ import { join } from 'node:path'
 import { assert, describe, it } from '@effect/vitest'
 import * as Effect from 'effect/Effect'
 
-import sessionReplay, { loopback, options_said } from '../src/vite/index.js'
+import sessionReplay, { loopback, options_said } from '../src/vite'
 
 type TMiddleware = (req: IncomingMessage, res: ServerResponse, next: (error?: unknown) => void) => void
 

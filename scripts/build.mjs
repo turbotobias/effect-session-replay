@@ -1,8 +1,9 @@
 /**
- * The core built to JavaScript, for Node (v0.7.0): `dist/`, what the package's `node` exports
- * point to, so `effect-session-replay/handler` and `effect-session-replay/node` run under plain Node with no bundler.
- * Bundlers and Workers read the TypeScript in `src/` as before. Committed, and `test/dist.test.ts`
- * fails when it is not this build of today's `src/`.
+ * The core built to JavaScript, for Node: `dist/`, what the package's `node` exports and its Vite
+ * plugin point to, so `effect-session-replay/handler`, `effect-session-replay/node` and
+ * `effect-session-replay/vite` run under plain Node with no bundler. Bundlers and Workers read the
+ * TypeScript in `src/`. Committed, and `test/dist.test.ts` fails when it is not this build of
+ * today's `src/`.
  *
  * node scripts/build.mjs [--check]
  */
@@ -14,8 +15,8 @@ import { fileURLToPath } from 'node:url'
 const CORE = join(dirname(fileURLToPath(import.meta.url)), '..')
 const DIST = join(CORE, 'dist')
 
-/** What Node is given: the server's halves, each its own file, what they share in chunks. */
-export const ENTRIES = { handler: 'src/handler/index.ts', node: 'src/node/index.ts' }
+/** What Node is given: the server's halves and the Vite plugin, each its own file, what they share in chunks. */
+export const ENTRIES = { handler: 'src/handler/index.ts', node: 'src/node/index.ts', vite: 'src/vite/index.ts' }
 
 /** The build, in memory: each file's path under `dist/` and its text. */
 export const built = async () => {
@@ -28,7 +29,7 @@ export const built = async () => {
     format: 'esm',
     platform: 'node',
     target: 'node22',
-    external: ['effect', 'effect/*', '@effect/ui', '@effect/ui/*'],
+    external: ['effect', 'effect/*', '@effect/ui', '@effect/ui/*', 'vite'],
     chunkNames: 'chunk-[hash]',
     legalComments: 'none',
     banner: { js: '// Built from src/ by scripts/build.mjs: edit the TypeScript, never this.' },
