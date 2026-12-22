@@ -24,12 +24,12 @@ import type { TDrawnReport } from '../domain/drawn'
 import {
   HEADS,
   HeadStored,
-  ReplayId,
   chunk_key,
   chunks_prefix,
   head_key,
   id_of_name,
   seq_of_key,
+  type ReplayId,
   type TReplay,
   type TReplayList,
   type TReplayOpened,
@@ -38,7 +38,9 @@ import { ReplayStorage, type TReplayBucket } from '../seams'
 import { story_filter_said, story_matches, type TStoryFilter } from '../story/model'
 import { memory_bucket } from '../testing/bucket'
 import {
+  AT_ONCE,
   delete_all,
+  DELETE_MOST,
   keys_under,
   listed,
   objects_of,
@@ -46,6 +48,7 @@ import {
   ReplayObjects,
   type ErrorBucket,
   type TBucketMeta,
+  type TBucketObject,
   type TReplayObjects,
 } from './bucket'
 import { count_drawn, keep_drawn, PROBES, sweep_drawn } from './health'
@@ -62,11 +65,18 @@ export const RETENTION_RULE = (bucket: string): string =>
   `wrangler r2 bucket lifecycle add ${bucket} replay-${RETENTION_DAYS}d --expire-days ${RETENTION_DAYS}`
 
 /**
- * `'not_found'` — no replay by that name, or no such chunk of it: a 404.
- * `'store'` — the bucket itself did not answer.
+ * Why the store could not, on which key (or the name it was asked for), and
+ * what it threw when something did:
+ *
+ * - `'not_found'` — no replay by that name, or no such chunk of it: a 404;
+ * - `'head'` — a head that does not encode: the tags a product's
+ *   `ReplayVisits.stored` keeps are the one part of it no Schema has read;
+ * - `'store'` — the bucket itself did not answer.
  */
-export class ErrorReplays extends Schema.TaggedError<ErrorReplays>()('ErrorReplays', {
-  reason: Schema.Literals(['not_found', 'store']),
+export class ErrorReplays extends Schema.TaggedError<ErrorReplays, { readonly brand: unique symbol }>()('ErrorReplays', {
+  reason: Schema.Literals(['not_found', 'head', 'store']),
+  key: Schema.String,
+  cause: Schema.optionalKey(Schema.Defect()),
 }) {}
 
 /** How many rows a page of the console's list holds. */
@@ -77,11 +87,9 @@ export const SCAN_MOST = 1_000
 
 const decode_head = Schema.decodeUnknownOption(HeadStored)
 const encode_head = Schema.encodeEffect(HeadStored)
-const decode_id = Schema.decodeUnknownOption(ReplayId)
 
-/** The id a replay's name carries, branded: none for a name that is not one. */
-export const id_in = (name: string): Option.Option<typeof ReplayId.Type> =>
-  Option.flatMap(Option.fromNullOr(id_of_name(name)), decode_id)
+/** The id a replay's name carries: none for a name that is not one. */
+export const id_in = (name: string): Option.Option<typeof ReplayId.Type> => Option.fromNullOr(id_of_name(name))
 
 /** A head's row, from its key and its metadata — or nothing, for one that does not read. */
 export const row_of = (key: string, metadata: TBucketMeta | undefined): Option.Option<TReplay> => {
@@ -91,12 +99,12 @@ export const row_of = (key: string, metadata: TBucketMeta | undefined): Option.O
   )
 }
 
-/** The bucket did not answer: said in the product's logs, and to the caller as `store`. */
-export const unanswered = Effect.fn('replays.unanswered')(function* (error: ErrorBucket) {
-  yield* Effect.logWarning('replay bucket did not answer').pipe(
+/** The bucket did not answer: said in the product's logs with what it threw, and to the caller as `store`. */
+export const unanswered = Effect.fnUntraced(function* (error: ErrorBucket): Effect.fn.Return<never, ErrorReplays> {
+  yield* Effect.logWarning('replay bucket did not answer', error.cause).pipe(
     Effect.annotateLogs({ 'replay.call': error.call, 'replay.key': error.key }),
   )
-  return yield* new ErrorReplays({ reason: 'store' })
+  return yield* ErrorReplays.make({ reason: 'store', key: error.key, cause: error })
 })
 
 /** A bucket's work, its failure as the store's. */
@@ -118,7 +126,7 @@ export class Replays extends Context.Service<
     readonly put: TReplayPut
     /**
      * A page of the list, newest first, from where the last page stopped: `size` rows at most —
-     * with a filter (v0.4.0), only visits whose story says it, read through at most
+     * with a filter, only visits whose story says it, read through at most
      * {@link SCAN_MOST} heads a page, so a page may hold fewer with a cursor to go on from.
      */
     readonly list: (
@@ -138,7 +146,7 @@ export class Replays extends Context.Service<
      */
     readonly sweep: (before: number) => Effect.Effect<number, ErrorReplays>
     /**
-     * The nightly probe's visits (v0.5.0), kept apart under `probe/` (`./health.ts`):
+     * The nightly probe's visits, kept apart under `probe/` (`./health.ts`):
      * `put` as a reader's chunk; `take` reads one back whole, then forgets it.
      */
     readonly probe: {
@@ -147,7 +155,7 @@ export class Replays extends Context.Service<
         name: string,
       ) => Effect.Effect<{ readonly replay: TReplay; readonly chunks: ReadonlyArray<ArrayBuffer> }, ErrorReplays>
     }
-    /** Keep what a console's player heard of a replay it drew (v0.5.0): once a replay, player and problem. */
+    /** Keep what a console's player heard of a replay it drew: once a replay, player and problem. */
     readonly drawn: (name: string, report: TDrawnReport) => Effect.Effect<void, ErrorReplays>
     /** How many reports were heard since `since`. */
     readonly undrawn: (since: number) => Effect.Effect<number, ErrorReplays>
@@ -168,12 +176,16 @@ export class Replays extends Context.Service<
     Replays.layerFrom(objects)
 }
 
-/** The visit's id in its name, or `not_found`: a name that is not one names nothing. */
-const named = (name: string): Effect.Effect<typeof ReplayId.Type, ErrorReplays> =>
-  Option.match(id_in(name), {
-    onNone: () => Effect.fail(new ErrorReplays({ reason: 'not_found' })),
-    onSome: Effect.succeed,
-  })
+/** What was asked for, or `not_found` by its key. */
+const found = <A>(kept: Option.Option<A>, key: string): Effect.Effect<A, ErrorReplays> =>
+  Effect.fromOption(kept, () => ErrorReplays.make({ reason: 'not_found', key }))
+
+/** The visit's id in its name: a name that is not one names nothing. */
+const named = (name: string): Effect.Effect<typeof ReplayId.Type, ErrorReplays> => found(id_in(name), name)
+
+/** The rows of the heads a listing names, each that reads. */
+const rows_of = (heads: ReadonlyArray<TBucketObject>): Array<TReplay> =>
+  Arr.getSomes(Arr.map(heads, (head) => row_of(head.key, head.customMetadata)))
 
 /** Where a listing goes on from: nothing for the first page. */
 const from_cursor = (at: Option.Option<string>) =>
@@ -200,7 +212,7 @@ const heads_from = Effect.fnUntraced(function* (
     include: ['customMetadata'],
     ...from_cursor(at),
   })
-  const rows = [...kept, ...Arr.getSomes(page.objects.map((object) => row_of(object.key, object.customMetadata))).filter(keeps)]
+  const rows = [...kept, ...Arr.filter(rows_of(page.objects), keeps)]
   const next = page.truncated ? Option.fromUndefinedOr(page.cursor) : Option.none()
   const now_read = read + page.objects.length
   return Option.isSome(next) && rows.length < size && now_read < SCAN_MOST
@@ -208,83 +220,92 @@ const heads_from = Effect.fnUntraced(function* (
     : { replays: rows, cursor: Option.getOrNull(next) }
 })
 
-/** A replay deleted: its chunks, a thousand a call (R2's own ceiling on one delete), then its head. */
-const forget_whole = Effect.fnUntraced(function* (objects: TReplayObjects, id: string, name: string) {
-  const keys = yield* keys_under(objects, chunks_prefix(id))
-  yield* delete_all(objects, keys)
-  yield* objects.delete([head_key(name)])
-  yield* Effect.annotateCurrentSpan({ 'replay.chunks': keys.length })
-})
-
 /** A store's own work over a bucket: what a reader's replays and the probe's both are. */
 const plain = (objects: TReplayObjects): Omit<Replays['Service'], 'probe' | 'drawn' | 'undrawn'> => ({
-  put: Effect.fn('replays.put')(function* ({ name, seq, body, head }) {
+  put: Effect.fn('replay.store.put')(function* ({ name, seq, body, head }) {
     const id = yield* named(name)
     yield* Effect.annotateCurrentSpan({ 'replay.id': id, 'replay.seq': seq, 'replay.bytes': body.byteLength })
-    // A head that does not encode is the caller's bug, never the bucket's: it dies.
-    const said = yield* encode_head(head).pipe(Effect.orDie)
+    const said = yield* encode_head(head).pipe(
+      Effect.mapError((cause) => ErrorReplays.make({ reason: 'head', key: head_key(name), cause })),
+    )
     // The chunk first: a head that names a chunk the bucket lost would open
     // to a gap, where a chunk without its head is only not listed yet.
     yield* stored(objects.put(chunk_key(id, seq), body))
     yield* stored(objects.put(head_key(name), null, { head: said }))
   }),
 
-  list: Effect.fn('replays.list')(function* (cursor, size = LIST_PAGE, filter) {
-    yield* Option.match(Option.fromUndefinedOr(filter), {
-      onNone: () => Effect.void,
-      onSome: (said) => Effect.annotateCurrentSpan({ 'replay.filter': story_filter_said(said) }),
-    })
-    const keeps = (row: TReplay) =>
-      Option.match(Option.fromUndefinedOr(filter), { onNone: () => true, onSome: (said) => story_matches(row.story, said) })
+  list: Effect.fn('replay.store.list')(function* (cursor, size = LIST_PAGE, filter) {
+    const asked = Option.fromUndefinedOr(filter)
+    if (Option.isSome(asked)) yield* Effect.annotateCurrentSpan({ 'replay.filter': story_filter_said(asked.value) })
+    const keeps = (row: TReplay) => Option.match(asked, { onNone: () => true, onSome: (said) => story_matches(row.story, said) })
     const page = yield* stored(heads_from(objects, Option.fromNullOr(cursor), [], 0, size, keeps))
     yield* Effect.annotateCurrentSpan({ 'replay.rows': page.replays.length })
     return page
   }),
 
-  open: Effect.fn('replays.open')(function* (name) {
+  open: Effect.fn('replay.store.open')(function* (name) {
     const id = yield* named(name)
-    const heads = yield* stored(objects.list({ prefix: head_key(name), limit: 1, include: ['customMetadata'] }))
-    const row = Option.flatMap(
-      Arr.findFirst(heads.objects, (object) => object.key === head_key(name)),
-      (object) => row_of(object.key, object.customMetadata),
+    const key = head_key(name)
+    const [heads, keys] = yield* Effect.all(
+      [
+        stored(objects.list({ prefix: key, limit: 1, include: ['customMetadata'] })),
+        stored(keys_under(objects, chunks_prefix(id))),
+      ],
+      { concurrency: 2 },
     )
-    if (Option.isNone(row)) return yield* new ErrorReplays({ reason: 'not_found' })
-    const keys = yield* stored(keys_under(objects, chunks_prefix(id)))
-    const chunks = Arr.getSomes(keys.map((key) => Option.fromNullOr(seq_of_key(key))))
+    const head = Arr.findFirst(heads.objects, (object) => object.key === key)
+    const replay = yield* found(
+      Option.flatMap(head, (object) => row_of(object.key, object.customMetadata)),
+      key,
+    )
+    const chunks = Arr.getSomes(Arr.map(keys, (at) => Option.fromNullOr(seq_of_key(at))))
     yield* Effect.annotateCurrentSpan({ 'replay.id': id, 'replay.chunks': chunks.length })
-    return { replay: row.value, chunks }
+    return { replay, chunks }
   }),
 
-  chunk: Effect.fn('replays.chunk')(function* (name, seq) {
+  chunk: Effect.fn('replay.store.chunk')(function* (name, seq) {
     const id = yield* named(name)
     yield* Effect.annotateCurrentSpan({ 'replay.id': id, 'replay.seq': seq })
-    const found = yield* stored(objects.get(chunk_key(id, seq)))
-    if (Option.isNone(found)) return yield* new ErrorReplays({ reason: 'not_found' })
-    yield* Effect.annotateCurrentSpan({ 'replay.bytes': found.value.byteLength })
-    return found.value
+    const key = chunk_key(id, seq)
+    const kept = yield* stored(objects.get(key))
+    const bytes = yield* found(kept, key)
+    yield* Effect.annotateCurrentSpan({ 'replay.bytes': bytes.byteLength })
+    return bytes
   }),
 
-  forget: Effect.fn('replays.forget')(function* (name) {
+  forget: Effect.fn('replay.store.forget')(function* (name) {
     const id = yield* named(name)
-    yield* Effect.annotateCurrentSpan({ 'replay.id': id })
-    yield* stored(forget_whole(objects, id, name))
+    const keys = yield* stored(keys_under(objects, chunks_prefix(id)))
+    yield* Effect.annotateCurrentSpan({ 'replay.id': id, 'replay.chunks': keys.length })
+    yield* stored(delete_all(objects, keys))
+    yield* stored(objects.delete([head_key(name)]))
   }),
 
-  sweep: Effect.fn('replays.sweep')(function* (before) {
+  sweep: Effect.fn('replay.store.sweep')(function* (before) {
     // Newest first by key, so the old are at the end: every head is read, a page at a time.
-    const heads = yield* stored(
-      Stream.runCollect(listed(objects, { prefix: HEADS, include: ['customMetadata'] })),
+    const heads = yield* listed(objects, { prefix: HEADS, include: ['customMetadata'] }).pipe(Stream.runCollect, stored)
+    const rows = rows_of(heads)
+    const old = Arr.filter(rows, (row) => row.last < before)
+    // Every chunk before any head: a sweep cut short leaves the heads, which the next one starts from.
+    const went = yield* Stream.fromIterable(Arr.getSomes(Arr.map(old, (row) => id_in(row.name)))).pipe(
+      Stream.mapEffect((id) => keys_under(objects, chunks_prefix(id)), { concurrency: AT_ONCE }),
+      Stream.flattenIterable,
+      Stream.grouped(DELETE_MOST),
+      Stream.mapEffect((keys) => Effect.as(objects.delete(keys), keys.length), { concurrency: AT_ONCE }),
+      Stream.runSum,
+      stored,
     )
-    const old = Arr.getSomes(heads.map((object) => row_of(object.key, object.customMetadata)))
-      .filter((row) => row.last < before)
-      .map((row) => row.name)
-    yield* Effect.forEach(
-      old,
-      (name) =>
-        Option.match(id_in(name), { onNone: () => Effect.void, onSome: (id) => stored(forget_whole(objects, id, name)) }),
-      { discard: true },
+    yield* stored(
+      delete_all(
+        objects,
+        Arr.map(old, (row) => head_key(row.name)),
+      ),
     )
-    yield* Effect.annotateCurrentSpan({ 'replay.swept': old.length })
+    yield* Effect.annotateCurrentSpan({
+      'replay.swept': old.length,
+      'replay.chunks': went,
+      'replay.unread': heads.length - rows.length,
+    })
     return old.length
   }),
 })
@@ -295,7 +316,7 @@ const make = (objects: TReplayObjects): Replays['Service'] => {
   return {
     ...readers,
     // Retention covers the probe's leftovers (a probe that died before it read back) and the reports.
-    sweep: Effect.fn('replays.sweep.all')(function* (before) {
+    sweep: Effect.fnUntraced(function* (before) {
       const went = yield* readers.sweep(before)
       const probed = yield* probes.sweep(before)
       const heard = yield* stored(sweep_drawn(objects, before))
@@ -303,20 +324,15 @@ const make = (objects: TReplayObjects): Replays['Service'] => {
     }),
     probe: {
       put: probes.put,
-      take: Effect.fn('replays.probe.take')(function* (name) {
+      take: Effect.fn('replay.probe.take')(function* (name) {
         const opened = yield* probes.open(name)
-        const chunks = yield* Effect.forEach(opened.chunks, (seq) => probes.chunk(name, seq))
+        const chunks = yield* Effect.forEach(opened.chunks, (seq) => probes.chunk(name, seq), { concurrency: AT_ONCE })
         yield* probes.forget(name)
         yield* Effect.annotateCurrentSpan({ 'replay.chunks': chunks.length })
         return { replay: opened.replay, chunks }
       }),
     },
-    drawn: Effect.fn('replays.drawn')(function* (name, report) {
-      if (Option.isNone(id_in(name))) return yield* new ErrorReplays({ reason: 'not_found' })
-      yield* stored(keep_drawn(objects, name, report))
-    }),
-    undrawn: Effect.fn('replays.undrawn')(function* (since) {
-      return yield* stored(count_drawn(objects, since))
-    }),
+    drawn: (name, report) => Effect.andThen(named(name), stored(keep_drawn(objects, name, report))),
+    undrawn: (since) => stored(count_drawn(objects, since)),
   }
 }

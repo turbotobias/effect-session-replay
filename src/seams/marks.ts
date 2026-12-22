@@ -78,7 +78,7 @@ export type TMarksAbout = typeof MarksAbout.Type
  * Schema one: the seams are loaded in a guest's browser, which never reaches
  * `effect/Schema` (test/browser.test.ts).
  */
-// effect-allow(no-data-error): the seams are a browser entry kept off effect/Schema (test/browser.test.ts)
+// @effect-diagnostics-next-line preferSchemaTaggedError:off the seams are a browser entry kept off effect/Schema (test/browser.test.ts)
 export class ErrorMarksVisits extends Data.TaggedError('ErrorMarksVisits')<{
   // effect-allow(no-unknown): whatever the product's own database threw; products construct it with theirs
   readonly cause: unknown

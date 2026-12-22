@@ -226,11 +226,12 @@ describe('memory_objects', () => {
 describe('health', () => {
   const report = { player: 'web', problem: 'no-page' } as const
 
-  it('keys a report by visit, player and problem; reads its time, none as 0', () => {
+  it('keys a report by visit, player and problem; reads its time, or none', () => {
     assert.strictEqual(drawn_key('v', report), 'drawn/v/web/no-page')
     assert.deepStrictEqual(Schema.encodeSync(DrawnMeta)({ at: 5 }), { at: '5' })
-    assert.strictEqual(heard_at({ key: 'k', customMetadata: { at: '42' } }), 42)
-    assert.strictEqual(heard_at({ key: 'k' }), 0)
+    assert.deepStrictEqual(heard_at({ key: 'k', customMetadata: { at: '42' } }), Option.some(42))
+    assert.isTrue(Option.isNone(heard_at({ key: 'k' })))
+    assert.isTrue(Option.isNone(heard_at({ key: 'k', customMetadata: { at: 'soon' } })))
     assert.strictEqual(base64_of(new Uint8Array([1, 2, 3])), 'AQID')
   })
 

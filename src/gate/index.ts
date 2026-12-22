@@ -25,6 +25,7 @@
  *   on one is not recorded, and a recorded tab keeps nothing while it is on one.
  */
 
+// @effect-diagnostics preferEffectArray:off preferEffectString:off every page's first load: effect/Array and effect/String add 459 bytes to the gate's 677, gzipped
 import type { GateRules, Tab } from './shapes'
 
 /**

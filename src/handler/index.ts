@@ -1,5 +1,5 @@
 /**
- * The server's half in one line (v0.7.0): the routes a recording tab sends to and a viewer reads,
+ * The server's half in one line: the routes a recording tab sends to and a viewer reads,
  * over your own bucket.
  *
  * ```ts
@@ -26,18 +26,20 @@ import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
 import * as Predicate from 'effect/Predicate'
 import * as Schema from 'effect/Schema'
-import { HttpRouter, HttpServerRequest, type HttpServerResponse } from 'effect/http'
+import { HttpRouter, HttpServerRequest } from 'effect/http'
 
 import { ReplayForbidden, ReplayWatcher } from '../api'
 import { DEFAULT_COOKIE, DEFAULT_ENDPOINT, ReplayGate, ReplayStorage, type TReplayBucket } from '../seams'
+import { mounted, over_seams, refused } from '../server/door'
 import {
-  chunk_route,
-  drawn_route,
-  forget_route,
-  list_route,
-  open_route,
-  watch_chunk_route,
-  watch_forget_route,
+  chunk_endpoint,
+  drawn_endpoint,
+  forget_endpoint,
+  list_endpoint,
+  open_endpoint,
+  ReplayDoorLive,
+  watch_chunk_endpoint,
+  watch_forget_endpoint,
 } from '../server/ingest'
 import { Replays } from '../server/store'
 
@@ -59,7 +61,7 @@ export type THandlerOptions = {
 }
 
 /** The product's own answer failed: it threw, or its Promise rejected. */
-export class ErrorAsked extends Schema.TaggedError<ErrorAsked>()('ErrorAsked', {
+export class ErrorAsked extends Schema.TaggedError<ErrorAsked, { readonly brand: unique symbol }>()('ErrorAsked', {
   question: Schema.Literals(['watch', 'admits']),
   cause: Schema.Defect(),
 }) {}
@@ -68,12 +70,20 @@ export class ErrorAsked extends Schema.TaggedError<ErrorAsked>()('ErrorAsked', {
  * A yes or no from the product, as it answers: at once, or in a Promise. An
  * answer that throws or rejects is a no, and said in the product's logs.
  */
-export const asked = Effect.fn('replay.asked')(
+export const asked = Effect.fn('replay.handler.ask')(
   function* (question: ErrorAsked['question'], ask: () => boolean | Promise<boolean>) {
-    const said = yield* Effect.try({ try: ask, catch: (cause) => new ErrorAsked({ question, cause }) })
-    return Predicate.isPromiseLike(said)
-      ? yield* Effect.tryPromise({ try: () => said, catch: (cause) => new ErrorAsked({ question, cause }) })
-      : said
+    // effect-allow(no-unknown): whatever the product's own answer threw
+    const failed = (cause: unknown) => ErrorAsked.make({ question, cause })
+    const answer = yield* Effect.try({
+      try: () => {
+        const said = ask()
+        return Predicate.isPromiseLike(said)
+          ? Effect.tryPromise({ try: () => said, catch: failed })
+          : Effect.succeed(said)
+      },
+      catch: failed,
+    })
+    return yield* answer
   },
   Effect.catchTag('ErrorAsked', (error) =>
     Effect.logWarning(`replay: the product's ${error.question} failed, so it is a no`, error.cause).pipe(
@@ -93,13 +103,13 @@ const watcher = (watch: THandlerOptions['watch']): Layer.Layer<ReplayWatcher> =>
   Layer.succeed(
     ReplayWatcher,
     ReplayWatcher.of(
-      Effect.fn('replay.watcher')(function* (endpoint) {
+      Effect.fn('replay.watcher.check')(function* (endpoint) {
         const request = yield* HttpServerRequest.HttpServerRequest
         const allowed = yield* Option.match(Option.fromUndefinedOr(watch), {
           onNone: () => Effect.succeed(false),
           onSome: (ask) => asked('watch', () => ask(web_request(request))),
         })
-        if (!allowed) return yield* new ReplayForbidden()
+        if (!allowed) return yield* refused(ReplayForbidden.make(), 'not_let_in')
         return yield* endpoint
       }),
     ),
@@ -108,28 +118,32 @@ const watcher = (watch: THandlerOptions['watch']): Layer.Layer<ReplayWatcher> =>
 /** The replay routes as an Effect `HttpRouter` layer, their seams given: merge it into your router. */
 export const routes = (options: THandlerOptions) => {
   const base = options.endpoint ?? DEFAULT_ENDPOINT
-  const seams = Layer.mergeAll(
-    Replays.layer.pipe(Layer.provideMerge(ReplayStorage.layer(options.bucket))),
-    ReplayGate.layer({
-      cookie: options.cookie ?? DEFAULT_COOKIE,
-      ...Option.match(Option.fromUndefinedOr(options.admits), {
-        onNone: () => ({}),
-        onSome: (admits) => ({ admits: (address: string) => asked('admits', () => admits(address)) }),
-      }),
+  const gate = ReplayGate.layer({
+    cookie: options.cookie ?? DEFAULT_COOKIE,
+    ...Option.match(Option.fromUndefinedOr(options.admits), {
+      onNone: () => ({}),
+      onSome: (admits) => ({ admits: (address: string) => asked('admits', () => admits(address)) }),
     }),
-    watcher(options.watch),
+  })
+  const seams = Layer.mergeAll(Replays.layer, ReplayDoorLive).pipe(
+    Layer.provideMerge(Layer.mergeAll(ReplayStorage.layer(options.bucket), gate)),
+    Layer.merge(watcher(options.watch)),
   )
-  const served = <E, R>(route: Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>) =>
-    route.pipe(Effect.provide(seams))
-  return HttpRouter.addAll([
-    HttpRouter.route('POST', `${base}/replay/:id/forget`, served(forget_route)),
-    HttpRouter.route('POST', `${base}/replay/:id/:seq([0-9]+)`, served(chunk_route)),
-    HttpRouter.route('GET', `${base}/admin/replays`, served(list_route)),
-    HttpRouter.route('GET', `${base}/admin/replays/:name`, served(open_route)),
-    HttpRouter.route('GET', `${base}/admin/replays/:name/:seq([0-9]+)`, served(watch_chunk_route)),
-    HttpRouter.route('POST', `${base}/admin/replays/:name/drawn`, served(drawn_route)),
-    HttpRouter.route('POST', `${base}/admin/replays/:name/forget`, served(watch_forget_route)),
-  ])
+  const served = HttpRouter.addAll(
+    Effect.all(
+      [
+        mounted('POST', `${base}/replay/:id/forget`, forget_endpoint),
+        mounted('POST', `${base}/replay/:id/:seq([0-9]+)`, chunk_endpoint),
+        mounted('GET', `${base}/admin/replays`, list_endpoint),
+        mounted('GET', `${base}/admin/replays/:name`, open_endpoint),
+        mounted('GET', `${base}/admin/replays/:name/:seq([0-9]+)`, watch_chunk_endpoint),
+        mounted('POST', `${base}/admin/replays/:name/drawn`, drawn_endpoint),
+        mounted('POST', `${base}/admin/replays/:name/forget`, watch_forget_endpoint),
+      ],
+      { concurrency: 1 },
+    ),
+  )
+  return over_seams(served, seams)
 }
 
 /** Is this path one of the replay routes under `base`? */
@@ -145,7 +159,7 @@ type TWebApp = {
  * One request through the routes, in its own span: the router's spans are its
  * children, as it runs in this fiber's services.
  */
-const served = Effect.fn('replay.handler', { kind: 'server' })(function* (app: TWebApp, request: Request) {
+const served = Effect.fn('replay.handler.fetch', { kind: 'server' })(function* (app: TWebApp, request: Request) {
   yield* Effect.annotateCurrentSpan({ 'http.method': request.method })
   const context = yield* Effect.context<never>()
   return yield* Effect.promise(() => app.handler(request, context))

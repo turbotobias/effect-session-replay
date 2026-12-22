@@ -1,5 +1,5 @@
 /**
- * The product's bucket as Effect (v0.9.0): `ReplayObjects`, what the stores
+ * The product's bucket as Effect: `ReplayObjects`, what the stores
  * (`./store.ts`, `../server-marks/store.ts`) read and write, its calls typed
  * in their failure (`ErrorBucket`) and each in its own span.
  *
@@ -17,6 +17,7 @@ import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as ManagedRuntime from 'effect/ManagedRuntime'
 import * as Option from 'effect/Option'
+import * as Order from 'effect/Order'
 import * as Predicate from 'effect/Predicate'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
@@ -28,7 +29,7 @@ export const BucketCall = Schema.Literals(['put', 'get', 'read', 'list', 'delete
 export type TBucketCall = typeof BucketCall.Type
 
 /** The bucket did not answer: which call, on which key (or prefix), and what it threw. */
-export class ErrorBucket extends Schema.TaggedError<ErrorBucket>()('ErrorBucket', {
+export class ErrorBucket extends Schema.TaggedError<ErrorBucket, { readonly brand: unique symbol }>()('ErrorBucket', {
   call: BucketCall,
   key: Schema.String,
   cause: Schema.Defect(),
@@ -50,7 +51,7 @@ export const BucketListing = Schema.Struct({
   prefix: Schema.String,
   limit: Schema.optionalKey(Schema.Int),
   cursor: Schema.optionalKey(Schema.String),
-  include: Schema.optionalKey(Schema.Array(Schema.Literal('customMetadata'))),
+  include: Schema.Literal('customMetadata').pipe(Schema.Array, Schema.optionalKey),
 })
 export type TBucketListing = typeof BucketListing.Type
 
@@ -98,7 +99,7 @@ const called = <A>(
   attempt: () => Promise<A>,
   attributes: Readonly<Record<string, string | number>> = {},
 ): Effect.Effect<A, ErrorBucket> =>
-  Effect.tryPromise({ try: attempt, catch: (cause) => new ErrorBucket({ call, key, cause }) }).pipe(
+  Effect.tryPromise({ try: attempt, catch: (cause) => ErrorBucket.make({ call, key, cause }) }).pipe(
     Effect.withSpan(`replay.bucket.${call}`, { kind: 'client', attributes: { 'replay.key': key, ...attributes } }),
   )
 
@@ -117,20 +118,26 @@ const r2_listing = (listing: TBucketListing): Parameters<TReplayBucket['list']>[
 export function objects_of(bucket: TReplayBucket): TReplayObjects {
   return {
     put: (key, body, meta) =>
-      called('put', key, () =>
-        bucket.put(key, body, Predicate.isUndefined(meta) ? undefined : { customMetadata: { ...meta } }),
-      ).pipe(Effect.asVoid),
+      Effect.asVoid(
+        called('put', key, () =>
+          bucket.put(key, body, Predicate.isUndefined(meta) ? undefined : { customMetadata: { ...meta } }),
+        ),
+      ),
     get: (key) =>
       called('get', key, () => bucket.get(key)).pipe(
         Effect.flatMap((found) =>
           Option.match(Option.fromNullishOr(found), {
             onNone: () => Effect.succeedNone,
-            onSome: (object) => called('read', key, () => object.arrayBuffer()).pipe(Effect.map(Option.some)),
+            onSome: (object) => Effect.asSome(called('read', key, () => object.arrayBuffer())),
           }),
         ),
       ),
     list: (listing) => called('list', listing.prefix, () => bucket.list(r2_listing(listing))),
-    delete: (keys) => called('delete', keys[0] ?? '', () => bucket.delete([...keys]), { 'replay.keys': keys.length }),
+    // No key asks nothing of the bucket.
+    delete: (keys) =>
+      Arr.isReadonlyArrayNonEmpty(keys)
+        ? called('delete', keys[0], () => bucket.delete([...keys]), { 'replay.keys': keys.length })
+        : Effect.void,
   }
 }
 
@@ -138,14 +145,12 @@ export function objects_of(bucket: TReplayBucket): TReplayObjects {
 export const objects_under = (objects: TReplayObjects, prefix: string): TReplayObjects => ({
   put: (key, body, meta) => objects.put(prefix + key, body, meta),
   get: (key) => objects.get(prefix + key),
-  delete: (keys) => objects.delete(keys.map((key) => prefix + key)),
+  delete: (keys) => objects.delete(Arr.map(keys, (key) => prefix + key)),
   list: (listing) =>
-    objects.list({ ...listing, prefix: prefix + listing.prefix }).pipe(
-      Effect.map((page) => ({
-        ...page,
-        objects: page.objects.map((object) => ({ ...object, key: object.key.slice(prefix.length) })),
-      })),
-    ),
+    Effect.map(objects.list({ ...listing, prefix: prefix + listing.prefix }), (page) => ({
+      ...page,
+      objects: Arr.map(page.objects, (object) => ({ ...object, key: object.key.slice(prefix.length) })),
+    })),
 })
 
 /** Where a page says the next one starts: none when it is the last. */
@@ -173,13 +178,48 @@ export const keys_under = (objects: TReplayObjects, prefix: string): Effect.Effe
 /** The most keys one delete names: R2's own ceiling. */
 export const DELETE_MOST = 1000
 
+/** How many keys a listing hands back when it is not told, and the most it ever does: R2's own. */
+export const LIST_MOST = 1000
+
+/** How many calls of a bucket run at once, where their order says nothing: a Worker holds six connections a request. */
+export const AT_ONCE = 6
+
 /** Delete every key given, a thousand a call. */
 export const delete_all = Effect.fn('replay.bucket.delete_all')(function* (
   objects: TReplayObjects,
   keys: ReadonlyArray<string>,
 ): Effect.fn.Return<void, ErrorBucket> {
   yield* Effect.annotateCurrentSpan({ 'replay.keys': keys.length })
-  yield* Effect.forEach(Arr.chunksOf(keys, DELETE_MOST), (some) => objects.delete(some), { discard: true })
+  yield* Effect.forEach(Arr.chunksOf(keys, DELETE_MOST), (some) => objects.delete(some), {
+    concurrency: AT_ONCE,
+    discard: true,
+  })
+})
+
+/* ── The core's own buckets: in memory, in a folder ──────────────────────── */
+
+/** A cursor of the core's own buckets: how many keys came before. */
+const decode_offset = Schema.decodeEffect(
+  Schema.FiniteFromString.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+)
+
+/**
+ * A page of `keys`, as a bucket that holds them all at once cuts one: those under the listing's prefix, in key order,
+ * `most` of them from its cursor. A cursor that is not one of its own is refused.
+ */
+export const page_of = Effect.fnUntraced(function* (keys: Iterable<string>, listing: TBucketListing, most: number) {
+  const from = yield* Option.match(Option.fromUndefinedOr(listing.cursor), {
+    onNone: () => Effect.succeed(0),
+    onSome: (cursor) =>
+      Effect.mapError(decode_offset(cursor), (cause) => ErrorBucket.make({ call: 'list', key: listing.prefix, cause })),
+  })
+  const under = Arr.sort(
+    Arr.filter(keys, (key) => key.startsWith(listing.prefix)),
+    Order.String,
+  )
+  const taken = under.slice(from, from + most)
+  const next = from + taken.length
+  return { taken, rest: next < under.length ? { truncated: true, cursor: String(next) } : { truncated: false } }
 })
 
 /** How a `TReplayBucket` made by `bucket_over` runs one call: the runtime its objects live in. */
@@ -209,8 +249,7 @@ export const bucket_over = (run: TBucketRun): TReplayBucket => ({
 
 /**
  * A `TReplayBucket` over the objects a Layer makes: the Layer is built once,
- * by a `ManagedRuntime`, on the first call (AGENTS.md, "Integrating Effect
- * into existing applications"), and every call runs in it.
+ * by a `ManagedRuntime`, on the first call, and every call runs in it.
  */
 export const bucket_of_layer = (layer: Layer.Layer<ReplayObjects, ErrorBucket>): TReplayBucket => {
   const runtime = ManagedRuntime.make(layer)
