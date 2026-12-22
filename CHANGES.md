@@ -10,7 +10,7 @@ v0.11.0 did not compile in a program that has Cloudflare's types beside the DOM'
 it does has changed.
 
 `pnpm check` now compiles the core that way as well (`tsconfig.product.json`), and a release runs each product's own type
-check before its tests (`products.json`).
+check before its tests (`products.json`), in a folder outside this one, so its tools are its own.
 
 A product must: nothing. One on v0.10.0 reads v0.11.0's notes below.
 

@@ -19,7 +19,8 @@
  *    on the candidate branch: fix the core, or the product's seam first, and run it again.
  *
  * `--only` checks one product and makes no tag (a look before a release); `--keep` leaves the
- * scratch worktrees under `.release/` to read. `--branch` checks a product on another of its
+ * scratch worktrees under `~/Library/Caches/effect-session-replay/release` to read (outside the core: inside it, a
+ * product's tools found the core's own, and Setyang's lint ran on our oxlint). `--branch` checks a product on another of its
  * branches than products.json's: a product that joins with this release, on the branch that moves
  * it onto the core, since its main has no core to move yet (Keawloon, v0.2.0). Then `pins check`
  * (~/.local/bin/pins) moves every product onto the tag with the same `adopt.mjs` run, and lands
@@ -33,7 +34,7 @@ import { fileURLToPath } from 'node:url'
 import { files_under, hash_of, MANIFEST, MANIFEST_ROOTS } from '../src/conformance/untouched.ts'
 
 const CORE = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const SCRATCH = join(CORE, '.release')
+const SCRATCH = join(homedir(), 'Library', 'Caches', 'effect-session-replay', 'release')
 const CANDIDATE_BRANCH = 'release-candidate'
 /** The guides that name the tag to install: `test/readme.test.ts` holds each to this version. */
 const PINNED = ['README.md', 'docs/setup.md', 'docs/effect.md']
