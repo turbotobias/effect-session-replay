@@ -20,7 +20,7 @@
  */
 // effect-allow-file(no-loop, no-let, no-nullish-compare, no-try, no-in, no-promise, no-base64, prefer-schema): runs on a visitor's page between the page's own frames, with no Effect (docs/effect-rules.md, hot paths)
 // @effect-diagnostics preferEffectArray:off preferEffectRecord:off preferEffectString:off the same
-import { CANVAS_CODECS, type TCanvasCodec, type TCanvasFrame } from '../domain/canvas'
+import { CANVAS_CODECS, colours_in, type TCanvasCodec, type TCanvasColours, type TCanvasFrame, type TCanvasKey } from '../domain/canvas'
 
 /** How long from one frame to the next: four a second. */
 export const EVERY_MS = 250
@@ -82,6 +82,8 @@ type TFilming = {
   /** Frames given since the last that stands by itself, and come out since; before the first, -1. */
   given: number
   n: number
+  /** What its encoder said its colours mean, with its first frame. */
+  colours: TCanvasColours | undefined
 }
 
 /** A canvas of the page. */
@@ -215,7 +217,7 @@ export const take_canvases = (options: TTakeOptions): TTaking => {
     const { canvas, copy, alpha } = one
     const { width, height } = canvas
     const encoder = new VideoEncoder({
-      output: (chunk) =>
+      output: (chunk, about) =>
         quietly(() => {
           const alone = chunk.type === 'key'
           // Before the first that stands by itself, nothing can be read.
@@ -226,8 +228,9 @@ export const take_canvases = (options: TTakeOptions): TTaking => {
           one.fails = 0
           one.size = bytes.length
           const said = { n: now.n, bytes: base64(bytes) }
-          const key = { codec: made_in, width, height }
-          options.say(name, alone ? { ...said, key: alpha ? { ...key, alpha } : key } : said, canvas)
+          now.colours = colours_in(about?.decoderConfig?.colorSpace) ?? now.colours
+          const key: TCanvasKey = { codec: made_in, width, height, ...(alpha ? { alpha } : {}), ...(now.colours === undefined ? {} : { colours: now.colours }) }
+          options.say(name, alone ? { ...said, key } : said, canvas)
         }),
       error: (cause) => {
         if (one.filming === now) let_go(one)
@@ -239,7 +242,7 @@ export const take_canvases = (options: TTakeOptions): TTaking => {
         quietly(() => options.missed(cause))
       },
     })
-    const now: TFilming = { encoder, name, width, height, alpha, given: 0, n: -1 }
+    const now: TFilming = { encoder, name, width, height, alpha, given: 0, n: -1, colours: undefined }
     encoder.configure(configured(made_in, copy.width, copy.height))
     filming.add(now)
     return now

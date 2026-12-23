@@ -181,7 +181,7 @@ const in_page = async () => {
     const at = (x) => [...pen.getImageData(x, 10, 1, 1).data]
     return { box, left: at(8), right: at(32) }
   }
-  const near = (one, other) => one !== null && other.every((value, at) => Math.abs(value - one[at]) <= 14)
+  const near = (one, other) => one !== null && other.every((value, at) => Math.abs(value - one[at]) <= (other[3] === 255 ? 7 : 14))
   let right = 0
   let slowest = 0
   const look = async (what, id, colour, side = 'left') => {
@@ -279,9 +279,9 @@ const in_log = async () => {
       bench.draw_film(board, one.film, (cause) => wrong.push(String(cause)))
       await wait(20)
       seen = [...board.getContext('2d').getImageData(board.width / 2, board.height / 2, 1, 1).data]
-      if (colour.every((value, side) => Math.abs(value - seen[side]) <= 14)) break
+      if (colour.every((value, side) => Math.abs(value - seen[side]) <= 7)) break
     }
-    if (!colour.every((value, side) => Math.abs(value - seen[side]) <= 14)) wrong.push(`${seen.join()} for ${colour.join()}`)
+    if (!colour.every((value, side) => Math.abs(value - seen[side]) <= 7)) wrong.push(`${seen.join()} for ${colour.join()}`)
   }
   return { wrong, right: steps.length * 2 - wrong.length }
 }

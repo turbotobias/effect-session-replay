@@ -26,6 +26,8 @@ moving, 2,000 draws a frame; two runs each, on a fast Mac.
   when the encoder is behind, frames are let go by.
 - **Only a canvas you name.** Nothing in a picture can be masked. One inside a `mask` or a `block` part, or on a private page,
   is never taken.
+- **Its colours are the canvas's**, within 7 of 255 in the tests: each film says the colour space its encoder used, which a decoder
+  otherwise guesses, and wrongly.
 - **Every moment.** A jump reads ten seconds of film at the most, and nine canvases at once were drawn within 0.2 to 0.9 s.
 - **A canvas not recorded keeps its size.** The player's frame runs no script, and there a browser draws a `<canvas>` as the
   words inside it: every page with one was replayed with a hole of the wrong size.

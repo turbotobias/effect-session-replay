@@ -4,7 +4,7 @@
 import * as Effect8 from "effect/Effect";
 import * as Layer8 from "effect/Layer";
 import * as Option9 from "effect/Option";
-import * as Predicate10 from "effect/Predicate";
+import * as Predicate11 from "effect/Predicate";
 import * as Schema10 from "effect/Schema";
 import { HttpRouter as HttpRouter2, HttpServerRequest as HttpServerRequest3 } from "effect/http";
 
@@ -16,16 +16,20 @@ import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiMiddleware, HttpApiSchem
 import * as Arr from "effect/Array";
 import * as Num from "effect/Number";
 import * as Option from "effect/Option";
-import * as Predicate4 from "effect/Predicate";
+import * as Predicate5 from "effect/Predicate";
 import * as Record from "effect/Record";
 import * as Schema2 from "effect/Schema";
 import * as Str from "effect/String";
 
 // src/domain/canvas.ts
+import * as Predicate from "effect/Predicate";
 var CANVAS_CODECS = ["vp09.00.40.08", "vp8", "avc1.42E028"];
+var COLOUR_MATRIX = ["rgb", "bt709", "bt470bg", "smpte170m"];
+var COLOUR_PRIMARIES = ["bt709", "bt470bg", "smpte170m"];
+var COLOUR_TRANSFER = ["bt709", "smpte170m", "iec61966-2-1"];
 
 // src/domain/drawn.ts
-import * as Predicate from "effect/Predicate";
+import * as Predicate2 from "effect/Predicate";
 var REPLAY_PROBLEMS = [
   "no-picture",
   "no-page",
@@ -42,7 +46,7 @@ var PLAYER_NAME = /^[a-z][a-z0-9-]{0,23}$/;
 import * as Schema from "effect/Schema";
 
 // src/story/mark.ts
-import * as Predicate2 from "effect/Predicate";
+import * as Predicate3 from "effect/Predicate";
 var STEPS_KEPT = 12;
 var COUNT_MOST = 1e5;
 var LOAD_MOST = 6e5;
@@ -80,7 +84,7 @@ var StorySummary = Schema.Struct({
 });
 
 // src/domain/plain.ts
-import * as Predicate3 from "effect/Predicate";
+import * as Predicate4 from "effect/Predicate";
 var REPLAY_ID = /^[0-9a-f]{32}$/;
 var VISIT_GAP_MS = 30 * 60 * 1e3;
 var PAGES_NAMED = 12;
@@ -355,11 +359,18 @@ var DomNode = Schema2.Union([
   Schema2.Struct({ type: Schema2.Literals([4, 5]), id: Schema2.Finite, textContent: Schema2.String })
 ]);
 var DomOffset = Schema2.Struct({ left: Schema2.Finite, top: Schema2.Finite });
+var CanvasColours = Schema2.Struct({
+  matrix: Schema2.Literals(COLOUR_MATRIX),
+  primaries: Schema2.Literals(COLOUR_PRIMARIES),
+  transfer: Schema2.Literals(COLOUR_TRANSFER),
+  fullRange: Schema2.Boolean
+});
 var CanvasKey = Schema2.Struct({
   codec: Schema2.Literals(CANVAS_CODECS),
   width: Schema2.Int,
   height: Schema2.Int,
-  alpha: Schema2.optionalKey(Schema2.Literal(true))
+  alpha: Schema2.optionalKey(Schema2.Literal(true)),
+  colours: Schema2.optionalKey(CanvasColours)
 });
 var CanvasFrame = Schema2.Struct({
   n: Schema2.Int,
@@ -585,7 +596,7 @@ import * as Arr2 from "effect/Array";
 import * as Effect2 from "effect/Effect";
 import * as Layer2 from "effect/Layer";
 import * as Option2 from "effect/Option";
-import * as Predicate5 from "effect/Predicate";
+import * as Predicate6 from "effect/Predicate";
 import * as Schema4 from "effect/Schema";
 import * as SchemaIssue from "effect/SchemaIssue";
 import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http";
@@ -647,8 +658,8 @@ var chunk_answer = (bytes2) => HttpServerResponse.uint8Array(new Uint8Array(byte
   contentType: BYTES,
   headers: { "cache-control": "private, max-age=86400, immutable" }
 });
-var is_undecoded = (defect) => Predicate5.isTagged(defect, "HttpApiSchemaError");
-var is_unread = (defect) => Predicate5.isTagged(defect, "HttpServerError");
+var is_undecoded = (defect) => Predicate6.isTagged(defect, "HttpApiSchemaError");
+var is_unread = (defect) => Predicate6.isTagged(defect, "HttpServerError");
 var undecoded = (defect) => {
   if (is_undecoded(defect))
     return turned_away(defect.name, "undecoded", { "replay.part": defect.kind, "replay.fields": fields_of(defect.cause) });
@@ -666,7 +677,7 @@ import * as Clock2 from "effect/Clock";
 import * as Effect7 from "effect/Effect";
 import * as Layer7 from "effect/Layer";
 import * as Option8 from "effect/Option";
-import * as Predicate9 from "effect/Predicate";
+import * as Predicate10 from "effect/Predicate";
 import * as Record6 from "effect/Record";
 import * as Schema9 from "effect/Schema";
 import * as Str3 from "effect/String";
@@ -682,7 +693,7 @@ import * as Record3 from "effect/Record";
 import * as Str2 from "effect/String";
 
 // src/say/index.ts
-import * as Predicate6 from "effect/Predicate";
+import * as Predicate7 from "effect/Predicate";
 var STEP_NAME = /^[a-z][a-z0-9-]{0,39}$/;
 
 // src/story/model.ts
@@ -762,7 +773,7 @@ import * as Layer3 from "effect/Layer";
 import * as ManagedRuntime from "effect/ManagedRuntime";
 import * as Option4 from "effect/Option";
 import * as Order2 from "effect/Order";
-import * as Predicate7 from "effect/Predicate";
+import * as Predicate8 from "effect/Predicate";
 import * as Schema5 from "effect/Schema";
 import * as Stream from "effect/Stream";
 var BucketCall = Schema5.Literals(["put", "get", "read", "list", "delete"]);
@@ -817,7 +828,7 @@ function objects_of(bucket) {
       called(
         "put",
         key,
-        () => bucket.put(key, body, Predicate7.isUndefined(meta) ? void 0 : { customMetadata: { ...meta } })
+        () => bucket.put(key, body, Predicate8.isUndefined(meta) ? void 0 : { customMetadata: { ...meta } })
       )
     ),
     get: (key) => called("get", key, () => bucket.get(key)).pipe(
@@ -890,7 +901,7 @@ var bucket_over = (run) => ({
     )
   ),
   list: (options) => run((objects) => objects.list(options)),
-  delete: (keys3) => run((objects) => objects.delete(Predicate7.isString(keys3) ? [keys3] : keys3))
+  delete: (keys3) => run((objects) => objects.delete(Predicate8.isString(keys3) ? [keys3] : keys3))
 });
 var bucket_of_layer = (layer) => {
   const runtime = ManagedRuntime.make(layer);
@@ -944,7 +955,7 @@ import * as Arr6 from "effect/Array";
 import * as Effect5 from "effect/Effect";
 import * as Layer5 from "effect/Layer";
 import * as Option6 from "effect/Option";
-import * as Predicate8 from "effect/Predicate";
+import * as Predicate9 from "effect/Predicate";
 import * as Record5 from "effect/Record";
 import * as Schema7 from "effect/Schema";
 var Kept = Schema7.Struct({
@@ -953,7 +964,7 @@ var Kept = Schema7.Struct({
 });
 var memory_objects = (objects, page = 2) => ({
   put: (key, body, meta) => Effect5.sync(() => {
-    objects[key] = Predicate8.isUndefined(meta) ? { body } : { body, meta };
+    objects[key] = Predicate9.isUndefined(meta) ? { body } : { body, meta };
   }),
   get: (key) => Effect5.sync(() => Option6.fromNullishOr(objects[key]?.body)),
   list: (listing) => Effect5.suspend(() => page_of(Record5.keys(objects), listing, Math.min(listing.limit ?? LIST_MOST, page))).pipe(
@@ -1174,12 +1185,12 @@ var where_said = (cloudflare, agent) => {
     ...when(Option8.filter(Option8.fromUndefinedOr(cloudflare.clientTcpRtt), (ms) => ms > 0), (found2) => ({ rtt_ms: found2 }))
   };
 };
-var cf_of = (request) => Predicate9.hasProperty(request.source, "cf") ? Option8.getOrElse(decode_cf(request.source.cf), () => ({})) : {};
+var cf_of = (request) => Predicate10.hasProperty(request.source, "cf") ? Option8.getOrElse(decode_cf(request.source.cf), () => ({})) : {};
 var cf_unread = (request, read) => {
-  const cf = Predicate9.hasProperty(request.source, "cf") ? request.source.cf : void 0;
+  const cf = Predicate10.hasProperty(request.source, "cf") ? request.source.cf : void 0;
   return Arr8.filter(
     CF_FIELDS,
-    (field) => Predicate9.hasProperty(cf, field) && Predicate9.isNotNullish(cf[field]) && Predicate9.isUndefined(read[field])
+    (field) => Predicate10.hasProperty(cf, field) && Predicate10.isNotNullish(cf[field]) && Predicate10.isUndefined(read[field])
   );
 };
 var door = Effect7.map(
@@ -1344,7 +1355,7 @@ var asked = Effect8.fn("replay.handler.ask")(
     const answer = yield* Effect8.try({
       try: () => {
         const said = ask();
-        return Predicate10.isPromiseLike(said) ? Effect8.tryPromise({ try: () => said, catch: failed }) : Effect8.succeed(said);
+        return Predicate11.isPromiseLike(said) ? Effect8.tryPromise({ try: () => said, catch: failed }) : Effect8.succeed(said);
       },
       catch: failed
     });

@@ -11,7 +11,7 @@
 // @effect-diagnostics preferEffectArray:off preferEffectString:off the same
 import * as Predicate from 'effect/Predicate'
 
-import { CANVAS_CODECS, type TCanvasCodec, type TCanvasFrame, type TCanvasKey } from '../domain/canvas'
+import { CANVAS_CODECS, colours_in, type TCanvasCodec, type TCanvasFrame, type TCanvasKey } from '../domain/canvas'
 
 /** A frame, how it is read, and the one it is drawn over; none before one that stands by itself. */
 export type TFilm = { readonly before: TFilm | null; readonly n: number; readonly bytes: string; readonly key: TCanvasKey }
@@ -34,8 +34,9 @@ export const frame_in = <A>(data: A): TCanvasFrame | undefined => {
   if (!Predicate.hasProperty(key, 'codec') || !Predicate.hasProperty(key, 'width') || !Predicate.hasProperty(key, 'height')) return undefined
   const { codec, width, height } = key
   if (!is_codec(codec) || !is_side(width) || !is_side(height)) return undefined
-  const read = { codec, width, height }
-  return { n, bytes, key: Predicate.hasProperty(key, 'alpha') && key.alpha === true ? { ...read, alpha: true } : read }
+  const colours = Predicate.hasProperty(key, 'colours') ? colours_in(key.colours) : undefined
+  const alpha = Predicate.hasProperty(key, 'alpha') && key.alpha === true
+  return { n, bytes, key: { codec, width, height, ...(alpha ? { alpha } : {}), ...(colours === undefined ? {} : { colours }) } }
 }
 
 export type TScreen = {
@@ -67,6 +68,14 @@ const seen_through = (pen: OffscreenCanvasRenderingContext2D, width: number, hei
   return picture
 }
 
+/** Is a film read as another is, by one decoder? */
+const same_reading = (one: TCanvasKey, other: TCanvasKey): boolean =>
+  one.codec === other.codec &&
+  one.colours?.matrix === other.colours?.matrix &&
+  one.colours?.primaries === other.colours?.primaries &&
+  one.colours?.transfer === other.colours?.transfer &&
+  one.colours?.fullRange === other.colours?.fullRange
+
 /** A screen for one canvas's film. In a browser with no video decoder it says so once, and draws nothing. */
 export const screen = ({ draw, failed }: TScreenOptions): TScreen => {
   const picture = new OffscreenCanvas(2, 2)
@@ -74,7 +83,7 @@ export const screen = ({ draw, failed }: TScreenOptions): TScreen => {
   /** Where a film that can be seen through is read back. */
   let read: OffscreenCanvasRenderingContext2D | null = null
   let decoder: VideoDecoder | null = null
-  let codec: TCanvasCodec | null = null
+  let key: TCanvasKey | null = null
   /** The last frame given to the decoder, and its number there: the only one drawn when it comes out. */
   let last: TFilm | null = null
   let given = 0
@@ -104,7 +113,7 @@ export const screen = ({ draw, failed }: TScreenOptions): TScreen => {
     } else pen.drawImage(frame, 0, 0)
     draw(picture, key)
   }
-  const opened = (of: TCanvasCodec): VideoDecoder => {
+  const opened = (of: TCanvasKey): VideoDecoder => {
     close()
     const made = new VideoDecoder({
       output: (frame) => {
@@ -122,8 +131,8 @@ export const screen = ({ draw, failed }: TScreenOptions): TScreen => {
         failed(cause)
       },
     })
-    made.configure({ codec: of, optimizeForLatency: true })
-    codec = of
+    made.configure({ codec: of.codec, optimizeForLatency: true, ...(of.colours === undefined ? {} : { colorSpace: of.colours }) })
+    key = of
     return made
   }
 
@@ -135,9 +144,9 @@ export const screen = ({ draw, failed }: TScreenOptions): TScreen => {
       for (; at !== null && at !== last; at = at.before) frames.push(at)
       try {
         // Each of these follows what was read last, or begins with one that stands by itself: read on.
-        if (decoder === null || decoder.state === 'closed' || codec !== film.key.codec) {
+        if (decoder === null || decoder.state === 'closed' || key === null || !same_reading(key, film.key)) {
           if (at !== null) for (; at !== null; at = at.before) frames.push(at)
-          decoder = opened(film.key.codec)
+          decoder = opened(film.key)
         }
         for (const { n, bytes } of frames.reverse()) {
           given += 1

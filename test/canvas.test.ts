@@ -71,7 +71,8 @@ describe('a film', () => {
 
   it('is read from the wire as its Schema reads it', () => {
     const is_frame = Schema.is(CanvasFrame)
-    for (const said of [alone, { n: 3, bytes: 'AA' }, { ...alone, key: { ...KEY, alpha: true } }]) {
+    const colours = { matrix: 'bt709', primaries: 'bt709', transfer: 'iec61966-2-1', fullRange: true }
+    for (const said of [alone, { n: 3, bytes: 'AA' }, { ...alone, key: { ...KEY, alpha: true } }, { ...alone, key: { ...KEY, colours } }]) {
       assert.deepStrictEqual(frame_in(said), said)
       assert.isTrue(is_frame(said))
     }
