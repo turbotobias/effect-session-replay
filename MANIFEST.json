@@ -1,5 +1,5 @@
 {
-  "version": "0.13.0",
+  "version": "0.13.1",
   "files": {
     "src/api/index.ts": "41ba666119535666f6f36b0b5281efafd5a1d43e126f524130ab5be45734dfa9",
     "src/browser/index.ts": "1cfaca4193bd91dd190942f1f27ac9a3973b25f09f96e8664a6d6bfb5147e0b0",
@@ -77,7 +77,7 @@
     "src/server-marks/ingest.ts": "b7a937bf38f0df229c757fc9e52ef13913e4f3510f7c95e6f506ffeff2a46f5d",
     "src/server-marks/store.ts": "28c7eca1df4e9ef369ab5f8c497cc401c9cfa7cb3bfd5bb570934de978207ee7",
     "src/story/collect.ts": "94a20271b1072644e26bae503260a6c74e172eb518b82971ebe0a654014458bb",
-    "src/story/gather.ts": "7c50971c379a09fe062d744159c620febfb1d4caf8da2faa7edf6bbd1a2740f0",
+    "src/story/gather.ts": "35da3ed514992bed8ec93af7034b933786c00d3e7a638eb0b333ce93662c5afe",
     "src/story/index.ts": "250649419b81a773e925db0b07a7b59c6995291a4e5fd3be4b565e746c40f135",
     "src/story/mark.ts": "44a8ea8332bac33f4804a68acaedf53d902cd4a864331648d351e60f1af8e1ac",
     "src/story/model.ts": "c2c39aff8e42d7bff53153aa84590bd94fd99f137c89443021ea25c100dba1ec",

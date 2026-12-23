@@ -18,13 +18,13 @@ Ported from rrweb to [Effect](https://effect.website).
 ## Install
 
 ```bash
-npm i github:turbotobias/effect-session-replay#v0.13.0 effect@4.1
+npm i github:turbotobias/effect-session-replay#v0.13.1 effect@4.1
 ```
 
 Or paste this into your coding agent:
 
 ```text
-Add session replay to this app by following https://raw.githubusercontent.com/turbotobias/effect-session-replay/v0.13.0/docs/setup.md
+Add session replay to this app by following https://raw.githubusercontent.com/turbotobias/effect-session-replay/v0.13.1/docs/setup.md
 ```
 
 ## With Effect

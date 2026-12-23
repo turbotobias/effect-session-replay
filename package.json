@@ -1,6 +1,6 @@
 {
   "name": "effect-session-replay",
-  "version": "0.13.0",
+  "version": "0.13.1",
   "private": true,
   "type": "module",
   "description": "Replay what a user did on your website: every click, scroll, error and failed request, kept on your own server. Built with Effect.",

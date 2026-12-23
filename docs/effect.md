@@ -46,7 +46,7 @@ third as plain functions. `record_marks()` takes `endpoint`, `private`, `cookie`
 
 ```jsonc
 // package.json: pin a release tag. The lockfile pins its commit.
-"effect-session-replay": "github:turbotobias/effect-session-replay#v0.13.0",
+"effect-session-replay": "github:turbotobias/effect-session-replay#v0.13.1",
 "effect": "4.1.5"             // exact peer, and the only one (@effect/ui too, for eui-log)
 ```
 
