@@ -121,6 +121,7 @@ export default defineConfig({ plugins: [sessionReplay()] })
 | | `private` | none | Pages never recorded: `/^\/(account\|checkout)/` |
 | | `mask` | `[data-replay-mask]` | Text masked letter by letter. `'body'` masks the whole page |
 | | `block` | `[data-replay-block]` | Parts left out, drawn as an empty box |
+| | `canvas` | none | Canvases recorded too, as a film: `'#map'`. What is drawn cannot be masked, so name them |
 | | `cookie` | `'replay'` | A browser with `replay=off` is never recorded |
 | | `build` | none | Your build's name, shown on the visit |
 | | `worker` | `true` | Big pages compressed off the main thread. Your CSP's `worker-src` needs `blob:` |
@@ -138,6 +139,7 @@ export default defineConfig({ plugins: [sessionReplay()] })
 ## What is recorded
 
 - **Recorded:** the page as drawn, the pointer, scrolls and taps, page loads, script errors, failed and slow requests.
+- **If you name it:** what is drawn on a `<canvas>`, 2D, WebGL or WebGPU, WebAssembly's too: four frames a second while it moves.
 - **Never:** what is typed, blocked parts, frames, cookies, request bodies.
 - **Sent** only to your `endpoint`. **Forget** in the viewer deletes a visit for good.
 

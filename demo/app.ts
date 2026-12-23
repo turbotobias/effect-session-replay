@@ -41,13 +41,13 @@ const agreed = () => {
     Effect.gen(function* () {
       sessionStorage.setItem(AGREED, '1')
       const { record_page } = yield* Effect.promise(() => import('../src/record-dom'))
-      return yield* record_page({})
+      return yield* record_page({ canvas: '#room' })
     }),
   )
 }
 
 const why = not_recorded(tab_now(), { cookie: 'replay', private: NO_PAGE })
-if (why === null) record({ endpoint, tags })
+if (why === null) record({ endpoint, tags, canvas: '#room' })
 else if (why === 'asked' && sessionStorage.getItem(AGREED) !== null) agreed()
 else {
   const said = {
@@ -90,6 +90,57 @@ for (const time of document.querySelectorAll<HTMLButtonElement>('.time'))
     for (const other of document.querySelectorAll('.time')) other.removeAttribute('aria-pressed')
     time.setAttribute('aria-pressed', 'true')
   })
+
+/** The room, drawn on a canvas: the table tapped lights up. Drawn while its light grows, and still after. */
+const room = $<HTMLCanvasElement>('#room')
+const TABLES = [
+  [0.12, 0.3],
+  [0.34, 0.7],
+  [0.5, 0.28],
+  [0.68, 0.72],
+  [0.88, 0.34],
+] as const
+let table = 2
+const drawn = (light: number) => {
+  const pen = room.getContext('2d')!
+  const { width, height } = room
+  const size = height * 0.13
+  pen.fillStyle = '#1c1917'
+  pen.fillRect(0, 0, width, height)
+  for (const [at, [x, y]] of TABLES.entries()) {
+    const [left, top, lit] = [x * width, y * height, at === table ? light : 0]
+    const glow = pen.createRadialGradient(left, top, 0, left, top, size * (2 + lit * 2))
+    glow.addColorStop(0, `rgba(251, 146, 60, ${0.18 + lit * 0.6})`)
+    glow.addColorStop(1, 'rgba(251, 146, 60, 0)')
+    pen.fillStyle = glow
+    pen.fillRect(0, 0, width, height)
+    pen.fillStyle = lit > 0 ? '#ea580c' : '#57534e'
+    pen.beginPath()
+    pen.arc(left, top, size, 0, Math.PI * 2)
+    pen.fill()
+  }
+}
+let since = 0
+const lit = (now: number) => {
+  const light = Math.min(1, (now - since) / 600)
+  drawn(light)
+  if (light < 1) requestAnimationFrame(lit)
+}
+const light_up = () => {
+  since = performance.now()
+  requestAnimationFrame(lit)
+}
+if (!menu) {
+  room.width = room.clientWidth * devicePixelRatio
+  room.height = room.clientHeight * devicePixelRatio
+  light_up()
+}
+room.addEventListener('click', ({ offsetX, offsetY }) => {
+  const away = ([x, y]: (typeof TABLES)[number]) => Math.hypot(x * room.clientWidth - offsetX, y * room.clientHeight - offsetY)
+  for (const [at, place] of TABLES.entries()) if (away(place) < away(TABLES[table] ?? place)) table = at
+  light_up()
+})
+
 const booked = (ok: boolean) => {
   const button = $<HTMLButtonElement>('#book')
   button.disabled = false

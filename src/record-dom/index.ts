@@ -28,6 +28,8 @@
  * - **What the product leaves out**: its `blocked` elements and every frame
  *   are sent as their size alone, and a player draws them as hidden
  *   (`../player-dom`), a frame's page never (`left_out`).
+ * - **What is drawn on a canvas**, unless the product names it (`canvas`): it
+ *   cannot be masked. One inside a personal or a blocked element is never sent.
  * - **A key in a link**: the product's `cut` runs over each chunk's JSON as it
  *   is sent.
  * - **Of its story** (`../story`) only marks: our own script's error,
@@ -155,6 +157,7 @@ export const start_dom_recording = /* @__PURE__ */ Effect.fn('replay.dom.start')
         cookie: gate.cookie,
         share,
         mask,
+        canvas: options.canvas ?? '',
         tags: tags.now,
         story,
         build: options.build ?? '',

@@ -10,6 +10,8 @@
  * - **The styles it had.** A stylesheet comes whole (`_cssText`), a `:hover`
  *   rule is copied for a class the pointer puts on what it is over
  *   (`HOVER_CLASS`), an open dialog is shown modal as it was, a popover shown.
+ * - **What was drawn on a canvas** (`./film.ts`): its film's picture at that moment, where the visit has one;
+ *   else its place, as large as it was.
  * - **Any moment.** Playing applies each event at its moment, `speed` times as
  *   fast, quiet stretches passed over when asked (`skip`); a jump back draws
  *   the picture before it again and applies what came after, at once; a live
@@ -519,6 +521,8 @@ const player_of = (
         return page.rules(event.data)
       case DOM_SOURCE.AdoptedStyleSheet:
         return page.adopt(event.data)
+      case DOM_SOURCE.Canvas:
+        return page.film(event.data, event)
       // The pointer's (`point`), the window's (`sized_by`); a film or a sound played or stopped: its picture is not drawn.
       case DOM_SOURCE.MouseMove:
       case DOM_SOURCE.TouchMove:
@@ -796,6 +800,7 @@ const player_of = (
       halt()
       line.playing = false
       for (const set of [heard.resize, heard.cast, heard.finish, heard.drawn]) set.clear()
+      page.close()
       wrapper.remove()
       actions.splice(0)
     },

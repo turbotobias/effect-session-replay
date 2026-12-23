@@ -36,7 +36,7 @@ export const recording = /* @__PURE__ */ Effect.fn('replay.browser.record')(func
     ReplayPages.layer({ private: rules.private }),
     ReplayTransport.layer(options.endpoint ?? DEFAULT_ENDPOINT),
   )
-  const { build, worker = true } = options
+  const { build, canvas = '', worker = true } = options
   // As `record`: a person's touch before the recorder has come is heard.
   const { touched, stop } = hear_touch()
   // The recorder's own chunk, fetched only now: a tab turned away above never loads it.
@@ -44,7 +44,7 @@ export const recording = /* @__PURE__ */ Effect.fn('replay.browser.record')(func
     try: () => import('../record-dom'),
     catch: (cause) => new ErrorReplayLoad({ cause }),
   }).pipe(
-    Effect.flatMap(({ record_page }) => record_page(Predicate.isUndefined(build) ? { worker, touched } : { build, worker, touched })),
+    Effect.flatMap(({ record_page }) => record_page({ canvas, worker, touched, ...(Predicate.isUndefined(build) ? {} : { build }) })),
     Effect.catch((error) => Effect.logWarning('replay: this page is not recorded', error)),
     Effect.ensuring(Effect.sync(stop)),
     // @effect-diagnostics-next-line strictEffectProvide:off the entry point of a page with no Effect of its own: the one place its seams are provided

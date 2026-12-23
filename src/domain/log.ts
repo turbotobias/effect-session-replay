@@ -24,7 +24,7 @@ import * as Predicate from 'effect/Predicate'
 import * as Rec from 'effect/Record'
 import * as Schema from 'effect/Schema'
 
-import { LOG_FORMAT } from './shape'
+import { CanvasFrame, LOG_FORMAT } from './shape'
 import { StoryMark } from './story'
 
 /** A moment, as `Date.now()` and Effect's clock say it in a browser: ms since 1970. */
@@ -45,7 +45,10 @@ const Px = Schema.Int
  * - `Visibility` — the tab hidden or in sight again;
  * - `Page` — the page the tab is on, as the router moves it;
  * - `Story` — a mark of the visit's story (`effect-session-replay/story`): an error, a request
- *   failed or slow, a rage or dead tap, the page's load, the product's step.
+ *   failed or slow, a rage or dead tap, the page's load, the product's step;
+ * - `Canvas` — a frame of what was drawn on a canvas the product asked for (`./canvas.ts`), the canvas by a
+ *   number of its own, and where it is: on the page, not in the window, so it moves as the page is scrolled;
+ * - `CanvasGone` — that canvas is no longer on the page.
  *
  * A member a player does not know is left out, never the chunk (`log_chunk_of`).
  */
@@ -57,6 +60,8 @@ export const Side = Schema.Union([
   Schema.TaggedStruct('Visibility', { at: At, visible: Schema.Boolean }),
   Schema.TaggedStruct('Page', { at: At, path: Schema.String }),
   Schema.TaggedStruct('Story', { at: At, mark: StoryMark }),
+  Schema.TaggedStruct('Canvas', { at: At, id: Schema.Int, x: Px, y: Px, width: Px, height: Px, ...CanvasFrame.fields }),
+  Schema.TaggedStruct('CanvasGone', { at: At, id: Schema.Int }),
 ])
 export type TSide = typeof Side.Type
 

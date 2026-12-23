@@ -463,6 +463,20 @@ pages up, changes them at random, and compares each moment replayed with the pag
 holds the log said in part, read whole, to the log said whole; `test/marks-plain.test.ts` holds the visit a tab kept, read
 with no Schema, to its Schema.
 
+**What is drawn on a canvas** (v0.13.0, `canvas/take.ts`, `canvas/screen.ts`). The owner, 2026-12-23: "i have like rust app
+running on WebAssembly and it uses a canvas for display and it's just blank … it needs to be performant as well".
+
+- **A film, not pictures and not calls.** The browser's own video encoder works on its own thread and sends what moved: 4 to
+  8 kB a frame, where a picture is 40 to 430. The calls that drew it, as rrweb keeps them for WebGL, are thousands a frame,
+  need every texture beside them, and are nothing at all for WebGPU.
+- **Taken as the page's drawing ends.** WebGL and WebGPU forget a picture once it is shown. The methods that draw are
+  wrapped, and only say that something was drawn; the copy is made in the microtask after. Nothing is read back to memory.
+- **Named by the product.** Nothing in a picture can be masked. One inside a masked or a left-out part is never taken.
+- **Drawn as CSS `content`.** The player's frame runs no script, and there a browser draws no `<canvas>`, only the words in
+  it. Its film's pictures take its place, with the canvas's own size and styles.
+- **It gives way.** Past 2 % of the page's thread, or an encoder that is behind, frames are let go by. A still canvas costs
+  nothing, but one a worker draws on, which nothing can hear: that is looked at once a second.
+
 **Somebody who taps before the recorder has loaded is a person** (`record-dom/touch.ts`). `record()` hears a first touch from
 the page's first moment, and keeps only that there was one.
 

@@ -30,11 +30,13 @@ import * as Result from 'effect/Result'
 import * as Schema from 'effect/Schema'
 import * as Str from 'effect/String'
 
+import { film_on, type TFilm } from '../canvas/screen'
 import { Side, filled, stand_ins, type TLogChunk, type TSide } from '../domain/log'
 import type { TReplayProblem } from '../domain/drawn'
 import { WORDS_EN, type TReplayWords } from '../seams'
 import { story_moments, type TStoryMoment } from '../story/model'
 
+export { draw_film, type TFilm } from '../canvas/screen'
 export { REPLAY_PROBLEMS, type TDrawnReport, type TReplayProblem } from '../domain/drawn'
 
 /** A visit's log, every chunk's frames and samples in order, and the build that recorded it. */
@@ -109,6 +111,8 @@ type TIndex = {
   readonly states: Map<string, ReadonlyArray<TPartState | null>>
   /** As `frames_at`, over the samples beside the log. */
   readonly side_at: ReadonlyArray<number>
+  /** Each canvas's film: how it stood after each of its frames, and nothing once it was gone. */
+  readonly films: ReadonlyMap<number, TFilmed>
   /** Each kind's samples, by its tag: their places. */
   readonly by_tag: ReadonlyMap<TSide['_tag'], ReadonlyArray<number>>
 }
@@ -140,6 +144,30 @@ const places = <A, K>(values: ReadonlyArray<A>, name: (value: A) => K): Readonly
   return found
 }
 
+/** A canvas's film from a moment on, and where the canvas was; none once it was gone. */
+// effect-allow(prefer-schema): made and read here alone; a film is the decoder's own chain of frames
+type TFilmed = { readonly at: Array<number>; readonly shown: Array<Omit<TCanvasShown, 'id'> | null> }
+
+const films_of = (side: TVisitLog['side']): TIndex['films'] => {
+  const films = new Map<number, TFilmed>()
+  Arr.forEach(side, (item) => {
+    if (item._tag !== 'Canvas' && item._tag !== 'CanvasGone') return
+    const { at, id } = item
+    const filmed = films.get(id) ?? { at: [], shown: [] }
+    films.set(id, filmed)
+    const say = (shown: TFilmed['shown'][number]) => {
+      filmed.at.push(at)
+      filmed.shown.push(shown)
+    }
+    if (item._tag === 'CanvasGone') return say(null)
+    const { x, y, width, height } = item
+    const film = film_on(filmed.shown.at(-1)?.film ?? null, item)
+    // A frame that follows none: the chunk with those before it was lost.
+    if (Predicate.isNotNull(film)) say({ x, y, width, height, film })
+  })
+  return films
+}
+
 const index_of = (log: TVisitLog): TIndex => {
   const known = indexes.get(log)
   if (Predicate.isNotUndefined(known)) return known
@@ -148,6 +176,7 @@ const index_of = (log: TVisitLog): TIndex => {
     by_path: places(log.frames, (frame) => string_of(frame, 'path')),
     states: new Map(),
     side_at: latest(Arr.map(log.side, (item) => Option.some(item.at))),
+    films: films_of(log.side),
     by_tag: places(log.side, (item) => item._tag),
   }
   indexes.set(log, index)
@@ -246,6 +275,8 @@ export const moments_of = (
       case 'Pointer':
       case 'Viewport':
       case 'Story':
+      case 'Canvas':
+      case 'CanvasGone':
         return []
     }
   })
@@ -298,6 +329,31 @@ export const stage_at = (log: TVisitLog, at: number): TStage => {
     }),
     visible: Option.match(last_at(log, 'Visibility', at), { onNone: () => true, onSome: (said) => said.visible }),
   }
+}
+
+/** A canvas as it stood at a moment: where it was on the page, in CSS pixels, and its film (`draw_film`). */
+// effect-allow(prefer-schema): a film is the decoder's own chain of frames, made here and read there
+export type TCanvasShown = {
+  readonly id: number
+  readonly x: number
+  readonly y: number
+  readonly width: number
+  readonly height: number
+  readonly film: TFilm
+}
+
+/**
+ * The canvases on the page at a moment that the product records, each where it was in the window
+ * (`stage_at`'s) as far as the page was scrolled by then. A player draws each with {@link draw_film}.
+ */
+export const canvases_at = (log: TVisitLog, at: number): ReadonlyArray<TCanvasShown> => {
+  const { films } = index_of(log)
+  if (films.size === 0) return []
+  const { x, y } = stage_at(log, at).scroll
+  return Arr.flatMap(Arr.fromIterable(films), ([id, film]) => {
+    const now = film.shown[before(film.at, (when) => when > at) - 1]
+    return Predicate.isNullish(now) ? [] : [{ ...now, id, x: now.x - x, y: now.y - y }]
+  })
 }
 
 /** What a console says when the visit was recorded on another build than the one it runs. */

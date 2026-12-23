@@ -3,6 +3,50 @@
 Every change to the core gets a line here (DESIGN.md, "Rules for anyone changing the core"). The log only grows: a console on a newer
 core reads a visit an older one recorded. `adopt.mjs` prints what lies between a product's pin and the new one.
 
+## v0.13.0 — 2026-12-23 · What is drawn on a canvas, recorded
+
+The owner: "can you make it possible to record canvas as well currently the canvas is empty in a recording … i have like rust
+app running on WebAssembly and it uses a canvas for display and it's just blank … it needs to be performant as well".
+
+`record({ canvas: '#map' })`, and the same option of `record_page`, `recorded` and `start_recording`: a CSS selector. 2D, WebGL,
+WebGPU, and a canvas a worker draws on. Measured by `scripts/canvas.mjs --cost` (new): a canvas of 2,560 by 1,600, all of it
+moving, 2,000 draws a frame; two runs each, on a fast Mac.
+
+| | Recorded | Not |
+| --- | --- | --- |
+| The page's thread, ms a frame, Chromium | 0.32 · 0.34 | 0.25 · 0.21 |
+| The same, WebKit | 0.76 · 0.77 | 0.67 · 0.70 |
+| Frames a second, both | 60 | 60 |
+| Sent while all of it moves, kB a minute, Chromium · WebKit | 850 · 1,490 | |
+| Sent while it is still | 0 | |
+| Downloaded, by a page that has such a canvas alone, kB | 2.7 | |
+
+- **It is a film**: up to four frames a second through the browser's own video encoder, which works off the page's thread. A
+  frame is copied small, on the GPU, as the page's drawing ends. A page is never made to wait: past 2 % of its thread, or
+  when the encoder is behind, frames are let go by.
+- **Only a canvas you name.** Nothing in a picture can be masked. One inside a `mask` or a `block` part, or on a private page,
+  is never taken.
+- **Every moment.** A jump reads ten seconds of film at the most, and was drawn within 0.5 s for ten canvases at once.
+- **A canvas not recorded keeps its size.** The player's frame runs no script, and there a browser draws a `<canvas>` as the
+  words inside it: every page with one was replayed with a hole of the wrong size.
+- **The log's player** gives a console `canvases_at(log, at)`, where each was in the window and its film, and
+  `draw_film(canvas, film)`.
+
+Tried on a real one: Pace's map (Rust, Bevy, WebAssembly, WebGPU) and its panels, two canvases, 60 frames a second recorded.
+
+Not better, and what it cannot do:
+- A WebGL or WebGPU canvas that was already still when the recorder came is seen from its next drawing on: nobody can read it
+  before.
+- A browser with no video encoder (Safari before 16.4) leaves its place empty. Firefox has one on a computer, and is not tested.
+- What a worker draws is looked at, not heard: up to a second late once it has been still.
+- A canvas with another site's picture on it, sent without CORS, cannot be read by any page.
+- `record()` loads 16.4 kB once recorded (was 16), with or without a canvas; the log's recorder 15.8 (was 15.4).
+
+The wire and every export only grew: an older console plays such a visit as before, its canvases empty.
+
+A product must: nothing. To record a canvas, name it. Where a visit is played under a Content-Security-Policy, `img-src` needs
+`blob:`.
+
 ## v0.12.0 — 2026-12-23 · The marks recorder and Effect UI's rebuilt, and a tap before the recorder counts
 
 The owner, of the two recorders v0.11.0 had left as they were: "rebuild them". Measured by `scripts/formats.mjs` (new), each

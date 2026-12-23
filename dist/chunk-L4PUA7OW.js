@@ -21,6 +21,9 @@ import * as Record from "effect/Record";
 import * as Schema2 from "effect/Schema";
 import * as Str from "effect/String";
 
+// src/domain/canvas.ts
+var CANVAS_CODECS = ["vp09.00.40.08", "vp8", "avc1.42E028"];
+
 // src/domain/drawn.ts
 import * as Predicate from "effect/Predicate";
 var REPLAY_PROBLEMS = [
@@ -352,6 +355,17 @@ var DomNode = Schema2.Union([
   Schema2.Struct({ type: Schema2.Literals([4, 5]), id: Schema2.Finite, textContent: Schema2.String })
 ]);
 var DomOffset = Schema2.Struct({ left: Schema2.Finite, top: Schema2.Finite });
+var CanvasKey = Schema2.Struct({
+  codec: Schema2.Literals(CANVAS_CODECS),
+  width: Schema2.Int,
+  height: Schema2.Int,
+  alpha: Schema2.optionalKey(Schema2.Literal(true))
+});
+var CanvasFrame = Schema2.Struct({
+  n: Schema2.Int,
+  bytes: Schema2.String,
+  key: Schema2.optionalKey(CanvasKey)
+});
 var DomWords = Schema2.Struct({ hidden: Schema2.String });
 var DrawnReport = Schema2.Struct({ player: Schema2.String, problem: Schema2.Literals(REPLAY_PROBLEMS) });
 var DrawnDocument = Schema2.Struct({

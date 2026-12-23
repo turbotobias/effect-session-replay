@@ -75,10 +75,15 @@ export default defineConfig({ plugins: [sessionReplay()] })
 - `data-replay-mask` on text with personal data: masked letter by letter.
 - `private: /^\/(account|checkout)/` in step 2's options, adapted, for pages that must never be recorded.
 
+A `<canvas>` is recorded only when step 2's options name it: `canvas: '#map'`. It is a film of what is drawn, which nothing can
+mask, so leave out one that shows personal data. It works in 2D, WebGL and WebGPU, for a game or a map in WebAssembly too, in
+browsers with a video encoder (Chrome, Edge, Safari 16.4 and later). In any other its place stays empty.
+
 Typing, bots, Do Not Track and Global Privacy Control are handled already.
 
 With a Content-Security-Policy, add `blob:` to `worker-src` so that big pages are compressed off the main thread. Without
-it, recording works all the same: pass `worker: false` in step 2's options, or the browser reports the refusal once a tab.
+it, recording works all the same: pass `worker: false` in step 2's options, or the browser reports the refusal once a tab. Where the viewer is, `img-src` needs `blob:`
+to play a recorded canvas.
 
 ## 7 · Check
 

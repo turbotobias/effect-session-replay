@@ -14,7 +14,7 @@ import * as Schema from 'effect/Schema'
 
 import { DOM_INTERACTION, DOM_POINTER, DOM_SOURCE, type TDomNode } from '../domain/dom'
 import { REPLAY_ID } from '../domain/plain'
-import { DomAttribute, ReplayHead } from '../domain/shape'
+import { CanvasFrame, DomAttribute, ReplayHead } from '../domain/shape'
 import { StoryMark } from '../domain/story'
 
 /* ── What `record()` is told ─────────────────────────────────────────────── */
@@ -40,6 +40,12 @@ export const RecordOptions = Schema.Struct({
   mask: Schema.optionalKey(Schema.String),
   /** Elements left out entirely, sent as their size alone, as a CSS selector. `[data-replay-block]` by default. */
   block: Schema.optionalKey(Schema.String),
+  /**
+   * Canvases whose drawing is recorded, a few frames a second, as a CSS selector: `canvas`, or `#map`.
+   * None by default, and their place is left empty: what is drawn cannot be masked, so name only those that
+   * never show what a reader wrote. One inside a `mask` or a `block` part is never recorded.
+   */
+  canvas: Schema.optionalKey(Schema.String),
   /** The build the page runs, shown on each visit: a version or a commit. */
   build: Schema.optionalKey(Schema.String),
   /**
@@ -90,6 +96,8 @@ export const DomOptions = Schema.Struct({
    * as its Content-Security-Policy must let one come from a `blob:` address (`worker-src blob:`).
    */
   worker: Schema.optionalKey(Schema.Boolean),
+  /** Canvases whose drawing is recorded, as a CSS selector (`RecordOptions`' own): none by default. */
+  canvas: Schema.optionalKey(Schema.String),
   /** What the tab sends with: the browser's `fetch`; a test's own. */
   fetch: Schema.optionalKey(Schema.declare(is_send, { expected: 'a fetch' })),
   /** Is this input a person's own? The browser's `isTrusted`; a test says so for its own. */
@@ -225,6 +233,9 @@ export const DomDeclaration = Schema.Struct({
   remove: Schema.optionalKey(Schema.Struct({ property: Schema.String })),
 })
 
+/** A frame of what was drawn on a canvas. */
+export const DomCanvas = Schema.Struct({ source: Schema.Literal(DOM_SOURCE.Canvas), id: NodeId, ...CanvasFrame.fields })
+
 /** Everything a change after the picture says. */
 export const DomIncremental = Schema.Union([
   DomMutation,
@@ -235,6 +246,7 @@ export const DomIncremental = Schema.Union([
   DomInput,
   DomSheetRule,
   DomDeclaration,
+  DomCanvas,
 ])
 
 /** The page the picture is of, and its window. */

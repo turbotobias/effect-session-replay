@@ -23,6 +23,7 @@
       .ghost { width: 100%; margin-top: 8px; color: #78716c; border-style: dashed; }
       .blocked { margin-top: 12px; }
       #said { min-height: 1.4em; font-size: 14px; color: #b91c1c; margin: 12px 0 0; }
+      #room { display: block; width: 100%; aspect-ratio: 5 / 2; border-radius: 10px; cursor: pointer; touch-action: manipulation; }
       nav { margin-top: 16px; font-size: 14px; display: flex; gap: 14px; }
       nav a { color: #ea580c; }
       .dish { display: flex; justify-content: space-between; padding: 10px 0; border-bottom: 1px solid #f5f5f4; }
@@ -46,6 +47,8 @@
           <output id="seats">2</output>
           <button id="more" class="round" type="button" aria-label="More">+</button>
         </div>
+        <label>Table</label>
+        <canvas id="room" aria-label="The room: tap a table"></canvas>
         <label>Time</label>
         <div class="row">
           <button class="time" type="button">18:00</button>
