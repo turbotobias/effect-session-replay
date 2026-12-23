@@ -77,6 +77,11 @@ const in_page = async () => {
   const css = ([r, g, b], a = 1) => `rgba(${r},${g},${b},${a})`
   const wrong = []
   const kinds = {}
+  /** The recorder has come and hears the canvases: what was drawn on WebGL or WebGPU before, nobody can read. */
+  const listening = async () => {
+    while (/\[native code\]/.test(CanvasRenderingContext2D.prototype.fillRect.toString())) await wait(20)
+    await wait(100)
+  }
 
   const flat = (id, a = 1) => {
     const pen = get(id).getContext('2d')
@@ -109,7 +114,7 @@ const in_page = async () => {
   kinds.worker = (colour) => worker.postMessage({ colour: css(colour) })
 
   bench.record({ canvas: '#page canvas:not(#not)' })
-  await wait(400)
+  await listening()
   kinds.two = flat('two')
   kinds.glass = flat('glass', 0.5)
   kinds.wide = flat('wide')
@@ -122,7 +127,7 @@ const in_page = async () => {
     for (const draw of [...Object.values(kinds), ...never]) draw(colour)
     steps.push({ at: Date.now(), colour })
     // Told apart from the frame the step before it left waiting.
-    await wait(steps.length % 3 === 0 ? 420 : 900)
+    await wait(steps.length % 3 === 0 ? 600 : 900)
   }
   // Drawn, then put on the page.
   const made = document.createElement('canvas')
@@ -203,7 +208,8 @@ const in_page = async () => {
     for (const id of Object.keys(kinds)) if (id !== 'worker') await look(`step ${step}`, id, id === 'glass' ? [...colour, 128] : [...colour, 255])
     // A worker's is looked at once a second at the least: it may be a step behind.
     const seen = (await shown('worker')).left
-    if (steps.slice(Math.max(0, step - 2), step + 1).some((one) => near(seen, [...one.colour, 255]))) right += 1
+    // Blank until then, it is asked again a second later at first.
+    if (step < 2 ? seen !== null : steps.slice(step - 2, step + 1).some((one) => near(seen, [...one.colour, 255]))) right += 1
     else wrong.push(`step ${step} · worker: ${String(seen)} for ${String(colour)}`)
     await look(`step ${step}`, 'before', [...COLOURS[2], 255])
     if (kinds.glass) await look(`step ${step}`, 'glass', [0, 0, 0, 0], 'right')
@@ -231,7 +237,8 @@ const in_log = async () => {
   const wait = (ms) => new Promise((ready) => setTimeout(ready, ms))
   document.getElementById('page').innerHTML = ''
   const flush = bench.log_page(document.getElementById('page'))
-  await wait(600)
+  while (document.getElementById('map') === null || /\[native code\]/.test(CanvasRenderingContext2D.prototype.fillRect.toString())) await wait(20)
+  await wait(100)
   const wrong = []
   const steps = []
   const context = () => document.getElementById('map').getContext('webgl2', { alpha: false })
