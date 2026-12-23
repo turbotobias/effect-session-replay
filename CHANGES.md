@@ -3,6 +3,11 @@
 Every change to the core gets a line here (DESIGN.md, "Rules for anyone changing the core"). The log only grows: a console on a newer
 core reads a visit an older one recorded. `adopt.mjs` prints what lies between a product's pin and the new one.
 
+## v0.13.1 — 2026-12-23 · A tap on a canvas is not a dead one
+
+- **A tap on a canvas is never a dead tap, nor quick ones rage.** A canvas draws its answer, and the page stays as it was: a map
+  or a game that did just what was asked was marked "nothing happened".
+
 ## v0.13.0 — 2026-12-23 · What is drawn on a canvas, recorded
 
 The owner: "can you make it possible to record canvas as well currently the canvas is empty in a recording … i have like rust

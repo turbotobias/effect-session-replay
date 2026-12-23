@@ -45,8 +45,11 @@ const FIELDS = 'input, textarea, select, option, label, [contenteditable=""], [c
 const TAPPABLE =
   'a[href], button, summary, [role="button"], [role="link"], [role="tab"], [role="menuitem"], [role="switch"], [role="checkbox"], [onclick]'
 
+/** What draws its own answer to a tap, and leaves the page as it was (v0.13.1): a map, a game, an app on WebAssembly. */
+const DRAWN = 'canvas'
+
 /** Taps that go where the page cannot see them react: never dead. */
-const ELSEWHERE = 'a[href^="tel:"], a[href^="mailto:"], a[href^="sms:"], a[download], a[target="_blank"], video, audio'
+const ELSEWHERE = `a[href^="tel:"], a[href^="mailto:"], a[href^="sms:"], a[download], a[target="_blank"], video, audio, ${DRAWN}`
 
 /** The same error, marked at most this many times a page. */
 const SAME_ERROR = 3
@@ -339,7 +342,7 @@ export const gather_story = (options: TStoryCollect): (() => void) => {
     state.recent = burst_of(state.recent, [at, x, y])
     const first = state.recent.length === 1
     if (first) burst_start()
-    if (counts_rage && state.recent.length === RAGE_TAPS && !burst_changed()) add({ k: 'rage', at, x, y })
+    if (counts_rage && state.recent.length === RAGE_TAPS && target.closest(DRAWN) === null && !burst_changed()) add({ k: 'rage', at, x, y })
     // One watch for a burst on one spot: its first tap's.
     if (first) watch_dead(at, x, y, target)
   }

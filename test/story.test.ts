@@ -351,6 +351,25 @@ describe('the collector', () => {
     8_000,
   )
 
+  it.live('calls no tap on a canvas dead, nor quick ones rage: what it draws in answer, the page cannot see', () =>
+    Effect.gen(function* () {
+      document.body.innerHTML = '<button id="around"><canvas id="map" style="cursor: pointer"></canvas></button><button id="dead">Pay</button>'
+      const element = (id: string) => document.getElementById(id) ?? assert.fail(id)
+      const { clock, stop, kinds } = yield* collecting(fine)
+      for (const x of [100, 101, 102]) {
+        tap(element('map'), x, 100)
+        clock.now += 100
+      }
+      clock.now += 2_000
+      // The same page, and a button beside it that does nothing: still dead.
+      tap(element('dead'), 300, 400)
+      yield* Effect.sleep(1_200)
+      yield* stop
+      assert.deepStrictEqual(kinds(), ['dead'])
+    }),
+    8_000,
+  )
+
   it('reads a tapped control’s words apart, as they read, and no further than its first ones', () => {
     document.body.innerHTML = '<button id="plan"><b>Yearly</b><span>2 months free</span></button>'
     const plan = document.getElementById('plan') ?? assert.fail('plan')
