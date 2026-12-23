@@ -88,8 +88,11 @@ const bundle = async (contents, options = {}) => {
   }
   const at_start = loaded_with(entry, false)
   const gz = (paths) => paths.reduce((sum, path) => sum + gzipSync(files[`/${basename(path)}`]).length, 0)
-  const all = [...loaded_with(entry, true)]
-  return { files, start: gz([...at_start]), later: gz(all.filter((path) => !at_start.has(path))), all: gz(all) }
+  /** What records canvases is its own file, for a page that names one: weighed apart. */
+  const is_canvas = (path) => outputs[path].entryPoint?.endsWith('src/canvas/take.ts') === true
+  const asked = [...loaded_with(entry, true)]
+  const all = asked.filter((path) => !is_canvas(path))
+  return { files, start: gz([...at_start]), later: gz(all.filter((path) => !at_start.has(path))), all: gz(all), canvas: gz(asked.filter(is_canvas)) }
 }
 
 log('payload…')
@@ -101,6 +104,7 @@ const worker = await bundle(
 )
 const payload = {
   record: { start: kb(built.record.start), later: kb(built.record.later) },
+  canvas: kb(built.record.canvas),
   record_marks: { start: kb(built.record_marks.start), later: kb(built.record_marks.later) },
   recording: {
     start: kb(built.recording.start - built.effect_app.start),

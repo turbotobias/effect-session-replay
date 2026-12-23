@@ -13,7 +13,9 @@
 // @effect-diagnostics preferEffectArray:off preferEffectRecord:off preferEffectString:off the same
 import * as Predicate from 'effect/Predicate'
 
+import { film_on, frame_in, type TFilm } from '../canvas/screen'
 import { DOM_NODE, HOVER_CLASS, type TDomEvent, type TDomNode } from '../domain/dom'
+import { empty_picture, showing, type TShowing } from './film'
 import { field, is_fields, is_node, list, number, text_of, type TFields, type TWire } from './wire'
 
 const SVG = 'http://www.w3.org/2000/svg'
@@ -53,6 +55,9 @@ type TShown = {
   y: number
   rules: TRules | null
   done: Array<TRuleDone>
+  /** Of a canvas: what draws its film, and the picture it has now, as CSS. */
+  showing: TShowing | null
+  picture: string | null
 }
 
 /** A node of the page. It never has another parent: one that moves comes again, as a node of its own. */
@@ -83,6 +88,10 @@ type TNode = {
   y: number
   /** The rules of a `<style>` changed by script; none for any other. */
   rules: TRules | null
+  /** What was drawn on a canvas, up to now. */
+  film: TFilm | null
+  /** The event that brought its last frame, for what is said of one that cannot be read. */
+  filmed: TDomEvent
   /** Its node in the frame, and what that shows, once it is drawn. */
   dom: Node | null
   shown: TShown | null
@@ -101,6 +110,8 @@ type TSheet = {
   shown: TRules | null
   done: Array<TRuleDone>
 }
+
+const is_canvas = (node: TNode): boolean => node.tag === 'canvas' && !node.svg
 
 const NO_ATTRIBUTES: TAttributes = {}
 const nothing = () => {}
@@ -339,6 +350,8 @@ export type TDrawnPage = {
   readonly input: (data: TWire) => void
   readonly rules: (data: TWire) => void
   readonly adopt: (data: TWire) => void
+  /** A frame of what was drawn on a canvas. */
+  readonly film: (data: TWire, from: TDomEvent) => void
   /** What is taken back with the changes round it, for one that is not the page's own. */
   readonly undoing: (back: () => void) => void
   /** How many changes there are to take back; and those past `to` taken back. */
@@ -354,6 +367,8 @@ export type TDrawnPage = {
   /** The pointer over the drawn node of this id, or over nothing: it, and all it is in. */
   readonly hover: (id: number | undefined) => void
   readonly hover_at: (target: Node | null) => void
+  /** No more is drawn: what the page holds of the browser's is let go. */
+  readonly close: () => void
 }
 
 export const drawn_page = ({ iframe, rules: own_rules, refused }: TPageOptions): TDrawnPage => {
@@ -463,6 +478,8 @@ export const drawn_page = ({ iframe, rules: own_rules, refused }: TPageOptions):
     x: 0,
     y: 0,
     rules: null,
+    film: null,
+    filmed: from,
     dom: null,
     shown: null,
     refused: false,
@@ -753,6 +770,22 @@ export const drawn_page = ({ iframe, rules: own_rules, refused }: TPageOptions):
     })
   }
 
+  /** The canvases whose film the browser could not read: said once each. */
+  const unread = new WeakSet<TNode>()
+  const film: TDrawnPage['film'] = (data, from) => {
+    const node = node_in(data, 'id')
+    const said = frame_in(data)
+    if (node === undefined || said === undefined || !is_canvas(node)) return
+    const { film: was } = node
+    node.film = film_on(was, said)
+    node.filmed = from
+    changed.add(node)
+    log.push(() => {
+      node.film = was
+      changed.add(node)
+    })
+  }
+
   const picture: TDrawnPage['picture'] = (wire, offset, from) => {
     nodes = new Map()
     sheets = new Map()
@@ -848,6 +881,32 @@ export const drawn_page = ({ iframe, rules: own_rules, refused }: TPageOptions):
       element.style.setProperty(property, value, priority)
     }
   }
+  /** What was drawn on a canvas by now: its film's last picture, in its place, or an empty one as large as it was. */
+  const write_canvas = (element: Element, node: TNode, shown: TShown) => {
+    if (!has_style(element)) return
+    const { film: wanted } = node
+    const content = (said: string) => element.style.setProperty('content', said, 'important')
+    if (wanted === null) {
+      shown.showing?.close()
+      shown.showing = shown.picture = null
+      return content(empty_picture(element.getAttribute('width'), element.getAttribute('height')))
+    }
+    // Its own style may just have been written again, without it.
+    content(shown.picture ?? empty_picture(element.getAttribute('width'), element.getAttribute('height')))
+    shown.showing ??= showing(
+      element.ownerDocument,
+      (said) => {
+        shown.picture = said
+        content(said)
+      },
+      (why) => {
+        if (unread.has(node)) return
+        unread.add(node)
+        refused(why, node.filmed)
+      },
+    )
+    shown.showing.show(wanted)
+  }
   /** What a field holds now. One whose value was never said is made again when it is gone back to (`redraw`). */
   const write_field = (element: Element, node: TNode, shown: TShown) => {
     if (node.value !== shown.value && node.value !== undefined && Predicate.hasProperty(element, 'value')) give_value(element, node.value)
@@ -903,9 +962,12 @@ export const drawn_page = ({ iframe, rules: own_rules, refused }: TPageOptions):
           y: 0,
           rules: node.rules,
           done: [],
+          showing: null,
+          picture: null,
         }
         node.shown = shown
         write_field(element, node, shown)
+        if (is_canvas(node)) write_canvas(element, node, shown)
         if (node.rules !== null && node.rules.length > 0) late_rules.push(node)
         if (node.x !== 0 || node.y !== 0) late_scrolls.push(node)
         return element
@@ -914,6 +976,7 @@ export const drawn_page = ({ iframe, rules: own_rules, refused }: TPageOptions):
   }
   /** Out of the frame, and nothing of it kept. */
   const unmake = (node: TNode) => {
+    node.shown?.showing?.close()
     node.dom = null
     node.shown = null
     for (let child = node.first; child !== null; child = child.next) unmake(child)
@@ -951,6 +1014,7 @@ export const drawn_page = ({ iframe, rules: own_rules, refused }: TPageOptions):
     shown.attributes = attributes
     shown.styles = styles
     write_field(dom, node, shown)
+    if (is_canvas(node)) write_canvas(dom, node, shown)
     if (node.rules !== null) late_rules.push(node)
     if (node.x !== shown.x || node.y !== shown.y) late_scrolls.push(node)
   }
@@ -1152,6 +1216,7 @@ export const drawn_page = ({ iframe, rules: own_rules, refused }: TPageOptions):
     input,
     rules,
     adopt,
+    film,
     undoing: (back) => void log.push(back),
     changes: () => log.length,
     back: (to) => {
@@ -1164,5 +1229,9 @@ export const drawn_page = ({ iframe, rules: own_rules, refused }: TPageOptions):
       hover_at(node !== undefined && stands(node) ? node.dom : null)
     },
     hover_at,
+    close: () => {
+      if (root_shown !== null) unmake(root_shown)
+      root_shown = null
+    },
   }
 }

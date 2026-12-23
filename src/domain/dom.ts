@@ -45,6 +45,8 @@ export const DOM_SOURCE = {
   TouchMove: 6,
   MediaInteraction: 7,
   StyleSheetRule: 8,
+  /** What was drawn on a canvas, in the core's own shape (`./canvas.ts`); rrweb's, which this is not, was never recorded. */
+  Canvas: 9,
   Drag: 12,
   StyleDeclaration: 13,
   AdoptedStyleSheet: 15,

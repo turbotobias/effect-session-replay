@@ -26,6 +26,7 @@
  *   the types: what the product redacts in its Schemas never leaves the tab.
  *   (Pace's `test/replay-privacy.test.ts` walks its recorded pages' Schemas
  *   for a field that says who somebody is and is not redacted.)
+ * - What is drawn on a canvas, unless the product names it (`canvas`).
  * - Any value past `MAX_VALUE_BYTES` (`../domain/trim.ts`) — Pace's atlas map
  *   is given every race as props — is sent as its size alone
  *   (`{ "~truncated": n }`).
@@ -105,10 +106,14 @@ import {
 } from '../seams'
 import { collecting_story } from '../story/collect'
 import { STORY_NONE, story_counted, type TStoryMark } from '../story/mark'
+import { canvases } from './canvases'
 import { framing } from './frames'
 
 /** How often what the tab has gathered is sent. */
 export const FLUSH_MS = 10_000
+
+/** How soon a canvas's frames are: they are large, and a closing page sends only a small chunk ({@link KEEPALIVE_BYTES}). */
+const CANVAS_FLUSH_MS = 2_500
 
 /** Frames and samples gathered and not sent past which the tab gives up recording. */
 export const MAX_PENDING = 20_000
@@ -145,6 +150,11 @@ export class ErrorReplaySend extends Schema.TaggedError<ErrorReplaySend, { reado
     cause: Schema.optionalKey(Schema.Defect()),
   },
 ) {}
+
+/** What records canvases did not load: their place in the visit stays empty. */
+export class ErrorReplayCanvas extends Schema.TaggedError<ErrorReplayCanvas, { readonly brand: unique symbol }>()('ErrorReplayCanvas', {
+  cause: Schema.Defect(),
+}) {}
 
 /* ── The visit ───────────────────────────────────────────────────────────── */
 
@@ -301,6 +311,12 @@ export const RecorderOptions = Schema.Struct({
   tab: Schema.declare(is_tab, { expected: 'a tab: a window, a document, a clock, a path' }).pipe(Schema.optionalKey),
   /** The build the tab runs, said on the head and every chunk: none under `vite dev`. */
   build: Schema.optionalKey(Schema.String),
+  /**
+   * Canvases whose drawing is recorded, a few frames a second, as a CSS selector: `#map`. None by default:
+   * what is drawn cannot be redacted, so name only those that never show who a reader is or what they wrote.
+   * One in a part the product's `ReplayMask` names is never recorded, nor any on a private page.
+   */
+  canvas: Schema.optionalKey(Schema.String),
   /** Where the tab keeps its visit between pages (`sessionStorage`): {@link VISIT_KEY} by default. */
   visit_key: Schema.optionalKey(Schema.String),
 })
@@ -366,6 +382,8 @@ export const start_recording = Effect.fn('replay.log.start')(function* (options:
     waiting: Arr.empty<MessageLog.Entry>(),
     asked_idle: false,
     pointer_at: Number.NEGATIVE_INFINITY,
+    /** A canvas's frame was taken, and a send waits for those that follow it. */
+    canvas_soon: false,
   }
   // A tab that cannot keep its visit starts a new one on the next page: still recorded.
   const keep = () => void Option.flatMap(encode_visit(state.visit), (text) => store_in(win, key, text))
@@ -392,6 +410,8 @@ export const start_recording = Effect.fn('replay.log.start')(function* (options:
     })
     state.waiting = state.dropped ? [] : waiting.slice(Option.getOrElse(stopped, () => waiting.length))
     if (state.waiting.length > 0) encode_later()
+    // What was mounted and drawn by now: a canvas come, or gone.
+    else filmed.look()
   }
 
   /** Ask for the browser's next moment to spare, once, to encode what waits. */
@@ -411,6 +431,33 @@ export const start_recording = Effect.fn('replay.log.start')(function* (options:
   const sample = (item: TSide) => {
     if (!state.done && !is_private(tab.path())) state.side.push(item)
   }
+
+  /** The page's canvases, those the product asked for. */
+  const filmed = canvases({
+    select: options.canvas ?? '',
+    tab,
+    private: () => state.done || is_private(tab.path()),
+    unnamed: selectors([mask.personal, mask.blocked]),
+    later,
+    load: (then) =>
+      during(
+        Effect.tryPromise({ try: () => import('../canvas/take'), catch: (cause) => ErrorReplayCanvas.make({ cause }) }).pipe(
+          Effect.map(then),
+          Effect.catch((error) => Effect.logWarning('replay: the canvases are not recorded', error)),
+        ),
+      ),
+    missed: (cause) => run(Effect.logDebug('replay: a canvas was not recorded', cause)),
+    say: (item) => {
+      sample(item)
+      if (state.canvas_soon) return
+      state.canvas_soon = true
+      later(CANVAS_FLUSH_MS, () => {
+        state.canvas_soon = false
+        during(flush_all(false))
+      })
+    },
+  })
+  yield* Effect.addFinalizer(() => Effect.sync(filmed.stop))
 
   /** The page the tab is on, one it records: a new one is named on the head and said beside the log. */
   const at_page = (here: string) => {

@@ -45,6 +45,7 @@ export const record = (options: TRecordOptions = {}): (() => void) => {
         here: () => location.pathname,
         share: OWN_VISIT,
         mask: mask_of(options),
+        canvas: options.canvas ?? '',
         tags: tags_now(options),
         story: { on: true, cut: cut_path },
         build: options.build ?? '',

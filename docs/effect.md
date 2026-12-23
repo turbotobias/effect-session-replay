@@ -135,6 +135,10 @@ person if any player drew nothing.
 - **What is typed is always masked**: a field's value is stars, a value a script set too. Blocked parts and every
   frame are left out of the recording entirely.
   `Schema.Redacted` fields leave the tab as `{ "~redacted": true }`.
+- **What is drawn on a canvas is recorded only if you name it**: `canvas: '#map'`, an option of `record()`, `record_page` and
+  `start_recording` alike. Nothing in a picture can be masked; one in a part `ReplayMask` names, or on a private page, is
+  never taken. A console of your own, over the log, draws it with `canvases_at(log, at)` and `draw_film(canvas, film)`
+  (`effect-session-replay/player`).
 - **Your own bucket**, never a public one. Thirty days, by a lifecycle rule or `Replays.sweep`.
 - **The core never stores a postal code or coordinates.** It reads the browser, the device, the country and the
   town (`where_of`).

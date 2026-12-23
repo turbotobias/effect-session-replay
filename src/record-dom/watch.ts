@@ -12,11 +12,13 @@
  * - **What holds a node is asked once**: whether a parent is masked or left out, for all its children;
  *   under a node sent whole, by one `querySelectorAll` of the browser's own.
  * - **Nothing beats on a still page.** Styles a script adopts are read when a script reached for them.
+ * - **A canvas is another file's** (`../canvas/take.ts`), fetched by a page that has one the product asked for.
  * - **A big page is sent in slices**: its first {@link FIRST_NODES} nodes at once, the rest a few
  *   milliseconds at a time, as additions of the same moment. The page is never held for all of it.
  */
-// effect-allow-file(no-loop, no-let, no-nullish-compare, no-listener, no-try, no-in): runs once per DOM node and per change of a visitor's page, and carries no Effect: 9 kB and 100 ms of a phone's start less (scripts/stress.mjs, scripts/cost.mjs; docs/effect-rules.md, hot paths)
+// effect-allow-file(no-loop, no-let, no-nullish-compare, no-listener, no-try, no-in, no-promise): runs once per DOM node and per change of a visitor's page, and carries no Effect: 9 kB and 100 ms of a phone's start less (scripts/stress.mjs, scripts/cost.mjs; docs/effect-rules.md, hot paths)
 // @effect-diagnostics preferEffectArray:off preferEffectRecord:off preferEffectString:off globalTimers:off the same: no Effect in a visitor's page
+import type { TTaking } from '../canvas/take'
 import {
   DOM_EVENT,
   DOM_INTERACTION,
@@ -38,6 +40,10 @@ export type TCaptureOptions = {
   readonly personal: string
   /** Elements left out whole (`ReplayMask.blocked`); every frame is added. */
   readonly blocked: string
+  /** Canvases whose drawing is recorded; none for an empty one. */
+  readonly canvas?: string
+  /** Has a person been seen on the page? Until one is, a canvas is recorded now and then. */
+  readonly seen?: () => boolean
   /** The clock. */
   readonly now: () => number
   /** A change of the page that could not be read, with what was thrown: the page goes on, and so does the recording. */
@@ -232,7 +238,8 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
   const blocked = any_of('iframe, frame, object, embed', options.blocked)
   // What nothing inside is ever sent of: a part left out, and a field's own text.
   const hidden = any_of(blocked, 'textarea')
-  for (const selector of [personal, blocked]) document.createDocumentFragment().querySelector(selector)
+  const filmed = options.canvas ?? ''
+  for (const selector of [personal, blocked, filmed === '' ? 'canvas' : filmed]) document.createDocumentFragment().querySelector(selector)
 
   let stopped = false
   /** What puts each hook and listener back. */
@@ -485,6 +492,9 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
           else delete attributes['checked']
           last_input.set(element, String(element.checked))
         }
+        break
+      case 'canvas':
+        if (element instanceof HTMLCanvasElement) canvases(element)
         break
       case 'dialog':
         if (element instanceof HTMLDialogElement && element.open) attributes['rr_open_mode'] = matches(element, ':modal') ? 'modal' : 'non-modal'
@@ -1171,6 +1181,39 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
     attributes_said(id, { rr_popover_open: open ? '' : null })
     // Shown again where it had been scrolled to, which no event says.
     if (open && scrolled_ever.has(target)) on_scroll({ target })
+  }
+
+  /* ── What is drawn on a canvas ─────────────────────────────────────────── */
+
+  /** What the recording calls a canvas: nothing for one not asked for, or in a part left out or a reader's own. */
+  const canvas_id = (canvas: HTMLCanvasElement): number | undefined => {
+    if (!canvas.isConnected || !canvas.matches(filmed) || hides(canvas) || masks(canvas)) return undefined
+    // Put on the page just now, and not yet told.
+    if (!ids.has(canvas)) caught_up()
+    return ids.get(canvas)
+  }
+  let filming = false
+  let taking: TTaking | null = null
+  /** There is a canvas on the page: what records them comes, once, if the product asked for any. */
+  function canvases(canvas: HTMLCanvasElement): void {
+    taking?.found(canvas)
+    if (filming || filmed === '') return
+    filming = true
+    import('../canvas/take').then(
+      ({ take_canvases }) => {
+        if (stopped) return
+        taking = take_canvases({
+          select: filmed,
+          name: canvas_id,
+          say: (id, frame) => incremental({ source: DOM_SOURCE.Canvas, id, ...frame }),
+          seen: options.seen ?? (() => true),
+          later,
+          missed: (cause) => options.missed?.(cause),
+        })
+        undo.push(taking.stop)
+      },
+      (cause) => options.missed?.(cause),
+    )
   }
 
   /* ── Start, stop ───────────────────────────────────────────────────────── */

@@ -34,6 +34,7 @@ import * as Record from 'effect/Record'
 import * as Schema from 'effect/Schema'
 import * as Str from 'effect/String'
 
+import { CANVAS_CODECS, COLOUR_MATRIX, COLOUR_PRIMARIES, COLOUR_TRANSFER } from './canvas'
 import type { TDomNode } from './dom'
 import { REPLAY_PROBLEMS } from './drawn'
 import { StorySummary } from './story'
@@ -539,6 +540,36 @@ export const DomNode: Schema.Codec<TDomNode> = Schema.Union([
 
 /** Where a still page was scrolled to as its picture was taken. */
 export const DomOffset = Schema.Struct({ left: Schema.Finite, top: Schema.Finite })
+
+/* ── What was drawn on a canvas (`./canvas.ts`), in either format ── */
+
+/** What a film's colours mean, as its encoder said. */
+export const CanvasColours = Schema.Struct({
+  matrix: Schema.Literals(COLOUR_MATRIX),
+  primaries: Schema.Literals(COLOUR_PRIMARIES),
+  transfer: Schema.Literals(COLOUR_TRANSFER),
+  fullRange: Schema.Boolean,
+})
+
+/**
+ * How a frame that stands by itself, and those after it, are read: its codec, and how many pixels the
+ * canvas had, which is the room it takes on its page (the film has fewer). With `alpha`, the canvas may be
+ * seen through: the film's upper half is its colours over black, its lower half how much of each there is.
+ */
+export const CanvasKey = Schema.Struct({
+  codec: Schema.Literals(CANVAS_CODECS),
+  width: Schema.Int,
+  height: Schema.Int,
+  alpha: Schema.optionalKey(Schema.Literal(true)),
+  colours: Schema.optionalKey(CanvasColours),
+})
+
+/** One frame: its place since the last that stands by itself, which is 0 and says how it is read; and its bytes, in base64. */
+export const CanvasFrame = Schema.Struct({
+  n: Schema.Int,
+  bytes: Schema.String,
+  key: Schema.optionalKey(CanvasKey),
+})
 
 /** What a DOM player draws in words: the panel where a part was left out. */
 export const DomWords = Schema.Struct({ hidden: Schema.String })

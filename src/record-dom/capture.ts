@@ -17,6 +17,9 @@
  *   script (`insertRule`, `deleteRule`, a rule's `setProperty`), a stylesheet
  *   loaded after it was added, the adopted styles changed.
  *
+ * - **What is drawn on a canvas**, where the product names it (`canvas`): a film
+ *   of a few frames a second (`../canvas/take.ts`). Any other is its place alone.
+ *
  * What it never takes:
  *
  * - **What a reader types**: every field's value is stars, a field a script
@@ -65,6 +68,7 @@ export type TCapture = Pick<TWatch, 'stop' | 'custom'>
 export class ErrorReplayCapture extends Data.TaggedError('ErrorReplayCapture')<{
   readonly personal: string
   readonly blocked: string
+  readonly canvas: string
   // effect-allow(no-unknown): whatever the browser threw, carried to the log and never read
   readonly cause: unknown
 }> {}
@@ -82,7 +86,7 @@ export const capture = Effect.fnUntraced(function* (options: TCaptureOptions) {
   const { custom, settle } = yield* Effect.acquireRelease(
     Effect.try({
       try: () => watch({ missed, ...options }, later),
-      catch: (cause) => new ErrorReplayCapture({ personal: options.personal, blocked: options.blocked, cause }),
+      catch: (cause) => new ErrorReplayCapture({ personal: options.personal, blocked: options.blocked, canvas: options.canvas ?? '', cause }),
     }),
     (page) => Effect.sync(page.stop),
   )

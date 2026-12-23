@@ -16,7 +16,7 @@
 // @effect-diagnostics preferEffectArray:off preferEffectRecord:off preferEffectString:off asyncFunction:off newPromise:off the same
 import * as Predicate from 'effect/Predicate'
 
-import { ALIVE_TAG, STORY_TAG, type TDomEvent } from '../domain/dom'
+import { ALIVE_TAG, DOM_EVENT, DOM_SOURCE, STORY_TAG, data_field, type TDomEvent } from '../domain/dom'
 import {
   BUILD_KEPT,
   HEAD_HEADER,
@@ -202,6 +202,7 @@ export type TSent = {
 export type TNotCaptured = {
   readonly personal: string
   readonly blocked: string
+  readonly canvas: string
   // effect-allow(no-unknown): whatever the browser threw, carried to the log and never read
   readonly cause: unknown
 }
@@ -217,6 +218,8 @@ export type TEngineOptions = {
   readonly cookie: string
   readonly share: TShareSeam
   readonly mask: TDomMask
+  /** Canvases whose drawing is recorded; none for an empty one. */
+  readonly canvas: string
   readonly tags: () => Readonly<Record<string, string>>
   readonly story: TStorySeam
   readonly build: string
@@ -260,6 +263,9 @@ type TCurrent = {
   /** Its page watched: none before its picture is taken. */
   page: TWatch | null
 }
+
+/** A frame of what was drawn on a canvas. */
+const is_frame = (event: TDomEvent): boolean => event.type === DOM_EVENT.IncrementalSnapshot && data_field(event, 'source') === DOM_SOURCE.Canvas
 
 /** Record this page, until `stop`. Browser only: it reads the tab's `window`, `document` and storage. */
 export const record_dom = (options: TEngineOptions): TEngine => {
@@ -315,6 +321,17 @@ export const record_dom = (options: TEngineOptions): TEngine => {
     }
   }
 
+  /**
+   * A chunk's text, the product's `cut` over all of it but a canvas's frames: those are a film's bytes, with
+   * no words in them, and a key found in them by chance would leave a film nothing can read.
+   */
+  const worded = (events: ReadonlyArray<TDomEvent>): string => {
+    const frames = events.filter(is_frame)
+    if (frames.length === 0) return mask.cut(as_json(events))
+    if (frames.length === events.length) return as_json(frames)
+    return `${mask.cut(as_json(events.filter((event) => !is_frame(event)))).slice(0, -1)},${as_json(frames).slice(1)}`
+  }
+
   /** What `was` gathered, taken as one chunk to go — or nothing, and why it is kept or dropped. */
   const take = (was: TCurrent): TDomChunk | null => {
     if (was.over || was.events.length === 0) return null
@@ -334,7 +351,7 @@ export const record_dom = (options: TEngineOptions): TEngine => {
     const visit = updated(was.visit, events.length, events.at(-1)?.timestamp ?? now())
     was.visit = { ...visit, seq: seq + 1 }
     keep(was.visit)
-    return { url: chunk_path(options.base, visit.id, seq), head: head_header(visit.head), body: mask.cut(as_json(events)) }
+    return { url: chunk_path(options.base, visit.id, seq), head: head_header(visit.head), body: worded(events) }
   }
 
   /** One chunk on its way: `keepalive` when the page is going and it is small enough. A 410 is the visit over, and recording it stops. */
@@ -385,8 +402,18 @@ export const record_dom = (options: TEngineOptions): TEngine => {
     const was = current
     if (was === null) return
     was.page?.settle(leaving)
-    const chunk = take(was)
-    if (chunk !== null) options.sending(() => send(was, chunk, leaving))
+    const go = () => {
+      const chunk = take(was)
+      if (chunk !== null) options.sending(() => send(was, chunk, leaving))
+    }
+    // A closing page's last chunk goes as it is when it is small: a canvas's frames, which are not, go after it.
+    const frames = leaving && was.visit.proved ? was.events.filter(is_frame) : []
+    if (frames.length > 0) {
+      was.events = was.events.filter((event) => !is_frame(event))
+      go()
+      was.events.push(...frames)
+    }
+    go()
   }
   /** The chunk that gathers from now on goes in {@link FLUSH_MS}. */
   const go_soon = () => {
@@ -426,11 +453,14 @@ export const record_dom = (options: TEngineOptions): TEngine => {
       const whole = () => {
         if (started.visit.proved) flush(false)
       }
-      started.page = watch({ emit, personal, blocked, now, missed: options.missed, whole }, later)
+      started.page = watch(
+        { emit, personal, blocked, canvas: options.canvas, seen: () => started.visit.proved, now, missed: options.missed, whole },
+        later,
+      )
     } catch (cause) {
       current = null
       started.over = true
-      return options.not_captured({ personal, blocked, cause })
+      return options.not_captured({ personal, blocked, canvas: options.canvas, cause })
     }
     // Ended while its picture was taken: too long a visit.
     if (started.over) return started.page.stop()

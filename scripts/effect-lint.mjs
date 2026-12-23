@@ -45,9 +45,9 @@ export const RULES = {
   'untested-module': 'a src module no test imports: a test for it',
 }
 
-const ALLOW = /effect-allow\(([a-z-]+(?:\s*,\s*[a-z-]+)*)\):\s*\S.{3,}/
+const ALLOW = /effect-allow\(([a-z0-9-]+(?:\s*,\s*[a-z0-9-]+)*)\):\s*\S.{3,}/
 /** A whole file's allowance, in its first 60 lines, for a hot path measured as such (docs/effect-rules.md). */
-const ALLOW_FILE = /effect-allow-file\(([a-z-]+(?:\s*,\s*[a-z-]+)*)\):\s*\S.{3,}/
+const ALLOW_FILE = /effect-allow-file\(([a-z0-9-]+(?:\s*,\s*[a-z0-9-]+)*)\):\s*\S.{3,}/
 
 const RUNS = new Set(['runPromise', 'runFork', 'runSync', 'runCallback', 'runPromiseExit', 'runSyncExit', 'runPromiseWith', 'runForkWith', 'runSyncWith', 'runCallbackWith', 'runPromiseExitWith', 'runSyncExitWith'])
 
