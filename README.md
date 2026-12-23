@@ -149,9 +149,9 @@ If your law asks for consent, call `record()` after it.
 
 | | Download | Start | While it runs | Memory |
 | --- | --- | --- | --- | --- |
-| `recording()`, in an Effect app | +5.7 kB, +15.4 kB once recorded | 6 ms | 80–100 ms CPU and 19 kB sent a minute | +0.4 MB |
+| `recording()`, in an Effect app | +5.9 kB, +15.8 kB once recorded | 6 ms | 80–100 ms CPU and 19 kB sent a minute | +0.4 MB |
 | `record()` | 1.8 kB, +16 kB once recorded | 6 ms | the same | +0.4 MB |
-| `viewer()` | 41.3 kB, +21.5 kB in an Effect app | 33 ms | 8.4 ms CPU a second of play | +2.7 MB |
+| `viewer()` | 42.9 kB, +23 kB in an Effect app | 33 ms | 8.4 ms CPU a second of play | +2.7 MB |
 | `handler()`, `routes()` | 122.7 kB in a Worker | 133 ms | 0.3 ms a chunk | +15.2 MB |
 | `middleware()` | | 145 ms | 1–3 ms a chunk | +15.7 MB |
 

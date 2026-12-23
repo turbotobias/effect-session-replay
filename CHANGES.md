@@ -26,7 +26,7 @@ moving, 2,000 draws a frame; two runs each, on a fast Mac.
   when the encoder is behind, frames are let go by.
 - **Only a canvas you name.** Nothing in a picture can be masked. One inside a `mask` or a `block` part, or on a private page,
   is never taken.
-- **Every moment.** A jump reads ten seconds of film at the most, and was drawn within 0.5 s for ten canvases at once.
+- **Every moment.** A jump reads ten seconds of film at the most, and nine canvases at once were drawn within 0.2 to 0.9 s.
 - **A canvas not recorded keeps its size.** The player's frame runs no script, and there a browser draws a `<canvas>` as the
   words inside it: every page with one was replayed with a hole of the wrong size.
 - **The log's player** gives a console `canvases_at(log, at)`, where each was in the window and its film, and
@@ -40,7 +40,8 @@ Not better, and what it cannot do:
 - A browser with no video encoder (Safari before 16.4) leaves its place empty. Firefox has one on a computer, and is not tested.
 - What a worker draws is looked at, not heard: up to a second late once it has been still.
 - A canvas with another site's picture on it, sent without CORS, cannot be read by any page.
-- `record()` loads 16.4 kB once recorded (was 16), with or without a canvas; the log's recorder 15.8 (was 15.4).
+- `record()` loads 16.4 kB once recorded (was 16), with or without a canvas; the log's recorder 15.8 (was 15.4);
+  the viewer 42.9 (was 41.3).
 
 The wire and every export only grew: an older console plays such a visit as before, its canvases empty.
 
