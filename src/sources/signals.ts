@@ -8,6 +8,7 @@ import * as Record from 'effect/Record'
 
 import type { TReplayHead, TReplayWhere } from '../domain/shape'
 import type { TMarksAddress } from '../marks/visit'
+import type { TStorySummary } from '../story/mark'
 import { problems_of } from '../story/model'
 import { SIGNALS, type TSignal, type TVisit, type TWent } from './shape'
 
@@ -63,7 +64,7 @@ export const visit_of_marks = (kept: {
   readonly pages: number
   readonly ref?: TMarksAddress['ref'] | null
   readonly client?: Pick<NonNullable<TMarksAddress['e']>, 'utm' | 'ad'> | null
-  readonly summary?: Pick<NonNullable<TMarksAddress['s']>, 'depth' | 'story'> | null
+  readonly summary?: { readonly depth?: number | null | undefined; readonly story?: TStorySummary | null | undefined } | null
   readonly app?: string | null
 }): TVisit => ({
   ms: kept.ms,
