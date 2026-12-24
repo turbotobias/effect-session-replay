@@ -84,7 +84,7 @@ export class ErrorReplays extends Schema.TaggedError<ErrorReplays, { readonly br
 /** How many rows a page of the console's list holds. */
 export const LIST_PAGE = 50
 
-/** How many heads a filtered page reads through at most before it answers with what it found. */
+/** How many heads a filtered page goes through at most before it answers with what it found. */
 export const SCAN_MOST = 1_000
 
 const decode_head = Schema.decodeUnknownOption(HeadStored)
@@ -198,35 +198,49 @@ const from_cursor = (at: Option.Option<string>) =>
   Option.match(at, { onNone: () => ({}), onSome: (cursor) => ({ cursor }) })
 
 /**
- * The heads from `at` on, newest first, until the page holds `size` rows, the
- * listing ends, or {@link SCAN_MOST} heads were read. R2 may answer a listing
+ * The heads from `at` on, newest first, `ask` of them at first, until the page holds
+ * `size` rows, the listing ends, or it went through {@link SCAN_MOST} heads. R2 may answer a listing
  * that asks for metadata with fewer than it was asked for, and say it is
- * truncated: so ask again until the page is full — never for more than the
- * page still needs, so the cursor never steps past a row a filter would keep.
+ * truncated: so ask again until the page is full, for what it still needs —
+ * and for twice as many as before where the filter left some out, or a page
+ * one row short would ask for a head at a time.
+ *
+ * Only the bucket knows a cursor, and it is the end of a listing. So a listing
+ * with more rows than the page has room for is asked for again, as far as the
+ * last that fits: the cursor never steps past a row the filter would keep.
  */
 const heads_from = Effect.fnUntraced(function* (
   objects: TReplayObjects,
   at: Option.Option<string>,
   kept: ReadonlyArray<TReplay>,
   read: number,
+  ask: number,
   size: number,
   keeps: (row: TReplay) => boolean,
   oldest: Option.Option<string>,
 ): Effect.fn.Return<TReplayList, ErrorBucket> {
-  const page = yield* objects.list({
-    prefix: HEADS,
-    limit: size - kept.length,
-    include: ['customMetadata'],
-    ...from_cursor(at),
-  })
+  const page = yield* objects.list({ prefix: HEADS, limit: ask, include: ['customMetadata'], ...from_cursor(at) })
   const recent = Arr.filter(page.objects, ({ key }) => Option.match(oldest, { onNone: () => true, onSome: (last) => key <= last }))
-  const rows = [...kept, ...Arr.filter(rows_of(recent), keeps)]
+  // Each row the filter keeps, and how many of the listing's heads it takes to reach it.
+  const found_here = Arr.getSomes(
+    Arr.map(recent, (head, before) =>
+      row_of(head.key, head.customMetadata).pipe(
+        Option.filter(keeps),
+        Option.map((row) => ({ row, far: before + 1 })),
+      ),
+    ),
+  )
+  const room = size - kept.length
+  const last_that_fits = found_here.length > room ? Arr.get(found_here, room - 1) : Option.none()
+  if (Option.isSome(last_that_fits)) return yield* heads_from(objects, at, kept, read, last_that_fits.value.far, size, keeps, oldest)
+
+  const rows = [...kept, ...Arr.map(found_here, ({ row }) => row)]
   // Newest first, so one too old ends the list.
   const next = page.truncated && recent.length === page.objects.length ? Option.fromUndefinedOr(page.cursor) : Option.none()
   const now_read = read + page.objects.length
-  return Option.isSome(next) && rows.length < size && now_read < SCAN_MOST
-    ? yield* heads_from(objects, next, rows, now_read, size, keeps, oldest)
-    : { replays: rows, cursor: Option.getOrNull(next) }
+  if (Option.isNone(next) || rows.length >= size || now_read >= SCAN_MOST) return { replays: rows, cursor: Option.getOrNull(next) }
+  const wanted = found_here.length < page.objects.length ? Math.max(size - rows.length, ask * 2) : size - rows.length
+  return yield* heads_from(objects, next, rows, now_read, Math.min(wanted, SCAN_MOST - now_read), size, keeps, oldest)
 })
 
 /** A visit gone: its chunks, then its head, so one cut short is still listed, to be gone again. How many chunks it had. */
@@ -258,7 +272,7 @@ const plain = (objects: TReplayObjects): Omit<Replays['Service'], 'probe' | 'dra
     const keeps = (row: TReplay) =>
       is_among(row, among) && Option.match(asked, { onNone: () => true, onSome: (said) => story_matches(row.story, said) })
     const oldest = yield* Option.fromUndefinedOr(among.days).pipe(Option.map(oldest_key), Effect.transposeOption)
-    const page = yield* stored(heads_from(objects, Option.fromNullOr(cursor), [], 0, size, keeps, oldest))
+    const page = yield* stored(heads_from(objects, Option.fromNullOr(cursor), [], 0, Math.min(size, SCAN_MOST), size, keeps, oldest))
     yield* Effect.annotateCurrentSpan({ 'replay.rows': page.replays.length })
     return page
   }),
