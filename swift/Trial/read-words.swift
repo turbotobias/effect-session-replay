@@ -4,7 +4,8 @@ import ImageIO
 import Vision
 
 /// The words in each picture named, one JSON line each: `read-words <file>…`. For the trial's proof that no picture
-/// sent has a name in it (`scripts/app-trial.mjs`). Each is read on white and on black, for dark words and light ones.
+/// sent has a name in it (`scripts/app-trial.mjs`). Each is read on white and on black, for dark words and light ones;
+/// `light` are those that can be read on white, as they are on a light screen.
 func words(in image: CGImage, on shade: CGFloat) throws -> [String] {
   let scale = image.height < 200 ? 3 : 1
   let (width, height) = (image.width * scale + 80, image.height * scale + 80)
@@ -39,10 +40,11 @@ func patiently(_ image: CGImage, on shade: CGFloat) throws -> [String] {
 }
 
 for path in CommandLine.arguments.dropFirst() {
-  var said: [String] = []
+  var (light, dark): ([String], [String]) = ([], [])
   if let source = CGImageSourceCreateWithURL(URL(filePath: path) as CFURL, nil), let image = CGImageSourceCreateImageAtIndex(source, 0, nil) {
-    said = try patiently(image, on: 1) + patiently(image, on: 0)
+    light = try patiently(image, on: 1)
+    dark = try patiently(image, on: 0)
   }
-  let line = try JSONSerialization.data(withJSONObject: ["file": path, "words": said] as [String: Any], options: [.sortedKeys, .withoutEscapingSlashes])
+  let line = try JSONSerialization.data(withJSONObject: ["file": path, "words": light + dark, "light": light] as [String: Any], options: [.sortedKeys, .withoutEscapingSlashes])
   FileHandle.standardOutput.write(line + Data("\n".utf8))
 }

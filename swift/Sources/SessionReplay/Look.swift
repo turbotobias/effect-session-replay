@@ -54,7 +54,7 @@
       let frame: CGRect
     }
 
-    /// The windows, the lowest first. `budget` is how long pictures may take, in seconds.
+    /// The windows, the lowest first. `budget` is how long pictures may take, in seconds: with none, none is taken.
     func see(_ windows: [UIWindow], size: CGSize, dark: Bool, budget: Double) -> Seen {
       parts.removeAll(keepingCapacity: true)
       hidden.removeAll(keepingCapacity: true)
@@ -436,7 +436,7 @@
         parts[one.part].what = .picture(read.number)
         pixels.append(read)
       }
-      if pixels.isEmpty, let oldest, looks - oldest.at > 8, let had = taken[oldest.key] {
+      if budget > 0, pixels.isEmpty, let oldest, looks - oldest.at > 8, let had = taken[oldest.key] {
         taken[oldest.key]?.at = looks
         if let read = read(oldest.layer), read.hash != had.hash {
           taken[oldest.key] = Taken(contents: had.contents, place: had.place, dark: had.dark, tint: had.tint, number: read.number, hash: read.hash, at: looks)
@@ -448,11 +448,24 @@
       return (pixels, more)
     }
 
-    /// The colour a symbol is shown in, which its pixels do not say: UIKit colours them as it shows them.
+    /// The colour a symbol is shown in, which its pixels do not say: UIKit colours them as it shows them. So it does a
+    /// label on glass, which it draws white.
     private func tint(_ layer: CALayer) -> UIColor? {
+      if let label = Look.label(layer) { return label.textColor?.resolvedColor(with: label.traitCollection) }
       guard let view = layer.delegate as? UIImageView, let image = view.image else { return nil }
       let coloured = image.renderingMode == .alwaysTemplate || image.renderingMode == .automatic && image.isSymbolImage
       return coloured ? view.tintColor?.resolvedColor(with: view.traitCollection) : nil
+    }
+
+    /// The label a layer draws the words of.
+    private static func label(_ layer: CALayer) -> UILabel? { (layer.delegate ?? layer.superlayer?.delegate) as? UILabel }
+
+    /// Nothing but white in these pixels, more or less of it: as much of each colour as there is of anything.
+    private static func white(_ pixels: UnsafeMutableRawBufferPointer) -> Bool {
+      stride(from: 0, to: pixels.count - 3, by: 4).allSatisfy { at in
+        let there = Int(pixels[at + 3])
+        return (0..<3).allSatisfy { abs(Int(pixels[at + $0]) - there) <= 2 }
+      }
     }
 
     /// One layer's pixels, twice as many as its points: enough to read, and few enough to send.
@@ -472,7 +485,7 @@
         pen.scaleBy(x: scale, y: -scale)
         pen.translateBy(x: -bounds.minX, y: -bounds.minY)
         layer.render(in: pen)
-        if let tint = tint(layer) {
+        if let tint = tint(layer), Look.label(layer) == nil || Look.white(room) {
           pen.setBlendMode(.sourceIn)
           pen.setFillColor(tint.cgColor)
           pen.fill(bounds)

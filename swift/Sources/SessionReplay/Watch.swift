@@ -17,8 +17,10 @@ struct Pace: Sendable, Equatable {
   private var eased = 1.0
 
   static let share = 50.0
-  /// A look this short may be had at once for a finger that comes down: it fits in the frame it is in.
-  static let quick = 0.008
+  /// A look no longer than this may be had at once for a finger that comes down, once for each: two frames at the most.
+  static let quick = 0.03
+  /// A look this young is of what a finger came down on: nobody sees a pad come and has tapped it so soon.
+  static let young = 0.1
 
   enum Strain: Sendable { case none, saving, hot }
 
@@ -166,7 +168,8 @@ struct Pace: Sendable, Equatable {
       DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in self?.asked = false }
     }
 
-    private func look(_ now: Double) {
+    /// `finger`: one came down, and where nothing may be known of it has to be known now, though the reel is busy yet.
+    private func look(_ now: Double, finger: Bool = false) {
       guard options.allowed() else { return ReplayRecorder.stop() }
       let strain: Pace.Strain =
         switch ProcessInfo.processInfo.thermalState {
@@ -174,8 +177,11 @@ struct Pace: Sendable, Equatable {
         case .nominal, .fair: ProcessInfo.processInfo.isLowPowerModeEnabled ? .saving : .none
         @unknown default: .saving
         }
-      guard waiting.withLock({ $0 }) == 0, let scene = Watch.scene() else {
+      let busy = waiting.withLock { $0 } > 0
+      guard !busy || finger, let scene = Watch.scene() else {
         due = now + 0.25
+        // The app may rest from here on: what changed is still to be seen.
+        if busy { look(in: 0.25) }
         return
       }
       let windows = scene.windows.filter(Watch.isOurs).sorted { $0.windowLevel < $1.windowLevel }
@@ -185,7 +191,7 @@ struct Pace: Sendable, Equatable {
         due = now + 0.25
         return
       }
-      let seen = eye.see(windows, size: size, dark: scene.traitCollection.userInterfaceStyle == .dark, budget: 0.002)
+      let seen = eye.see(windows, size: size, dark: scene.traitCollection.userInterfaceStyle == .dark, budget: busy ? 0 : 0.002)
       var sheet = seen.sheet
       hidden = seen.hidden
       fields = seen.fields
@@ -196,7 +202,7 @@ struct Pace: Sendable, Equatable {
         hidden.append(keys)
         sheet.parts.append(Part(key: 1, parent: nil, what: .hidden, place: Place(keys)))
       }
-      let changed = sheet != last || !seen.pixels.isEmpty
+      let changed = !busy && (sheet != last || !seen.pixels.isEmpty)
       if changed {
         last = sheet
         changedAt = now
@@ -210,8 +216,8 @@ struct Pace: Sendable, Equatable {
       costs.changes += changed ? 1 : 0
       costs.mainSeconds += cost
       costs.longestSeconds = max(costs.longestSeconds, cost)
-      due = lastAt + pace.next(after: now, cost: cost, changed: changed, strain: strain)
-      if seen.more { look(in: due - lastAt) }
+      due = lastAt + pace.next(after: now, cost: cost, changed: changed || busy, strain: strain)
+      if seen.more || busy { look(in: due - lastAt) }
     }
 
     private static func scene() -> UIWindowScene? {
@@ -271,9 +277,9 @@ struct Pace: Sendable, Equatable {
       case .began(let point):
         // A field or a pad may have come since the last look: where nothing may be known is asked again. Where it
         // cannot be, nothing is said of this finger.
-        if stale, now - lastAt > 0.05, pace.mayLook(now) { look(now) }
+        if stale, now - lastAt > Pace.young, pace.mayLook(now) { look(now, finger: true) }
         if ended { return }
-        finger = stale && now - lastAt > 0.05 ? nil : place(point, in: window)
+        finger = stale && now - lastAt > Pace.young ? nil : place(point, in: window)
         if let finger { say(.touch(.start, x: Int(finger.x), y: Int(finger.y))) }
       case .moved(let moves):
         guard finger != nil else { return }

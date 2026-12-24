@@ -290,9 +290,9 @@ private actor Door {
 
   @Test func `a finger hurries it no further than it may take, nor on a hot phone`() {
     var pace = Pace()
-    _ = pace.next(after: 10, cost: 0.03, changed: true, strain: .none)
-    #expect(pace.touched(10.1, due: 11.5) == 10 + 0.03 * 51)
-    #expect(!pace.mayLook(10.1) && pace.mayLook(11.6))
+    _ = pace.next(after: 10, cost: 0.04, changed: true, strain: .none)
+    #expect(pace.touched(10.1, due: 11.5) == 10 + 0.04 * 51)
+    #expect(!pace.mayLook(10.1) && pace.mayLook(12.1))
     _ = pace.next(after: 20, cost: 0.002, changed: true, strain: .hot)
     #expect(pace.touched(20.2, due: 22) == 20.2 + 0.1 * 8)
     #expect(pace.mayLook(20.2))

@@ -111,7 +111,7 @@ Proved with `node scripts/app-trial.mjs --sim <udid>`, measured with `--measure`
 >
 > **It works when the app rests.** A look follows the app's own changes, as the main thread is about to sleep: ten a second at the
 > most while a finger is down, four otherwise, slower each time nothing changed, and never more than a fiftieth of the main
-> thread. A still screen wakes nobody. What changed is worked out, packed and sent by an actor off the main thread. Low Power
+> thread, but for one look as a finger comes down: it has to know what is there. A still screen wakes nobody. What changed is worked out, packed and sent by an actor off the main thread. Low Power
 > Mode and a hot phone make it look less; a server that is away costs 2 MB of memory at the most, then what waited goes and the next look is a whole page. So does what
 > waits behind a chunk the server refused; refused three times on end, the visit is given up.
 >

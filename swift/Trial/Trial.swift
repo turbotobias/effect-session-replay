@@ -82,6 +82,7 @@ private struct Names: View {
       .navigationTitle("Titled Bramble")
       .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Bar Foxglove") {} } }
     }
+    .overlay(alignment: .bottom) { Tabs().frame(height: 83) }
     .sheet(isPresented: $sheet) {
       VStack {
         Text("Sheeted Larkspur").font(.title)
@@ -159,6 +160,21 @@ private struct Pad: View {
     .padding()
     .task { ReplayRecorder.screen("/pad") }
   }
+}
+
+/// A bar of iOS's own, shown whole: its words are white where they are drawn, and coloured as they come on the screen.
+private struct Tabs: UIViewRepresentable {
+  func makeUIView(context: Context) -> UITabBar {
+    let bar = UITabBar()
+    bar.items = [
+      UITabBarItem(title: "Tabbed Fern", image: UIImage(systemName: "house"), tag: 0),
+      UITabBarItem(title: "Second Tab", image: UIImage(systemName: "tray"), tag: 1),
+    ]
+    bar.selectedItem = bar.items?.first
+    bar.replay = .shown
+    return bar
+  }
+  func updateUIView(_ bar: UITabBar, context: Context) {}
 }
 
 /// UIKit's own ways: a label, a layer of text, a view that draws itself.

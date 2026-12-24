@@ -37,7 +37,7 @@ const KEPT_BACK = [
   'Cypress',
 ]
 /** The app's own words, marked shown: they must arrive. */
-const SHOWN = ['Save changes', 'Customer', 'Delivery address', 'Close this', 'Uikit own', 'Printed slip']
+const SHOWN = ['Save changes', 'Customer', 'Delivery address', 'Close this', 'Uikit own', 'Printed slip', 'Tabbed Fern', 'Second Tab']
 
 /* ── The server and the viewer ───────────────────────────────────────────── */
 
@@ -118,14 +118,14 @@ const launch = (origin, screen, record, seconds, ...more) =>
 
 /** Everything a visit sent, as the server kept it: its chunks unzipped, its heads. */
 const sent = (visits) => {
-  const names = readdirSync(visits).filter((name) => !name.startsWith('.'))
+  const names = existsSync(visits) ? readdirSync(visits).filter((name) => !name.startsWith('.')) : []
   const chunks = names.filter((name) => name.endsWith('.bin')).map((name) => readFileSync(join(visits, name))).filter((bytes) => bytes.length > 0)
   const texts = chunks.map((bytes) => (bytes[0] === 0x1f && bytes[1] === 0x8b ? gunzipSync(bytes) : bytes).toString('utf8'))
   return { texts, heads: names.filter((name) => name.endsWith('.json')).map((name) => readFileSync(join(visits, name), 'utf8')), names }
 }
 
-const words_in = (files) =>
-  files.length === 0 ? [] : execFileSync(join(OUT, 'read-words'), files, { encoding: 'utf8', maxBuffer: 1 << 26 }).trim().split('\n').flatMap((line) => JSON.parse(line).words)
+const read_in = (files) =>
+  files.length === 0 ? [] : execFileSync(join(OUT, 'read-words'), files, { encoding: 'utf8', maxBuffer: 1 << 26 }).trim().split('\n').map((line) => JSON.parse(line))
 const bare = (text) => text.toLowerCase().replaceAll(/[^a-z0-9]/g, '')
 
 /** All that came, as text and as an eye reads its pictures. */
@@ -140,8 +140,10 @@ const told_of = (visits, asked, name) => {
     return file
   })
   const plain = bare(all.replaceAll(/data:image\/[a-z]+;base64,[A-Za-z0-9+/=]+/g, ''))
-  const read = bare(words_in(files).join(' '))
-  return { chunks: texts.length, pictures: files.length, plain, read, leaked: KEPT_BACK.filter((word) => plain.includes(bare(word)) || read.includes(bare(word))) }
+  const words = read_in(files)
+  const read = bare(words.flatMap((one) => one.words).join(' '))
+  const light = bare(words.flatMap((one) => one.light).join(' '))
+  return { chunks: texts.length, pictures: files.length, plain, read, light, leaked: KEPT_BACK.filter((word) => plain.includes(bare(word)) || read.includes(bare(word))) }
 }
 
 const prove = async () => {
@@ -150,37 +152,42 @@ const prove = async () => {
   const app = await built()
   await simctl('install', sim, app)
   const wrong = []
-  // Left for another app: what is left goes at once.
-  const leave = async () => {
+  // Left for another app: what is left goes at once, and a busy Mac takes its time over it.
+  const leave = async (asked) => {
+    const before = asked.length
     await simctl('launch', sim, 'com.apple.Preferences')
+    for (let tries = 0; tries < 60 && asked.length === before; tries += 1) await wait(500)
     await wait(3_000)
   }
   // Off first: nothing of the recorder's may be asked for.
   await launch(origin, 'names', false, 600)
   await wait(4_000)
-  await leave()
+  await simctl('launch', sim, 'com.apple.Preferences')
+  await wait(10_000)
   if (asked.length > 0) wrong.push(`off, and it asked for ${asked.join(', ')}`)
   await launch(origin, 'names', true, 600)
   await wait(7_000)
   const seen = join(OUT, 'screen.png')
   await simctl('io', sim, 'screenshot', seen)
   await wait(2_000)
-  await leave()
+  await leave(asked)
   await launch(leaky.origin, 'names', true, 600, '-leaky', 'YES')
   await wait(7_000)
-  await leave()
+  await leave(leaky.asked)
   await simctl('terminate', sim, APP).catch(() => undefined)
   server.close()
   leaky.server.close()
 
   const came = told_of(visits, asked, 'picture')
-  const caught = told_of(leaky.visits, leaky.asked, 'leaky').leaked
-  const on_screen = bare(words_in([seen]).join(' '))
+  const { chunks: leaky_chunks, leaked: caught } = told_of(leaky.visits, leaky.asked, 'leaky')
+  const on_screen = bare(read_in([seen]).flatMap((one) => one.words).join(' '))
   for (const word of came.leaked) wrong.push(`sent: ${word}`)
-  for (const words of SHOWN) if (!came.read.includes(bare(words))) wrong.push(`marked shown, and never came: ${words}`)
+  // Read as they are seen, on a light screen: white words came, and cannot be read there.
+  for (const words of SHOWN) if (!came.light.includes(bare(words))) wrong.push(`marked shown, and ${came.read.includes(bare(words)) ? 'came in white' : 'never came'}: ${words}`)
   const unseen = ['Wilhelmina', 'Thistle', 'Hawthorn', 'Juniper', 'Rowan', 'Larkspur'].filter((word) => !on_screen.includes(bare(word)))
   if (unseen.length > 0) wrong.push(`never on the screen, so nothing is proved of: ${unseen.join(', ')}`)
   if (came.chunks === 0) wrong.push('no chunk came')
+  if (leaky_chunks === 0) wrong.push('no chunk came of the app that shows all of it, so nothing is proved by what was not caught')
   for (const word of ['Wilhelmina', 'Aldous', '081 234 5678', 'Thistle']) if (!caught.includes(word)) wrong.push(`an app that shows all of it was not caught by: ${word}`)
   // What a person typed is kept back even then, and what the app took back.
   for (const word of ['Typedname', 'Quill', 'hunter2secret', 'Notesfield', 'Saffron', 'Rowan', 'Cypress']) if (caught.includes(word)) wrong.push(`kept back whatever the app says, and sent: ${word}`)
