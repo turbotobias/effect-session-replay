@@ -13,6 +13,7 @@ import * as Predicate from 'effect/Predicate'
 
 import type { TReplayProblem } from '../domain/drawn'
 import type { TReplayList, TReplayOpened } from '../domain/shape'
+import type { THeatAnswer, THeatPages } from '../heat/api'
 import { chunk_events, visit_events } from '../player-dom'
 import type { DEFAULT_ENDPOINT } from '../seams'
 
@@ -59,6 +60,11 @@ const is_list = (value: unknown): value is TReplayList => Predicate.hasProperty(
 // effect-allow(no-unknown): as above
 const is_opened = (value: unknown): value is TReplayOpened => Predicate.hasProperty(value, 'chunks') && Arr.isArray(value.chunks)
 
+// effect-allow(no-unknown): as above
+const is_heat = (value: unknown): value is THeatAnswer => Predicate.hasProperty(value, 'heat') && Predicate.hasProperty(value.heat, 'desktop')
+// effect-allow(no-unknown): as above
+const is_pages = (value: unknown): value is THeatPages => Predicate.hasProperty(value, 'pages') && Arr.isArray(value.pages)
+
 /** The seams' own, by its type: the value would bring every seam into the viewer, 0.6 kB gzipped (scripts/cost.mjs, viewer.all). */
 const ENDPOINT: typeof DEFAULT_ENDPOINT = '/api'
 
@@ -75,7 +81,8 @@ const AT_ONCE = 4
 type TInit = Readonly<Pick<RequestInit, 'method' | 'body'>> & Pick<TAskOptions, 'headers'>
 
 export const asking = (options: TAskOptions) => {
-  const base = `${options.endpoint ?? ENDPOINT}/admin/replays`
+  const admin = `${options.endpoint ?? ENDPOINT}/admin`
+  const base = `${admin}/replays`
   const at = (name: string, rest = '') => `${base}/${encodeURIComponent(name)}${rest}`
   // @effect-diagnostics-next-line globalFetch:off the browser's own; HttpClient would cost the viewer 12.7 kB gzipped over its 38 (scripts/cost.mjs, viewer.all)
   const send = options.fetch ?? ((input: string, init: RequestInit) => fetch(input, init))
@@ -138,6 +145,15 @@ export const asking = (options: TAskOptions) => {
     }, told),
     forget: Effect.fn('replay.viewer.ask_forget')(function* (name: string) {
       yield* answer(at(name, '/forget'), { method: 'POST' })
+    }, told),
+    /** The pages opened since then, the most visited first. */
+    pages: Effect.fn('replay.viewer.ask_pages')(function* (since: number, until: number) {
+      return yield* json(`${admin}/heat/pages?${String(new URLSearchParams({ since: String(since), until: String(until) }))}`, is_pages)
+    }, told),
+    /** A page's heatmap over some of the visits since then; and on from there, by the last answer's cursor. */
+    heat: Effect.fn('replay.viewer.ask_heat')(function* (path: string, since: number, until: number, cursor: string | null) {
+      const asked = new URLSearchParams({ path, since: String(since), until: String(until), ...(Predicate.isNull(cursor) ? {} : { cursor }) })
+      return yield* json(`${admin}/heat?${String(asked)}`, is_heat)
     }, told),
     /** Tell the routes a visit drew nothing. */
     drawn: Effect.fn('replay.viewer.ask_drawn')(function* (name: string, problem: TReplayProblem) {

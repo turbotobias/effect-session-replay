@@ -129,7 +129,8 @@ export const routes = (options: THandlerOptions) => {
     }),
   })
   // Fresh, each: a router builds a layer it meets twice once, so two `routes` in it would share the first one's bucket.
-  const seams = Layer.mergeAll(Layer.provideMerge(Layer.fresh(HeatVisits.of_replays), Layer.fresh(Replays.layer)), Layer.fresh(ReplayDoorLive)).pipe(
+  const kept = HeatVisits.of_replays.pipe(Layer.fresh, Layer.provideMerge(Layer.fresh(Replays.layer)))
+  const seams = Layer.mergeAll(kept, Layer.fresh(ReplayDoorLive)).pipe(
     Layer.provideMerge(Layer.mergeAll(ReplayStorage.layer(options.bucket), gate)),
     Layer.merge(watcher(options.watch)),
   )

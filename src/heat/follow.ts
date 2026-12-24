@@ -31,6 +31,7 @@ export const heat_path = (address: string): string => {
 }
 
 /** A tap as it is gathered: when it was, which its sum never says. */
+// effect-allow(prefer-schema): kept while one visit is followed, and gone with it: never handed on nor decoded
 type TGathered = {
   readonly at: number
   /** Where in the window, as the story's marks say it too. */
@@ -41,6 +42,7 @@ type TGathered = {
 }
 
 /** One page on one kind of device, as this visit had it. */
+// effect-allow(prefer-schema): kept while one visit is followed, and gone with it: never handed on nor decoded
 type TCell = {
   readonly path: string
   readonly device: THeatDevice
@@ -52,6 +54,7 @@ type TCell = {
 }
 
 /** A mark of the story, and where it would be a tap of its own. */
+// effect-allow(prefer-schema): kept while one visit is followed, and gone with it: never handed on nor decoded
 type TMark = {
   readonly vain: THeatVain
   readonly at: number
@@ -76,15 +79,15 @@ export const heat_parts = (doings: ReadonlyArray<THeatDoing>, rage: 'bursts' | '
 
   /** The page and the kind of device they are on now; none before a page is open in a window. */
   const here = (): Option.Option<TCell> =>
-    Option.map(
-      Option.filter(now.path, () => now.w > 0 && now.h > 0),
-      (path) => {
+    now.path.pipe(
+      Option.filter(() => now.w > 0 && now.h > 0),
+      Option.map((path) => {
         const device = heat_device(now.w)
         const key = `${device} ${path}`
         const cell = cells.get(key) ?? { path, device, taps: [], w: 0, h: 0, page: 0, y: 0 }
         cells.set(key, cell)
         return cell
-      },
+      }),
     )
   /** What is in the window is seen. */
   const seen = (): void => {
@@ -148,7 +151,7 @@ export const heat_parts = (doings: ReadonlyArray<THeatDoing>, rage: 'bursts' | '
       case 'scroll':
         now.x = doing.x
         now.top = Math.max(0, doing.y)
-        sized({ ...(Predicate.isUndefined(doing.page) ? {} : { page: doing.page }) })
+        sized(Predicate.isUndefined(doing.page) ? {} : { page: doing.page })
         return seen()
       case 'depth': {
         // How much of the page they had seen says how high it had grown.
@@ -157,7 +160,7 @@ export const heat_parts = (doings: ReadonlyArray<THeatDoing>, rage: 'bursts' | '
         return seen()
       }
       case 'tap':
-        sized({ ...(Predicate.isUndefined(doing.page) ? {} : { page: doing.page }) })
+        sized(Predicate.isUndefined(doing.page) ? {} : { page: doing.page })
         seen()
         return void Option.map(here(), (cell) => tapped(doing, cell))
       case 'rage':

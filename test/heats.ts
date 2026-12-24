@@ -1,5 +1,6 @@
 /** Made-up visits whose heatmap is known, said in each of the three formats: what the heatmap's tests and its measuring share. */
 import * as Arr from 'effect/Array'
+import * as Option from 'effect/Option'
 
 import { DOM_EVENT, DOM_INTERACTION, DOM_POINTER, DOM_SOURCE, PAGE_TAG, STORY_TAG, type TDomEvent } from '../src/domain/dom'
 import type { TSide } from '../src/domain/log'
@@ -15,8 +16,8 @@ export type TDid =
 /** The controls a made-up page has, by their words: each a button, its id its place in this list and ten. */
 export const CONTROLS = ['Buy', 'Menu', 'Send'] as const
 const id_of = (words: string | undefined): number => {
-  const at = CONTROLS.findIndex((each) => each === words)
-  return at < 0 ? 3 : 10 + at
+  const at = Arr.findFirstIndex(CONTROLS, (each) => each === words)
+  return Option.match(at, { onNone: () => 3, onSome: (place) => 10 + place })
 }
 
 /** The visit as the marks recorder keeps it: rage is its clicks' own. */

@@ -11,6 +11,7 @@ import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
 import * as Order from 'effect/Order'
+import * as Record from 'effect/Record'
 import * as Schema from 'effect/Schema'
 
 import { is_dom_event, type TDomEvent } from '../domain/dom'
@@ -21,7 +22,7 @@ import type { ErrorMarksVisits } from '../seams'
 import { AT_ONCE } from '../server/bucket'
 import { ErrorReplays, Replays } from '../server/store'
 import { MarksStore } from '../server-marks/store'
-import type { THeatPage } from './api'
+import type { THeatPage, THeatPages } from './api'
 import { heat_of_dom } from './dom'
 import { heat_path } from './follow'
 import { heat_of_log } from './log'
@@ -29,7 +30,8 @@ import { heat_of_marks } from './marks'
 import type { THeatPart } from './shape'
 
 /** A page over a period, `since` to `until`, ms since 1970. */
-export type THeatPeriod = { readonly since: number; readonly until: number }
+export const HeatPeriod = Schema.Struct({ since: Schema.Finite, until: Schema.Finite })
+export type THeatPeriod = typeof HeatPeriod.Type
 
 /** One visit that opened the page: how much there is of it to read, and where a list goes on after it. */
 export const HeatListed = Schema.Struct({
@@ -43,18 +45,16 @@ export const HeatListed = Schema.Struct({
 export type THeatListed = typeof HeatListed.Type
 
 /** Some of the visits that opened a page, newest first; and where to go on from, when there may be more. */
-export type THeatFound = { readonly visits: ReadonlyArray<THeatListed>; readonly cursor: Option.Option<string> }
+export const HeatFound = Schema.Struct({ visits: Schema.Array(HeatListed), cursor: Schema.Option(Schema.String) })
+export type THeatFound = typeof HeatFound.Type
 
 /** What to look for: `most` visits that opened `path` in the period, after `cursor`. */
 export type THeatAsked = THeatPeriod & { readonly path: string; readonly cursor: Option.Option<string>; readonly most: number }
 
-/** The pages opened in a period, by how many visits opened each, and whether every visit was counted. */
-export type THeatOpened = { readonly pages: ReadonlyArray<THeatPage>; readonly visits: number; readonly whole: boolean }
-
 /** What a marks product answers out of its own database. */
 export type THeatList = {
   readonly on: (asked: THeatAsked) => Effect.Effect<THeatFound, ErrorMarksVisits>
-  readonly pages: (period: THeatPeriod) => Effect.Effect<THeatOpened, ErrorMarksVisits>
+  readonly pages: (period: THeatPeriod) => Effect.Effect<THeatPages, ErrorMarksVisits>
 }
 
 /** Heads read at a time, and at most in one answer: a list of them is a call to the bucket for each thousand. */
@@ -71,7 +71,7 @@ export class HeatVisits extends Context.Service<
   HeatVisits,
   {
     readonly on: (asked: THeatAsked) => Effect.Effect<THeatFound, ErrorReplays | ErrorMarksVisits>
-    readonly pages: (period: THeatPeriod) => Effect.Effect<THeatOpened, ErrorReplays | ErrorMarksVisits>
+    readonly pages: (period: THeatPeriod) => Effect.Effect<THeatPages, ErrorReplays | ErrorMarksVisits>
     readonly read: TRead
   }
 >()('effect-session-replay/HeatVisits') {
@@ -102,7 +102,7 @@ export const heat_pages = (visits: ReadonlyArray<ReadonlyArray<string>>): Readon
   Arr.take(
     Arr.sort(
       Arr.map(
-        Object.entries(Arr.groupBy(Arr.flatMap(visits, (pages) => Arr.dedupe(Arr.map(pages, heat_path))), (path) => path)),
+        Record.toEntries(Arr.groupBy(Arr.flatMap(visits, (pages) => Arr.dedupe(Arr.map(pages, heat_path))), (path) => path)),
         ([path, opened]) => ({ path, visits: opened.length }),
       ),
       BY_VISITS,
@@ -112,6 +112,7 @@ export const heat_pages = (visits: ReadonlyArray<ReadonlyArray<string>>): Readon
 
 /** A place in the heads: the bucket's own place a page of them started at, and the last visit taken of it. */
 const HeadsPlace = Schema.fromJsonString(Schema.Tuple([Schema.NullOr(Schema.String), Schema.String]))
+// @effect-diagnostics-next-line schemaSync:off a pair of strings always says itself as JSON: nothing in it to fail
 const place_said = Schema.encodeSync(HeadsPlace)
 const place_read = Schema.decodeUnknownOption(HeadsPlace)
 
@@ -144,7 +145,10 @@ const over_heads = (replays: Replays['Service']) => {
 
   return {
     on: Effect.fn('replay.heat.visits')(function* (asked: THeatAsked) {
-      const from = Option.getOrElse(Option.flatMap(asked.cursor, place_read), (): readonly [string | null, string] => [null, ''])
+      const from = asked.cursor.pipe(
+        Option.flatMap(place_read),
+        Option.getOrElse((): readonly [string | null, string] => [null, '']),
+      )
       const { kept, next } = yield* walked(
         asked,
         from,
@@ -198,10 +202,11 @@ const chunks_read = (seqs: ReadonlyArray<number>, chunk: (seq: number) => Effect
       chunk(seq).pipe(
         Effect.flatMap(chunk_json),
         Effect.asSome,
-        Effect.catchTag('ErrorHeatChunk', (error) =>
-          Effect.logWarning('replay chunk left out of a heatmap', error.cause).pipe(Effect.annotateLogs({ 'replay.seq': seq }), Effect.as(Option.none())),
-        ),
-        Effect.catchTag('ErrorReplays', (error) => (error.reason === 'not_found' ? Effect.succeedNone : Effect.fail(error))),
+        Effect.catchTags({
+          ErrorHeatChunk: (error) =>
+            Effect.logWarning('replay chunk left out of a heatmap', error.cause).pipe(Effect.annotateLogs({ 'replay.seq': seq }), Effect.as(Option.none())),
+          ErrorReplays: (error) => (error.reason === 'not_found' ? Effect.succeedNone : Effect.fail(error)),
+        }),
       ),
     { concurrency: AT_ONCE },
   ).pipe(Effect.map(Arr.getSomes))

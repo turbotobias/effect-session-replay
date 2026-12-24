@@ -11,6 +11,7 @@ import * as Arr from 'effect/Array'
 import * as Num from 'effect/Number'
 import * as Option from 'effect/Option'
 import * as Order from 'effect/Order'
+import * as Record from 'effect/Record'
 
 import type { THeat, THeatDevice, THeatPart, THeatReach, THeatSum, THeatTap } from './shape'
 
@@ -88,7 +89,7 @@ export type THeatWindow = { readonly width: number; readonly height: number; rea
 export const heat_window = (sum: THeatSum): Option.Option<THeatWindow> => {
   const widths = Arr.groupBy(sum.reach, (reach) => String(reach.w))
   const most = Arr.sort(
-    Object.values(widths),
+    Record.values(widths),
     Order.combine(
       Order.mapInput(Order.flip(Order.Number), (group: Arr.NonEmptyArray<THeatReach>) => group.length),
       Order.mapInput(Order.flip(Order.Number), (group: Arr.NonEmptyArray<THeatReach>) => group[0].w),
@@ -121,7 +122,7 @@ export const heat_named = (sum: THeatSum, of: 'taps' | 'vain' = 'taps', most = 1
     Arr.filter(sum.taps, (tap) => (tap.name ?? '') !== ''),
     (tap) => tap.name ?? '',
   )
-  const named = Arr.map(Object.entries(groups), ([name, taps]) => ({
+  const named = Arr.map(Record.toEntries(groups), ([name, taps]) => ({
     name,
     taps: taps.length,
     vain: Arr.countBy(taps, (tap) => tap.vain === 'rage' || tap.vain === 'dead'),
@@ -192,7 +193,7 @@ export const heat_depths = (sum: THeatSum, on: THeatOn): ReadonlyArray<number> =
 
 /** The share of the visits that saw a line of the page: 1 for all, 0 for none (or no visits). */
 export const heat_seen = (depths: ReadonlyArray<number>, y: number): number =>
-  depths.length === 0 ? 0 : Arr.countBy(depths, (depth) => depth >= y) / depths.length
+  Option.getOrElse(Num.divide(Arr.countBy(depths, (depth) => depth >= y), depths.length), () => 0)
 
 /** The lowest line that share of the visits saw: none when there were no visits. */
 export const heat_fold = (depths: ReadonlyArray<number>, share: number): Option.Option<number> =>

@@ -19,14 +19,18 @@ import {
   heat_path,
   heat_place,
   heat_seen,
+  heat_shown_at,
   heat_sum,
   heat_window,
   type THeatPart,
   type THeatTap,
 } from '../src/heat'
 import { heat_parts } from '../src/heat/follow'
+import { heat_grid, type THeatGrid } from '../src/heat/grid'
+import { heat_snapped } from '../src/heat/page'
 import { Heat } from '../src/heat/shape'
 import * as Schema from 'effect/Schema'
+import * as Struct from 'effect/Struct'
 import type { TMarkEvent } from '../src/marks/format'
 import { as_dom, as_marks, as_side, type TDid } from './heats'
 
@@ -65,7 +69,7 @@ const DESK: ReadonlyArray<TDid> = [
   { did: 'dead', at: 2000, x: 720, y: 300, on: 'Buy' },
 ]
 
-const bare = ({ name: _, ...tap }: THeatTap) => tap
+const bare = (tap: THeatTap) => Struct.omit(tap, ['name'])
 const placed = (parts: ReadonlyArray<THeatPart>, path: string, device: THeatPart['device']) =>
   Arr.map(heat_of(parts, path)[device].taps, (tap) => ({ x: tap.x, y: tap.top + tap.y, vain: tap.vain }))
 
@@ -110,7 +114,8 @@ describe.each(FORMATS)('a visit in %s', (_, read, names) => {
     expect(heat_sum(Arr.reverse(heats))).toEqual(all)
     expect(heat_sum([heat_sum(heats.slice(0, 1)), HEAT_NONE, heat_sum(heats.slice(1))])).toEqual(all)
     // What goes over the wire is what was summed.
-    expect(Schema.decodeUnknownSync(Schema.fromJsonString(Heat))(JSON.stringify(all))).toEqual(all)
+    const wire = Schema.toCodecJson(Heat)
+    expect(Option.flatMap(Schema.encodeOption(wire)(all), Schema.decodeOption(wire))).toEqual(Option.some(all))
 
     // On the page as three of the four had it: 390 wide, 3,000 high.
     const on = { width: 390, height: 800, page: 3000 }
@@ -246,5 +251,45 @@ describe('what each format holds of its own', () => {
     ]
     expect(placed(heat_of_dom(turned), '/about', 'phone')).toEqual([{ x: 9, y: 9, vain: undefined }])
     expect(heat_of(heat_of_dom(turned), '/pricing').phone.taps.length).toBe(2)
+  })
+})
+
+describe('what a map is drawn from', () => {
+  it('a grid: thickest where the taps are, nothing past a blot, and none lost at the page’s edge', () => {
+    const at = (grid: THeatGrid, x: number, y: number) => grid.heat[Math.floor(y / grid.cell) * grid.cols + Math.floor(x / grid.cell)] ?? 0
+    const page = { width: 390, height: 3000 }
+    const grid = heat_grid([{ x: 100, y: 1200 }, { x: 101, y: 1201 }, { x: 390, y: 3000 }], page, 20)
+    expect([grid.cols, grid.rows, grid.most]).toEqual([98, 750, 2])
+    expect(at(grid, 100, 1200)).toBe(2)
+    expect(at(grid, 110, 1200)).toBeGreaterThan(0)
+    expect(at(grid, 125, 1200)).toBe(0)
+    expect(at(grid, 389, 2999)).toBe(1)
+    expect(heat_grid([], page, 20).most).toBe(0)
+  })
+
+  it('a tap on a control the page has since moved is on it still, and one on no control where it was', () => {
+    const on = { width: 390, height: 800, page: 3400 }
+    const tap: THeatTap = { x: 50, y: 200, top: 1000, w: 390, h: 800, page: 3000, name: 'Buy' }
+    const control = { name: 'Buy', fixed: false, left: 24, top: 1590, width: 160, height: 48 }
+    const far = { ...control, top: 3000 }
+    const controls = new Map([['Buy', [far, control]], ['Menu', [{ name: 'Menu', fixed: true, left: 300, top: 10, width: 80, height: 40 }]]])
+    expect(heat_snapped(tap, on, controls)).toEqual({ x: 50, y: 1614, fixed: false })
+    expect(heat_snapped({ ...tap, name: 'About' }, on, controls)).toEqual({ x: 50, y: 1200, fixed: false })
+    // On a bar that stays, however far down the page they were.
+    expect(heat_snapped({ ...tap, x: 320, y: 30, name: 'Menu' }, on, controls)).toEqual({ x: 320, y: 30, fixed: true })
+  })
+
+  it('a page as a visit last had it: just before it turned to another', () => {
+    const events = as_dom([
+      { did: 'open', at: 1000, path: '/', w: 390, h: 800, page: 3000 },
+      { did: 'open', at: 5000, path: '/pricing', w: 390, h: 800, page: 3000 },
+      { did: 'scroll', at: 9000, y: 100 },
+    ])
+    expect(heat_shown_at(events, '/')).toEqual(Option.some(3999))
+    expect(heat_shown_at(events, '/pricing')).toEqual(Option.some(8000))
+    expect(heat_shown_at(events, '/about')).toEqual(Option.none())
+    // From before v0.14.0: its pictures say where they were drawn.
+    const older = Arr.filter(events, (event) => event.type !== 5)
+    expect(heat_shown_at(older, '/pricing')).toEqual(Option.some(8000))
   })
 })

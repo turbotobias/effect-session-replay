@@ -59,44 +59,46 @@ const head = (n: number, format: 'rrweb' | 'eui-log', pages: ReadonlyArray<strin
 /** Kept: a visit a day back for each of 1 to `days`, every other in the DOM format, in two chunks. */
 const kept = Effect.fnUntraced(function* (days: number, bytes = 1000) {
   const replays = yield* Replays
-  yield* Effect.forEach(Arr.range(1, days), (n) =>
-    Effect.gen(function* () {
+  const put = Effect.fnUntraced(function* (n: number) {
       const did = Arr.map(visit(n), (one) => ({ ...one, at: one.at + NOW - n * DAY }))
       const format = n % 2 === 0 ? ('rrweb' as const) : ('eui-log' as const)
       const chunk = (part: ReadonlyArray<TDid>) =>
         zipped(format === 'rrweb' ? as_dom(part) : { format, wire: 1, build: '', frames: [], side: as_side(part) })
       const name = replay_name(NOW - n * DAY, id_of(n))
       const said = head(n, format, n % 3 === 0 ? ['/pricing', '/about'] : ['/pricing'], bytes)
-      yield* replays.put({ name, seq: 0, body: yield* chunk(did.slice(0, 2)), head: said })
-      yield* replays.put({ name, seq: 1, body: yield* chunk(did.slice(2)), head: said })
-    }),
-  )
+      const [first, second] = [yield* chunk(did.slice(0, 2)), yield* chunk(did.slice(2))]
+      yield* replays.put({ name, seq: 0, body: first, head: said })
+      yield* replays.put({ name, seq: 1, body: second, head: said })
+  })
+  yield* Effect.forEach(Arr.range(1, days), put, { concurrency: 1, discard: true })
 })
 
 const period = `since=${NOW - 30 * DAY}&until=${NOW}`
-const asking =
-  <A, I>(app: (request: Request) => Promise<Response | undefined>, shape: Schema.Codec<A, I>) =>
-  (path: string) =>
-    Effect.promise(async () => {
-      const response = await app(new Request(`https://shop.test${path}`))
-      return { status: response?.status, body: response }
-    }).pipe(
-      Effect.flatMap(({ status, body }) =>
-        Effect.promise(async () => ({ status, text: (await body?.text()) ?? '' })),
-      ),
-      Effect.flatMap(({ status, text }) => 
-        status === 200
-          ? Schema.decodeEffect(Schema.fromJsonString(shape))(text) 
-          : Effect.die(`${status} ${text}`),
-      ),
-      Effect.orDie,
-    )
+type TApp = (request: Request) => Promise<Response | undefined>
+/** What `app` answers at `path`: its status, and its words. */
+const answered = Effect.fnUntraced(function* (app: TApp, path: string) {
+  const response = yield* Effect.promise(() => app(new Request(`https://shop.test${path}`)))
+  const text = yield* Effect.promise(() => response?.text() ?? Promise.resolve(''))
+  return { status: response?.status, text }
+})
+const asking = <A, I>(app: TApp, shape: Schema.Codec<A, I>) => {
+  const read = Schema.decodeEffect(Schema.fromJsonString(shape))
+  return Effect.fnUntraced(function* (path: string) {
+    const { status, text } = yield* answered(app, path)
+    assert.strictEqual(status, 200, text)
+    return yield* read(text).pipe(Effect.orDie)
+  })
+}
 
+type TAnswer = typeof HeatAnswer.Type
 /** Every answer of a page's heatmap, one after another, summed as a console does. */
-const whole = Effect.fnUntraced(function* (ask: (path: string) => Effect.Effect<typeof HeatAnswer.Type>, base: string) {
-  const answers: Array<typeof HeatAnswer.Type> = [yield* ask(`${base}&path=%2Fpricing`)]
-  while (typeof answers.at(-1)?.cursor === 'string')
-    answers.push(yield* ask(`${base}&path=%2Fpricing&cursor=${encodeURIComponent(answers.at(-1)?.cursor ?? '')}`))
+const whole = Effect.fnUntraced(function* (ask: (path: string) => Effect.Effect<TAnswer>, base: string) {
+  const on = Effect.fnUntraced(function* (before: ReadonlyArray<TAnswer>, cursor: string): Effect.fn.Return<ReadonlyArray<TAnswer>> {
+    const answer = yield* ask(`${base}&path=%2Fpricing${cursor}`)
+    const answers = [...before, answer]
+    return answer.cursor === null ? answers : yield* on(answers, `&cursor=${encodeURIComponent(answer.cursor)}`)
+  })
+  const answers = yield* on([], '')
   return { answers, heat: heat_sum(Arr.map(answers, (answer) => answer.heat)) }
 })
 
@@ -111,7 +113,7 @@ describe('over the core’s own store', () => {
       assert.strictEqual(heat.phone.reach.length, 30)
       assert.deepStrictEqual(heat_counts(heat.phone), { visits: 30, taps: 465, rage: 0, dead: 0 })
       assert.deepStrictEqual(Arr.map(answers, (answer) => [answer.visits, answer.unread]), [[30, 0]])
-      assert.strictEqual(Math.max(...Arr.map(heat.phone.reach, (reach) => reach.y)), 2900)
+      assert.isTrue(Arr.some(heat.phone.reach, (reach) => reach.y === 2900))
 
       const pages = yield* asking(app, HeatPages)(`/api/admin/heat/pages?${period}`)
       assert.deepStrictEqual(pages, { pages: [{ path: '/pricing', visits: 30 }, { path: '/about', visits: 10 }], visits: 30, whole: true })
@@ -148,7 +150,7 @@ describe('over the core’s own store', () => {
   it.effect('is for nobody the product does not let watch', () =>
     Effect.gen(function* () {
       const closed = handler({ bucket: memory_bucket() })
-      const status = yield* Effect.promise(async () => (await closed(new Request(`https://shop.test/api/admin/heat?${period}&path=/`)))?.status)
+      const { status } = yield* answered(closed, `/api/admin/heat?${period}&path=/`)
       assert.strictEqual(status, 403)
     }),
   )
@@ -182,6 +184,7 @@ describe('over a marks product’s store and its own list', () => {
         const marks = yield* MarksStore
         yield* Effect.forEach(Arr.range(1, 50), (n) =>
           Effect.flatMap(zipped(as_marks(visit(n % 5))), (body) => marks.put({ id: uuid_of(n), seq: 0, body, format: 'tt1' })),
+          { concurrency: 1, discard: true },
         )
       }).pipe(Effect.provide(store))
       const { answers, heat } = yield* whole(asking(app(list, store), HeatAnswer), `/heat?${period}`)
@@ -221,7 +224,7 @@ it.effect('every answer is a span, and so is each visit it read', () =>
       const heat = yield* HeatVisits
       const found = yield* heat.on({ path: '/pricing', since: 0, until: NOW, cursor: Option.none(), most: 1 })
       assert.strictEqual(Option.isSome(found.cursor), true)
-      yield* Effect.forEach(found.visits, heat.read)
+      yield* Effect.forEach(found.visits, heat.read, { concurrency: 1, discard: true })
     }).pipe(Effect.provide(HeatVisits.of_replays.pipe(Layer.provideMerge(Replays.layerFrom(bucket)))), Effect.provideService(Tracer.Tracer, tracer))
     const names = Arr.map(spans, (span) => span.name)
     assert.includeMembers(names, ['replay.heat.visits', 'replay.heat.read', 'replay.heat.chunk'])

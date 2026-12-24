@@ -22,6 +22,7 @@
  *
  * @see ./ask.ts — what it asks the routes
  * @see ./stage.ts — the visit open: its player, its controls, its following
+ * @see ./heat.ts — the heatmaps, in the stage's place
  * @see ./parts.ts — what it draws
  */
 import * as Arr from 'effect/Array'
@@ -37,6 +38,7 @@ import * as Str from 'effect/String'
 
 import { asking, type ErrorReplayViewer, type TAskOptions } from './ask'
 import { edge, heard_on, place } from './edge'
+import { heating } from './heat'
 import { blank, el, row_of } from './parts'
 import { FOLLOW_MS, staging } from './stage'
 import { STYLE } from './style'
@@ -107,15 +109,23 @@ const working = Effect.fnUntraced(function* (root: HTMLElement, options: TViewer
   const find = el('input', { class: 'find', type: 'search', placeholder: 'Find a user, a page…', 'aria-label': 'Find a visit' })
   const count = el('span', { class: 'muted' })
   const list = el('div', { class: 'list', role: 'list' })
-  const top = el('div', { class: 'top' }, el('b', {}, 'Replays'), count, el('label', { class: 'muted' }, problems_only, ' problems'), again)
+  const heatmap = el('button', { class: 'small', type: 'button', 'aria-pressed': 'false', title: 'Where visitors tapped, page by page' }, 'Heatmap')
+  const top = el('div', { class: 'top' }, el('b', {}, 'Replays'), count, el('label', { class: 'muted' }, problems_only, ' problems'), again, heatmap)
   const forget = el('button', { class: 'small', type: 'button', title: 'Delete this visit for good' }, 'Forget')
   const stage = yield* staging(ask, listening, forget)
+  const heat = yield* heating(ask, listening)
   const shadow = root.shadowRoot ?? root.attachShadow({ mode: 'open' })
-  shadow.replaceChildren(
-    el('style', {}, STYLE),
-    el('div', { class: options.list === false ? 'app solo' : 'app' }, el('div', { class: 'side' }, top, find, list), stage.element),
-  )
+  const app = el('div', { class: options.list === false ? 'app solo' : 'app' }, el('div', { class: 'side' }, top, find, list), stage.element, heat.element)
+  shadow.replaceChildren(el('style', {}, STYLE), app)
   yield* Effect.addFinalizer(() => Effect.sync(() => shadow.replaceChildren()))
+
+  /** The heatmaps in the stage's place, or the stage back. */
+  const map_shown = (on: boolean) => {
+    app.classList.toggle('mapped', on)
+    heatmap.setAttribute('aria-pressed', String(on))
+    heat.element.hidden = !on
+    stage.element.hidden = on
+  }
 
   /** The visit open, by its name. */
   const opened = yield* Ref.make(Option.none<string>())
@@ -148,6 +158,7 @@ const working = Effect.fnUntraced(function* (root: HTMLElement, options: TViewer
 
   /** A visit drawn on the stage, in the stage's Scope: its row said open, and its name kept in the address. */
   const drawn = Effect.fnUntraced(function* (name: string, follows: boolean) {
+    map_shown(false)
     yield* Ref.set(opened, Option.some(name))
     yield* settle_rows
     if (links && (location.hash === '' || Option.isSome(linked()))) history.replaceState(history.state, '', `#replay=${encodeURIComponent(name)}`)
@@ -201,6 +212,11 @@ const working = Effect.fnUntraced(function* (root: HTMLElement, options: TViewer
       Option.match({ onNone: () => Effect.void, onSome: open }),
     ),
   )
+  yield* listening(heatmap, 'click', () => {
+    const on = heatmap.getAttribute('aria-pressed') !== 'true'
+    map_shown(on)
+    return on ? heat.opened : Effect.void
+  })
   yield* listening(problems_only, 'change', () => refresh)
   yield* listening(again, 'click', () => refresh)
   yield* listening(find, 'input', () => settle_rows)

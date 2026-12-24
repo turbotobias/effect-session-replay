@@ -27,7 +27,7 @@ import {
 import { field, list, number, text_of, type TFields, type TWire } from '../player-dom/wire'
 import { words_kept } from '../story/mark'
 import { mark_of } from '../story/read'
-import { heat_parts } from './follow'
+import { heat_parts, heat_path } from './follow'
 import type { THeatDoing, THeatPart } from './shape'
 
 /** What a tap names: the control it was on, as the marks recorder's `closest` finds it. */
@@ -36,6 +36,7 @@ const CONTROLS = new Set(['a', 'button', 'label', 'summary'])
 const FIELDS = new Set(['input', 'textarea', 'select', 'option', 'script', 'style', 'noscript'])
 
 /** A node of the picture, as far as a name asks. */
+// effect-allow(prefer-schema): kept while one visit is followed, and gone with it: never handed on nor decoded
 type TNamed = { readonly tag: string; readonly label: string; readonly control: boolean; readonly silent: boolean; text: string; up: TWire; kids: Array<TWire> }
 
 /** How many characters of a control's words are read, at most. */
@@ -130,6 +131,26 @@ const naming = () => {
 
 const height = (page: TWire) => Option.match(Option.fromUndefinedOr(number(page)), { onNone: () => ({}), onSome: (said) => ({ page: said }) })
 const is_custom = (event: TDomEvent, tag: string): boolean => event.type === DOM_EVENT.Custom && data_field(event, 'tag') === tag
+
+/**
+ * The last moment a visit had a page open, in ms from its first event: where a player shows it whole (`pause`), for a
+ * map to lie on. None, when the visit never opened it.
+ */
+export const heat_shown_at = (events: ReadonlyArray<TDomEvent>, path: string): Option.Option<number> => {
+  const says_pages = Arr.some(events, (event) => is_custom(event, PAGE_TAG))
+  const turns = Arr.flatMap(events, (event) => {
+    const turned = says_pages ? is_custom(event, PAGE_TAG) : event.type === DOM_EVENT.Meta
+    const said = says_pages ? field(data_field(event, 'payload'), 'path') : data_field(event, 'href')
+    return turned ? [{ at: event.timestamp, path: heat_path(text_of(said)) }] : []
+  })
+  return Option.flatMap(
+    Arr.findLastIndex(turns, (turn) => turn.path === path),
+    (at) =>
+      Option.zipWith(Arr.head(events), Arr.last(events), (first, last) =>
+        Option.match(Arr.get(turns, at + 1), { onNone: () => last.timestamp, onSome: (next) => next.at - 1 }) - first.timestamp,
+      ),
+  )
+}
 
 /** A visit's events in time's order (`visit_events`), as its parts of its pages' heatmaps. */
 export const heat_of_dom = (events: ReadonlyArray<TDomEvent>): ReadonlyArray<THeatPart> => {
