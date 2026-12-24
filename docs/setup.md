@@ -7,7 +7,7 @@ nothing else.
 
 With the project's own package manager, at an exact version:
 
-- `github:turbotobias/effect-session-replay#v0.14.0`
+- `github:turbotobias/effect-session-replay#v0.14.1`
 - `effect@4.1` (any `4.1.x`), unless the app already has it
 
 ## 2 · Record, in the tab
