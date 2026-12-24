@@ -120,6 +120,7 @@ describe('a mark and a summary', () => {
         dead: 1,
         steps: ['opened', 'deposit-asked'],
         load: 6000,
+        when: [Math.round(AT / 1000), 0],
       })
       // What the Schemas take is what the plain functions make.
       const counted = yield* Schema.decodeEffect(StorySummary)(summary)
@@ -406,7 +407,7 @@ describe('the marks recorder (tt1)', () => {
       recording.stop()
       const first = sent[0] ?? assert.fail('no chunk')
       const address = yield* Schema.decodeUnknownEffect(MarksAddress)(Record.fromEntries(first.url.searchParams))
-      assert.deepStrictEqual(address.s?.story, { ...STORY_NONE, errors: 1, steps: ['opened'] })
+      assert.deepStrictEqual(address.s?.story, { ...STORY_NONE, errors: 1, steps: ['opened'], when: [Math.round(AT / 1000) + 1] })
       const chunk = yield* unzipped(first.body).pipe(Effect.flatMap(Schema.decodeEffect(Json)))
       const events = events_of(chunk)
       assert.deepStrictEqual(Arr.map(events.slice(0, 2), (event) => event.k), ['start', 'page'])

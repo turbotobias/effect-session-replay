@@ -140,7 +140,9 @@ export const said_in = (value: object, key: string) => (Predicate.hasProperty(va
  *
  * - `errors`, `failed` (requests), `slow` (requests), `rage`, `dead`: how many;
  * - `steps`: the product's steps reached, each once, in the order first reached;
- * - `load`: the slowest page's load, in ms; 0 when none was said.
+ * - `load`: the slowest page's load, in ms; 0 when none was said;
+ * - `when`: when each of `steps` was reached, in whole seconds: the first since 1970, each other since the one
+ *   before it. What a funnel says the time between two steps by. None from a recorder before v0.14.0.
  */
 export type TStorySummary = typeof StorySummary.Type
 
@@ -149,6 +151,11 @@ export const STORY_NONE: TStorySummary = { errors: 0, failed: 0, slow: 0, rage: 
 /** The most a summary counts of one kind, and the slowest load it says: what its Schema takes. */
 export const COUNT_MOST = 100_000
 export const LOAD_MOST = 600_000
+
+/** The summary's `when` with one step more, reached at `at`: none where the steps before it say none (an older recorder's visit, gone on with). */
+const when_said = ({ steps, when = [] }: TStorySummary, at: number): Pick<TStorySummary, 'when'> =>
+  // @effect-diagnostics-next-line preferEffectArray:off a guest's page counts its steps with it, and carries no effect/Array
+  when.length === steps.length ? { when: [...when, Math.max(0, when.reduce((left, one) => left - one, Math.round(at / 1000)))] } : {}
 
 const more = (count: number) => Math.min(COUNT_MOST, count + 1)
 
@@ -172,12 +179,15 @@ export const story_counted = (summary: TStorySummary, mark: TStoryMark): TStoryS
     case 'step':
       return summary.steps.includes(mark.name) || summary.steps.length >= STEPS_KEPT
         ? summary
-        : { ...summary, steps: [...summary.steps, mark.name] }
+        : { ...summary, steps: [...summary.steps, mark.name], ...when_said(summary, mark.at) }
   }
 }
 
 // effect-allow(no-unknown): as `mark_of`'s input
 const is_step = (step: unknown): step is string => Predicate.isString(step) && STEP.test(step)
+
+// effect-allow(no-unknown): as `mark_of`'s input
+const is_seconds = (said: unknown): said is number => Number.isSafeInteger(said) && Number(said) >= 0
 
 /** A summary, as a tab kept it or a store read it back: each count a count, each step a step. None for nothing. */
 // effect-allow(no-unknown): the input this reads (a tab's or a store's own), field by field: no Schema here, a guest's tab pays for it (this file's header)
@@ -189,6 +199,7 @@ export const summary_of = (value: unknown): TStorySummary | undefined => {
     return Predicate.isNumber(said) && Number.isFinite(said) && said > 0 ? Math.min(most, Math.round(said)) : 0
   }
   const steps = said_in(value, 'steps')
+  const when = said_in(value, 'when')
   return {
     errors: count('errors'),
     failed: count('failed'),
@@ -198,6 +209,8 @@ export const summary_of = (value: unknown): TStorySummary | undefined => {
     // @effect-diagnostics-next-line preferEffectArray:off as above
     steps: Array.isArray(steps) ? steps.filter(is_step).slice(0, STEPS_KEPT) : [],
     load: count('load', LOAD_MOST),
+    // @effect-diagnostics-next-line preferEffectArray:off as above
+    ...(Array.isArray(when) && when.length <= STEPS_KEPT && when.every(is_seconds) ? { when } : {}),
   }
 }
 

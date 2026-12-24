@@ -15,7 +15,8 @@
  * - `POST /replay/:id/:seq`, `POST /replay/:id/forget`: what a tab sends. Open to anyone, as a
  *   page's own requests are.
  * - `GET /admin/replays`, `GET /admin/replays/:name`, `GET /admin/replays/:name/:seq`,
- *   `POST /admin/replays/:name/drawn`, `POST /admin/replays/:name/forget`: what a viewer reads.
+ *   `POST /admin/replays/:name/drawn`, `POST /admin/replays/:name/forget`, `GET /admin/replays/funnel`,
+ *   `GET /admin/replays/funnel/visits`: what a viewer reads.
  *   Only for a request `watch` lets in; with no `watch`, for nobody.
  *
  * @see ../server — the routes one by one, for a product that mounts its own
@@ -29,6 +30,7 @@ import * as Schema from 'effect/Schema'
 import { HttpRouter, HttpServerRequest } from 'effect/http'
 
 import { ReplayForbidden, ReplayWatcher } from '../api'
+import { funnel_endpoint, funnel_visits_endpoint } from '../funnel/serve'
 import { DEFAULT_COOKIE, DEFAULT_ENDPOINT, ReplayGate, ReplayStorage, type TReplayBucket } from '../seams'
 import { mounted, over_seams, refused } from '../server/door'
 import {
@@ -139,6 +141,8 @@ export const routes = (options: THandlerOptions) => {
         mounted('GET', `${base}/admin/replays/:name`, open_endpoint),
         mounted('GET', `${base}/admin/replays/:name/:seq([0-9]+)`, watch_chunk_endpoint),
         mounted('POST', `${base}/admin/replays/:name/drawn`, drawn_endpoint),
+        mounted('GET', `${base}/admin/replays/funnel`, funnel_endpoint),
+        mounted('GET', `${base}/admin/replays/funnel/visits`, funnel_visits_endpoint),
         mounted('POST', `${base}/admin/replays/:name/forget`, watch_forget_endpoint),
       ],
       { concurrency: 1 },

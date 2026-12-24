@@ -46,4 +46,5 @@ export const StorySummary = Schema.Struct({
   dead: Count,
   steps: Schema.Array(StepName).check(Schema.isMaxLength(STEPS_KEPT)),
   load: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: LOAD_MOST })),
+  when: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)).pipe(Schema.Array, Schema.check(Schema.isMaxLength(STEPS_KEPT)), Schema.optionalKey),
 })

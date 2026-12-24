@@ -35,6 +35,8 @@ import * as Result from 'effect/Result'
 import * as Scope from 'effect/Scope'
 import * as Str from 'effect/String'
 
+import { FUNNEL_STYLE, funnel_board, type TDrop } from '../funnel/draw'
+import type { TReplay } from '../domain/shape'
 import { asking, type ErrorReplayViewer, type TAskOptions } from './ask'
 import { edge, heard_on, place } from './edge'
 import { blank, el, row_of } from './parts'
@@ -54,6 +56,11 @@ export type TViewerOptions = TAskOptions & {
   readonly link?: boolean
   /** The list of visits beside the player: on by default; off for a small embed that shows one visit (`follow`). */
   readonly list?: boolean
+  /**
+   * The steps the funnel starts with, in order (v0.14.0): one your pages say (`say_step`), or a page by its path,
+   * `['/pricing', 'signed-up', 'paid']`. Those the visits have said, when none are named.
+   */
+  readonly funnel?: ReadonlyArray<string>
 }
 
 /** The visit a link names, from the address's hash. */
@@ -107,14 +114,17 @@ const working = Effect.fnUntraced(function* (root: HTMLElement, options: TViewer
   const find = el('input', { class: 'find', type: 'search', placeholder: 'Find a user, a page…', 'aria-label': 'Find a visit' })
   const count = el('span', { class: 'muted' })
   const list = el('div', { class: 'list', role: 'list' })
+  const funnel = el('button', { class: 'small', type: 'button', 'aria-pressed': 'false' }, 'Funnel')
   const top = el('div', { class: 'top' }, el('b', {}, 'Replays'), count, el('label', { class: 'muted' }, problems_only, ' problems'), again)
+  const which = el('div', { class: 'which', hidden: '', role: 'status' })
   const forget = el('button', { class: 'small', type: 'button', title: 'Delete this visit for good' }, 'Forget')
   const stage = yield* staging(ask, listening, forget)
   const shadow = root.shadowRoot ?? root.attachShadow({ mode: 'open' })
-  shadow.replaceChildren(
-    el('style', {}, STYLE),
-    el('div', { class: options.list === false ? 'app solo' : 'app' }, el('div', { class: 'side' }, top, find, list), stage.element),
-  )
+  /** The visits the list has. */
+  const seen = yield* Ref.make<ReadonlyArray<TReplay>>([])
+  const board = yield* funnel_board(ask, listening, options.funnel ?? [], Ref.get(seen), (drop) => show_drop(drop))
+  const app = el('div', { class: options.list === false ? 'app solo' : 'app' }, el('div', { class: 'side' }, top, el('div', { class: 'seek' }, find, funnel), which, list), stage.element, board.element)
+  shadow.replaceChildren(el('style', {}, STYLE + FUNNEL_STYLE), app)
   yield* Effect.addFinalizer(() => Effect.sync(() => shadow.replaceChildren()))
 
   /** The visit open, by its name. */
@@ -138,6 +148,8 @@ const working = Effect.fnUntraced(function* (root: HTMLElement, options: TViewer
     const listed = yield* ask.list(problems_only.checked).pipe(pending(again, 'Loading…', 'Refresh'), Effect.result)
     if (Result.isFailure(listed)) return blank(list, denied(listed.failure))
     const { replays } = listed.success
+    yield* Ref.set(seen, replays)
+    which.hidden = true
     count.textContent = String(replays.length)
     if (replays.length === 0) return blank(list, 'No visits yet. Open a recorded page and click around.')
     const now = yield* Clock.currentTimeMillis
@@ -146,8 +158,38 @@ const working = Effect.fnUntraced(function* (root: HTMLElement, options: TViewer
   })
   const refresh = listing(relist())
 
+  /** The next of a drop's visits, when there are more than the list has. */
+  const further = yield* Ref.make<Effect.Effect<void>>(Effect.void)
+  /** The visits of one of the funnel's drops in the list, from `cursor` on. */
+  const drop_rows: (drop: TDrop, cursor: Option.Option<string>) => Effect.Effect<void> = Effect.fn('replay.viewer.drop')(function* (drop, cursor) {
+    const listed = yield* Effect.result(ask.funnel_visits(drop, cursor))
+    if (Result.isFailure(listed)) return blank(list, denied(listed.failure))
+    const now = yield* Clock.currentTimeMillis
+    if (Option.isNone(cursor)) list.replaceChildren()
+    list.querySelector('.more')?.remove()
+    Arr.forEach(listed.success.replays, (replay) => list.appendChild(row_of(replay, now)))
+    yield* settle_rows
+    const next = Option.fromNullOr(listed.success.cursor)
+    if (Option.isNone(next)) return
+    yield* Ref.set(further, drop_rows(drop, next))
+    list.appendChild(el('button', { class: 'more', type: 'button' }, 'More'))
+  })
+  const show_drop = (drop: TDrop): Effect.Effect<void> => {
+    which.replaceChildren(el('span', {}, Str.capitalize(drop.said)), el('button', { class: 'small', type: 'button' }, 'All visits'))
+    which.hidden = false
+    return listing(drop_rows(drop, Option.none()))
+  }
+
+  /** The funnel in the stage's place, counted afresh each time it is shown. */
+  const show_funnel = (is: boolean) => {
+    app.classList.toggle('funnel', is)
+    funnel.setAttribute('aria-pressed', String(is))
+    return is ? board.recount : Effect.void
+  }
+
   /** A visit drawn on the stage, in the stage's Scope: its row said open, and its name kept in the address. */
   const drawn = Effect.fnUntraced(function* (name: string, follows: boolean) {
+    yield* show_funnel(false)
     yield* Ref.set(opened, Option.some(name))
     yield* settle_rows
     if (links && (location.hash === '' || Option.isSome(linked()))) history.replaceState(history.state, '', `#replay=${encodeURIComponent(name)}`)
@@ -200,6 +242,14 @@ const working = Effect.fnUntraced(function* (root: HTMLElement, options: TViewer
       Option.flatMap((row) => Option.fromUndefinedOr(row.dataset['name'])),
       Option.match({ onNone: () => Effect.void, onSome: open }),
     ),
+  )
+  yield* listening(funnel, 'click', () => show_funnel(!app.classList.contains('funnel')))
+  yield* listening(which, 'click', (event) => (Option.isSome(heard_on(event, 'button')) ? refresh : Effect.void))
+  yield* listening(list, 'click', (event) =>
+    Option.match(heard_on(event, '.more'), {
+      onNone: () => Effect.void,
+      onSome: (more) => Ref.get(further).pipe(Effect.flatten, pending(more, 'Loading…', 'More')),
+    }),
   )
   yield* listening(problems_only, 'change', () => refresh)
   yield* listening(again, 'click', () => refresh)
