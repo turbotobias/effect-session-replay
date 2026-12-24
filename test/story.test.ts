@@ -544,6 +544,19 @@ describe('the list', () => {
   )
 })
 
+describe('an app left and come back to', () => {
+  it('is read, said on the line, and is no problem and no count', () => {
+    const away: TStoryMark = { k: 'away', at: AT, ms: 95_000 }
+    assert.deepStrictEqual(mark_of({ k: 'away', at: AT, ms: 95_000.4 }), away)
+    assert.isUndefined(mark_of({ k: 'away', at: AT }))
+    assert.isFalse(is_problem(away))
+    assert.deepStrictEqual(story_counted(STORY_NONE, away), STORY_NONE)
+    assert.strictEqual(story_said(away), 'Left the app, back after 95 s')
+    assert.strictEqual(story_said({ ...away, ms: 600_000 }, { ...STORY_WORDS_EN, told: { away: 'ออกไป {s}' } }), 'ออกไป 10 min')
+    assert.strictEqual(story_told(away), '')
+  })
+})
+
 describe('a problem said whole, and the phone it is drawn in', () => {
   it('says what each problem means, in the product’s words where it gives them', () => {
     const gone: TStoryMark = { k: 'request', at: AT, method: 'GET', path: '/api/pay/:key', status: 0, ms: 504 }

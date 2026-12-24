@@ -42,6 +42,15 @@ export const is_phone = (size: TPlayerSize): boolean => size.width > 0 && size.w
 /** How far the phone stands out beside a page this wide, in the page's own pixels. */
 export const shell_side = (size: TPlayerSize): number => (is_phone(size) ? ((EDGE + BAND) * size.width) / SCREEN.width : 0)
 
+/**
+ * How round the page's own corners are, in its pixels: a page as tall as the phone's screen, a native app's or an
+ * installed one's, fills it to its round corners; a browser's, between its bars, has none.
+ */
+export const page_corner = (size: TPlayerSize): number => {
+  const unit = size.width / SCREEN.width
+  return is_phone(size) && size.height >= SCREEN.height * unit * 0.98 ? SCREEN.corner * unit : 0
+}
+
 /** The phone, built once; drawn to a window's size by {@link shell_draw}. */
 export const shell_of = (host: Document): TShell => {
   const root = host.createElement('div')

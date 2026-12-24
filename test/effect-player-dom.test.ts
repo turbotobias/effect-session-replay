@@ -45,7 +45,7 @@ import {
   type TDomPlayer,
 } from '../src/player-dom'
 import { hoverable } from '../src/player-dom/page'
-import { shell_draw, shell_of } from '../src/player-dom/shell'
+import { page_corner, shell_draw, shell_of } from '../src/player-dom/shell'
 
 beforeAll(() => {
   GlobalRegistrator.register({ url: 'https://sample.test/', width: 390, height: 844, settings: { enableIframePageLoading: true } })
@@ -355,6 +355,14 @@ describe('the phone a visit on a phone is drawn in', () => {
     assert.strictEqual(shell.root.style.display, 'none')
     shell_draw(shell, Option.none())
     assert.strictEqual(shell.root.style.display, 'none')
+  })
+
+  it('rounds a page as tall as its screen, and leaves a browser’s as it is', () => {
+    assert.strictEqual(page_corner({ width: 402, height: 874 }), 62)
+    assert.closeTo(page_corner({ width: 201, height: 437 }), 31, 1e-9)
+    assert.strictEqual(page_corner({ width: 402, height: 720 }), 0)
+    assert.strictEqual(page_corner({ width: 1280, height: 800 }), 0)
+    assert.strictEqual(page_corner({ width: 0, height: 0 }), 0)
   })
 
   it('stands beside the page, and a page is fitted in a box with it', () => {

@@ -38,7 +38,7 @@ import * as Predicate from 'effect/Predicate'
 
 import { DOM_EVENT, DOM_INTERACTION, DOM_NODE, DOM_POINTER, DOM_SOURCE, type TDomEvent } from '../domain/dom'
 import { drawn_page } from './page'
-import { fitted, shell_draw, shell_of } from './shell'
+import { fitted, page_corner, shell_draw, shell_of } from './shell'
 import { field, is_node, list, number, one_of, type TWire } from './wire'
 
 /** The pointer's trail: its colour, its width in px, how long a point of it stays (ms). */
@@ -498,6 +498,7 @@ const player_of = (
     wrapper.style.width = `${size.width}px`
     wrapper.style.height = `${size.height}px`
     shell_draw(shell, shelled ? Option.some(size) : Option.none())
+    iframe.style.borderRadius = shelled ? `${page_corner(size)}px` : '0'
     if (Option.isSome(trail)) {
       trail.value.canvas.width = size.width
       trail.value.canvas.height = size.height

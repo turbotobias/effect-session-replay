@@ -3,3 +3,4 @@ node_modules/
 .scratch/
 .release/
 .demo/
+.build/

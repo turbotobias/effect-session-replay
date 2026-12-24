@@ -422,8 +422,8 @@ export const chunk_key = (id: string, seq: number): string =>
 export const seq_of_key = (key: string): TChunkSeq | null =>
   Option.fromNullishOr(/\/(\d{5})$/.exec(key)?.[1]).pipe(Option.map(Number), Option.flatMap(decode_seq), Option.getOrNull)
 
-/** The browsers a console names, by their engine: what `browser_of` says. */
-export const BROWSERS = ['Edge', 'Opera', 'Samsung', 'Firefox', 'Chrome', 'Safari', 'Other'] as const
+/** The browsers a console names, by their engine, and a product's own app: what `browser_of` says. */
+export const BROWSERS = ['App', 'Edge', 'Opera', 'Samsung', 'Firefox', 'Chrome', 'Safari', 'Other'] as const
 export type TBrowser = (typeof BROWSERS)[number]
 
 /** The systems a console names: what `os_of` says. */
@@ -438,6 +438,8 @@ const named = <N extends string>(signs: ReadonlyArray<readonly [RegExp, N]>, age
 
 /** Edge and Opera wear Chrome's name too, so they go first. */
 const BROWSER_SIGNS = [
+  // A native recorder's own agent (`swift/`): no browser at all.
+  [/ SessionReplayApp\//, 'App'],
   [/Edg\//, 'Edge'],
   [/OPR\//, 'Opera'],
   [/SamsungBrowser\//, 'Samsung'],

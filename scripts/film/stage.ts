@@ -66,6 +66,8 @@ const said = (mark: TStoryMark): string => {
       return `load · ${mark.ms} ms`
     case 'step':
       return `step · ${mark.name}`
+    case 'away':
+      return 'away'
   }
 }
 
