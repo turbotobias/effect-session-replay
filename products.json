@@ -7,7 +7,7 @@
       "checkout": "~/code/pace",
       "branch": "main",
       "package": "apps/web",
-      "test": "./pace check && ./pace test apps/web/test/effect-session-replay.test.ts apps/web/test/replay.test.ts apps/web/test/replay-log.test.ts apps/web/test/replay-privacy.test.ts apps/web/test/replay-record.test.ts apps/web/test/yes-replays.test.ts",
+      "test": "./pace check && ./pace test apps/web/test/effect-session-replay.test.ts apps/web/test/replay.test.ts apps/web/test/replay-log.test.ts apps/web/test/replay-privacy.test.ts apps/web/test/replay-record.test.ts apps/web/test/yes-replays.test.ts apps/web/test/replay-sources.test.ts apps/web/test/replay-funnel.test.ts apps/web/test/replay-heat.test.ts",
       "probe": {
         "origin": "https://pacepacepace.com",
         "format": "log",
@@ -51,7 +51,7 @@
       "checkout": "~/code/turbotobias",
       "branch": "main",
       "package": "apps/turbotobias",
-      "test": "cd apps/turbotobias && pnpm check && npx vp test --run test/effect-session-replay.test.ts test/owner.test.ts",
+      "test": "cd apps/turbotobias && pnpm check && npx vp test --run test/effect-session-replay.test.ts test/owner.test.ts test/sources.test.ts test/funnel.test.ts",
       "probe": {
         "origin": "https://turbotobias.com",
         "format": "marks",
@@ -66,7 +66,7 @@
       "checkout": "~/code/setyang",
       "branch": "main",
       "package": ".",
-      "test": "pnpm check && pnpm exec vp test --run test/effect-session-replay.test.ts test/platform-ops.test.ts",
+      "test": "pnpm check && pnpm exec vp test --run test/effect-session-replay.test.ts test/platform-ops.test.ts test/visit-sources.test.ts test/visit-funnel.test.ts",
       "probe": {
         "origin": "https://setyang.com",
         "format": "marks",
