@@ -180,7 +180,9 @@ export const start_heat_layer = /* @__PURE__ */ Effect.fn('replay.heat.layer')(f
     ready: Option.Option<TReady>
   } = { sum: SUM_NONE, kind: 'taps', window: Option.none(), frame: Option.none(), scale: 1, ready: Option.none() }
 
+  /** The page in the frame; none where it may not be read (it would not be framed, or went to another site): the map is drawn all the same. */
   const page_in = () => Option.flatMap(now.frame, (frame) => Option.fromNullishOr(frame.contentDocument))
+  const scrolled_to = (top: number) => Option.map(page_in(), (page) => page.defaultView?.scrollTo({ top, left: 0, behavior: 'instant' }))
   /** The page's own line at the top of the map's window. */
   const top_of = (on: THeatOn): number => Num.clamp(sheet.scrollTop / now.scale, { minimum: 0, maximum: Math.max(0, on.page - on.height) })
 
@@ -209,7 +211,7 @@ export const start_heat_layer = /* @__PURE__ */ Effect.fn('replay.heat.layer')(f
     const { on } = ready
     const top = top_of(on)
     // Not smoothly, whatever the page's own style says of its scrolling: the map does not wait for it.
-    Option.map(now.frame, (frame) => frame.contentWindow?.scrollTo({ top, left: 0, behavior: 'instant' }))
+    scrolled_to(top)
     if (Option.isNone(context)) return
     const pen = context.value
     const { scale } = now
@@ -308,7 +310,7 @@ export const start_heat_layer = /* @__PURE__ */ Effect.fn('replay.heat.layer')(f
     canvas.height = Math.round(size.height * sharp)
 
     // From its top, where a header that sticks is seen to; `painted` scrolls it back.
-    Option.map(now.frame, (frame) => frame.contentWindow?.scrollTo({ top: 0, left: 0, behavior: 'instant' }))
+    scrolled_to(0)
     const controls = Option.match(page, { onNone: (): ReadonlyMap<string, ReadonlyArray<THeatControl>> => new Map(), onSome: heat_controls })
     const taps = now.kind === 'vain' ? Arr.filter(now.sum.taps, (tap) => tap.vain === 'rage' || tap.vain === 'dead') : now.sum.taps
     const marks = now.kind === 'scroll' ? [] : Arr.map(taps, (tap) => ({ tap, place: heat_snapped(tap, on, controls) }))

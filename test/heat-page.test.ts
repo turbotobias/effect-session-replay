@@ -54,6 +54,8 @@ ${record ? '<script src="/page.js"></script><script>heat_way.record()</script>' 
 </body></html>`
 /** A page whose name is longer than a visit's head keeps. */
 const LONG = `/shop-${'x'.repeat(100)}`
+/** A page that says it may not be framed. */
+const UNFRAMED = '/unframed'
 const CONSOLE = '<!doctype html><html lang="en"><meta charset="utf-8"><title>Console</title><style>html,body{margin:0;height:100%}iframe,canvas{max-width:100%}</style><body><script src="/page.js"></script></body></html>'
 
 /** The shop and its console, on a server, and a browser to open them in. */
@@ -70,13 +72,17 @@ class Site extends Context.Service<Site, { readonly origin: string; readonly bro
         '/shop': ['text/html', shop(0, true)],
         [LONG]: ['text/html', shop(0, true)],
         '/today': ['text/html', shop(400, false)],
+        [UNFRAMED]: ['text/html', shop(0, false)],
         '/console': ['text/html', CONSOLE],
         '/page.js': ['text/javascript', script],
       }
       const origin = yield* serving((request, response) =>
         Option.match(Record.get(pages, (request.url ?? '/').replace(/\?.*/, '')), {
           onNone: () => replay(request, response),
-          onSome: ([type, body]) => void response.writeHead(200, { 'content-type': `${type}; charset=utf-8` }).end(body),
+          onSome: ([type, body]) =>
+            void response
+              .writeHead(200, { 'content-type': `${type}; charset=utf-8`, ...(request.url === UNFRAMED ? { 'x-frame-options': 'DENY' } : {}) })
+              .end(body),
         }),
       )
       const engines = yield* Config.option(Config.String('PLAYWRIGHT_BROWSERS_PATH'))
@@ -233,6 +239,18 @@ layer(Site.layer, { excludeTestServices: true, timeout: '60 seconds' })('a heatm
           yield* ask(() => today.evaluate((sum) => void Reflect.get(globalThis, 'heat_way').map_of('//elsewhere.test/shop', sum, 'taps'), heat.phone))
           const alone = yield* ask(() => today.evaluate(() => [document.querySelectorAll('iframe').length, document.querySelectorAll('canvas').length]))
           assert.deepStrictEqual(alone, [0, 1])
+
+          // A page that will not be framed: the map is drawn and scrolled all the same, by what the visits said of it.
+          const unframed = yield* opened('/console', PHONE)
+          const thrown: Array<string> = []
+          unframed.on('pageerror', (error) => void thrown.push(error.message))
+          yield* ask(() => unframed.evaluate(([path, sum]) => void Reflect.get(globalThis, 'heat_way').map_of(path, sum, 'taps'), [UNFRAMED, heat.phone] as const))
+          yield* ask(() => unframed.waitForFunction(() => document.querySelector('[role=region]')?.getAttribute('aria-busy') === 'false'))
+          yield* ask(() => unframed.evaluate(() => void (document.querySelector('[role=region]')!.scrollTop = 800)))
+          yield* Effect.sleep(100)
+          yield* shot(unframed, 'unframed')
+          yield* strong(unframed, [46, 414], [150, 255])
+          assert.deepStrictEqual(thrown, [])
 
           const viewer = yield* opened('/console', { width: 1280, height: 860 })
           yield* ask(() => viewer.evaluate(() => void Reflect.get(globalThis, 'heat_way').viewer()))
