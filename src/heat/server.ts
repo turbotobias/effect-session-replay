@@ -3,7 +3,7 @@
  * already kept.
  *
  * **Read on demand, a part at a time.** Small sums kept as each chunk came in were the other way, and the dearer one
- * (`scripts/heat.mjs`, `docs/next/heatmaps.md`): a tap's place needs the page and the scroll said chunks before it, so
+ * (`scripts/heat.mjs`, DESIGN.md, "Heatmaps"): a tap's place needs the page and the scroll said chunks before it, so
  * every chunk of every visitor would read and write a state in the bucket, for a map that is looked at now and then;
  * it would know nothing of the visits already kept; and it would be one more thing to forget with a visit, and to
  * keep no longer than one.

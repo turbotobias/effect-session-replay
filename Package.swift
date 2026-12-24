@@ -1,7 +1,7 @@
 // swift-tools-version: 6.0
 import PackageDescription
 
-// The recorder for iPhone apps (docs/next/mobile-apps.md): a visit in a native app, sent to the same
+// The recorder for iPhone apps (docs/apps.md): a visit in a native app, sent to the same
 // server as a page's, and played in the same viewer. macOS is here for its tests alone.
 let package = Package(
   name: "effect-session-replay",
