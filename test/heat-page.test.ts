@@ -52,6 +52,8 @@ ${Arr.join(Arr.makeBy(12, (at) => `<p>Paragraph ${at}: the race of many hills st
 </script>
 ${record ? '<script src="/page.js"></script><script>heat_way.record()</script>' : ''}
 </body></html>`
+/** A page whose name is longer than a visit's head keeps. */
+const LONG = `/shop-${'x'.repeat(100)}`
 const CONSOLE = '<!doctype html><html lang="en"><meta charset="utf-8"><title>Console</title><style>html,body{margin:0;height:100%}iframe,canvas{max-width:100%}</style><body><script src="/page.js"></script></body></html>'
 
 /** The shop and its console, on a server, and a browser to open them in. */
@@ -66,6 +68,7 @@ class Site extends Context.Service<Site, { readonly origin: string; readonly bro
       const replay = middleware({ bucket: memory_bucket(1000), watch: () => true })
       const pages: Readonly<Record<string, readonly [string, string]>> = {
         '/shop': ['text/html', shop(0, true)],
+        [LONG]: ['text/html', shop(0, true)],
         '/today': ['text/html', shop(400, false)],
         '/console': ['text/html', CONSOLE],
         '/page.js': ['text/javascript', script],
@@ -122,10 +125,10 @@ const opened = Effect.fnUntraced(function* (path: string, size: TSize) {
 })
 
 /** One visit of the shop: Menu tapped, down to "Buy now" and tapped `buys` times, then "Read more", which answers nothing. */
-const visited = (size: TSize, buys: number) =>
+const visited = (size: TSize, buys: number, path = '/shop') =>
   Effect.scoped(
     Effect.gen(function* () {
-      const page = yield* opened('/shop', size)
+      const page = yield* opened(path, size)
       yield* ask(() => page.waitForFunction(() => sessionStorage.length > 0))
       const tap = (selector: string) => ask(() => page.click(selector, { position: { x: 20, y: 12 } }))
       const down = (y: number) => ask(() => page.evaluate((to) => scrollTo(0, to), y)).pipe(Effect.andThen(Effect.sleep(250)))
@@ -245,6 +248,21 @@ describe('a heatmap end to end', () => {
             yield* ask(() => viewer.click('text=In vain'))
             yield* Effect.sleep(200)
             yield* shot(viewer, 'viewer-vain')
+            // A period changed while the one before is still read: the last one's map, and no other's.
+            const covers = () => ask(() => viewer.evaluate(() => document.body.shadowRoot?.querySelector('.covers')?.textContent))
+            yield* ask(() => viewer.selectOption('[aria-label=Period]', '30'))
+            yield* ask(() => viewer.selectOption('[aria-label=Period]', '1'))
+            yield* ask(() => viewer.waitForSelector('canvas'))
+            yield* Effect.sleep(500)
+            assert.strictEqual(yield* covers(), '2 visits')
+            // A long name is cut the same in the list and in the visit.
+            yield* visited(PHONE, 1, LONG)
+            yield* ask(() => viewer.selectOption('[aria-label=Period]', '7'))
+            yield* ask(() => viewer.waitForFunction((page) => [...(document.body.shadowRoot?.querySelectorAll('option') ?? [])].some((one) => one.value === page), LONG.slice(0, 80)))
+            yield* ask(() => viewer.selectOption('[aria-label=Page]', LONG.slice(0, 80)))
+            yield* ask(() => viewer.waitForSelector('iframe', { state: 'attached' }))
+            yield* Effect.sleep(500)
+            assert.strictEqual(yield* covers(), '1 visit')
             const small = yield* opened('/console', { width: 390, height: 844 })
             yield* ask(() => small.evaluate(() => void Reflect.get(globalThis, 'heat_way').viewer()))
             yield* ask(() => small.click('text=Heatmap'))

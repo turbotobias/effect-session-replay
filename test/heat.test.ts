@@ -282,6 +282,11 @@ describe('what each format holds of its own', () => {
     ])
     expect(taps).toEqual([{ x: 40, y: 780, top: 900, w: 390, h: 800, page: 5000, fixed: true }])
   })
+  it('a key’s click, which is nowhere, is no tap', () => {
+    const none = (parts: ReturnType<typeof heat_of_dom>) => heat_of(parts, '/pricing').phone.taps.length
+    const pressed: ReadonlyArray<TDid> = [...Arr.filter(PHONE, (one) => one.did === 'open').slice(0, 1), { did: 'tap', at: 50, x: 0, y: 0, on: 'Buy' }]
+    expect([none(heat_of_marks(as_marks(pressed))), none(heat_of_log(as_side(pressed))), none(heat_of_dom(as_dom(pressed)))]).toEqual([0, 0, 0])
+  })
   it('the DOM before v0.14.0: its pictures say their pages, and a changed page its words', () => {
     const now = Arr.filter(as_dom(PHONE), (event) => event.type !== 5)
     const renamed = [

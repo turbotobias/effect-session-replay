@@ -451,6 +451,31 @@ describe('a chunk', () => {
     }).pipe(Effect.scoped, Effect.provide(worker.layer))
   })
 
+  it.live('says a tap stays in the window only on what stays there: what is sticky, once it is stuck', () => {
+    const worker = worker_for()
+    return Effect.gen(function* () {
+      const recording = yield* start_recording(tab_of().tab)
+      const held = yield* box
+      const button = held.appendChild(document.createElement('button'))
+      const tapped = (style: string, top: number) => {
+        held.style.cssText = style
+        held.getBoundingClientRect = () => new DOMRect(0, top, 390, 50)
+        button.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1, clientX: 5, clientY: top + 5 }))
+      }
+      tapped('position: sticky; top: 0px', 500)
+      tapped('position: sticky; top: 0px', 0)
+      tapped('position: sticky; bottom: 0px', window.innerHeight - 50)
+      tapped('position: fixed; top: 60px', 60)
+      tapped('position: static', 0)
+      yield* recording.flush(false)
+      const read = yield* decode_chunk(yield* gunzip(worker.chunks()[0]?.body ?? new Uint8Array(0)))
+      assert.deepStrictEqual(
+        Arr.flatMap(read.side, (item) => (item._tag === 'Tap' ? [item.fixed] : [])),
+        [false, true, true, true, false],
+      )
+    }).pipe(Effect.scoped, Effect.provide(worker.layer))
+  })
+
   it.live('keeps nothing while the tab is on a private page, and goes on after', () => {
     const worker = worker_for()
     return Effect.gen(function* () {

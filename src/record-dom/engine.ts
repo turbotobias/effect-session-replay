@@ -447,7 +447,8 @@ export const record_dom = (options: TEngineOptions): TEngine => {
       const emit = (event: TDomEvent) => {
         if (started.over) return
         // A page they came to, before anything of it: a script may turn the page with no new picture.
-        const path = options.here()
+        // As the head names it, so a list's page is found in its visits.
+        const path = options.here().slice(0, PATH_KEPT)
         if (path !== started.on) {
           started.on = path
           started.events.push({ type: DOM_EVENT.Custom, data: { tag: PAGE_TAG, payload: { path } }, timestamp: event.timestamp })

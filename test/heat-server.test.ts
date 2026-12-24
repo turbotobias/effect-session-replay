@@ -8,6 +8,7 @@ import * as Schema from 'effect/Schema'
 import * as Tracer from 'effect/Tracer'
 import { HttpRouter } from 'effect/http'
 
+import { PATH_KEPT } from '../src/domain/plain'
 import { replay_name, type TReplay } from '../src/domain/shape'
 import { handler, memory_bucket } from '../src/handler'
 import { heat_counts, heat_device, heat_sum } from '../src/heat'
@@ -224,6 +225,22 @@ describe('what one answer takes', () => {
     assert.strictEqual(heat_device(1), 'phone')
   })
 })
+
+it.effect('a visit forgotten since it was listed has no parts, and one with a long address is found by its cut name', () =>
+  Effect.gen(function* () {
+    const long = `/${'a'.repeat(120)}`
+    yield* kept(1)
+    const replays = yield* Replays
+    const name = replay_name(NOW - 2 * DAY, id_of(2))
+    const did: ReadonlyArray<TDid> = Arr.map(visit(2), (one) => (one.did === 'open' ? { ...one, path: long } : one))
+    yield* replays.put({ name, seq: 0, body: yield* zipped(as_dom(did)), head: head(2, 'rrweb', [long.slice(0, PATH_KEPT)], 1000) })
+    const heat = yield* HeatVisits
+    const read = (id: string) => heat.read({ id, bytes: 1, chunks: 1, cursor: '' })
+    assert.deepStrictEqual(Arr.map(yield* read(name), (part) => part.path), [long.slice(0, PATH_KEPT)])
+    yield* replays.forget(name)
+    assert.deepStrictEqual(yield* read(name), [])
+  }).pipe(Effect.provide(HeatVisits.of_replays.pipe(Layer.provideMerge(Replays.layerFrom(memory_bucket()))))),
+)
 
 it.effect('every answer is a span, and so is each visit it read', () =>
   Effect.gen(function* () {

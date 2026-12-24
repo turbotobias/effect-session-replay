@@ -23,6 +23,7 @@ import {
   heat_device_most,
   heat_far,
   heat_named,
+  heat_path,
   heat_read,
   heat_shown_at,
   start_heat_layer,
@@ -43,6 +44,9 @@ const DAYS = [1, 7, 30] as const
 
 const DEVICES: Readonly<Record<THeatDevice, string>> = { phone: 'Phone', tablet: 'Tablet', desktop: 'Desktop' }
 const KINDS: Readonly<Record<THeatKind, string>> = { taps: 'Taps', scroll: 'Scroll', vain: 'In vain' }
+
+/** No map, and none being read. */
+const NOTHING: THeatRead = { ...HEAT_UNREAD, more: false }
 
 const counted = (count: number, one: string): string => `${count} ${one}${count === 1 ? '' : 's'}`
 
@@ -72,11 +76,13 @@ export const heating = Effect.fnUntraced(function* (ask: TAsk, listening: TEdge[
   /** `picked`: by hand, and kept from then on; until then, the kind of device most of a page's visits had. */
   const chosen = yield* Ref.make<{ readonly device: THeatDevice; readonly picked: boolean; readonly kind: THeatKind }>({ device: 'phone', picked: false, kind: 'taps' })
   /** What the map is of so far, and whether there is more to come. */
-  const read = yield* Ref.make<THeatRead>({ ...HEAT_UNREAD, more: false })
+  const read = yield* Ref.make(NOTHING)
   const layer = yield* Ref.make(Option.none<THeatLayer>())
   /** Where a page's sum is asked for, and where the page under it is drawn: another one ends what was there. */
   const summing = yield* place
   const drawing = yield* place
+  /** Where a period's pages are asked for. */
+  const opening = yield* place
 
   /** All that the map says, as it stands. */
   const shown = Effect.gen(function* () {
@@ -114,7 +120,7 @@ export const heating = Effect.fnUntraced(function* (ask: TAsk, listening: TEdge[
   /** The page as the newest visit on such a window had it; an empty sheet, when none was recorded as pictures. */
   const beneath = Effect.fn('replay.viewer.heat_page')(function* (path: string, device: THeatDevice) {
     const { replays } = yield* ask.list(false)
-    const one = Arr.findFirst(replays, (replay) => replay.format === 'rrweb' && heat_device(replay.width) === device && replay.pages.includes(path))
+    const one = Arr.findFirst(replays, (replay) => replay.format === 'rrweb' && heat_device(replay.width) === device && Arr.some(replay.pages, (page) => heat_path(page) === path))
     if (Option.isNone(one)) return Option.none()
     const { events } = yield* ask.open(one.value.name)
     const censor = censorer()
@@ -181,11 +187,19 @@ export const heating = Effect.fnUntraced(function* (ask: TAsk, listening: TEdge[
   const mapped = Effect.suspend(() => (pages.value === '' ? Effect.void : summing(summed(pages.value))))
 
   /** The period's pages asked for, the one chosen kept when it is among them, and its map drawn. */
-  const opened = Effect.fn('replay.viewer.heat_pages')(function* () {
+  const paged = Effect.fn('replay.viewer.heat_pages')(function* () {
+    // What the period before was still reading and drawing ends here.
+    yield* summing(Effect.void)
+    yield* drawing(Effect.void)
+    yield* Ref.set(read, NOTHING)
+    yield* shown
     const until = yield* Clock.currentTimeMillis
     covers.textContent = 'Loading…'
     const got = yield* Effect.result(ask.pages(until - Number(days.value) * DAY_MS, until))
-    if (Result.isFailure(got)) return blank(sheet, 'The pages could not be read.')
+    if (Result.isFailure(got)) {
+      covers.textContent = ''
+      return blank(sheet, 'The pages could not be read.')
+    }
     const was = pages.value
     pages.replaceChildren(...Arr.map(got.success.pages, ({ path, visits }) => el('option', { value: path }, `${path} (${visits})`)))
     if (got.success.pages.length === 0) {
@@ -195,9 +209,10 @@ export const heating = Effect.fnUntraced(function* (ask: TAsk, listening: TEdge[
     if (Arr.some(got.success.pages, ({ path }) => path === was)) pages.value = was
     yield* mapped
   })
+  const opened = opening(paged())
 
   yield* listening(pages, 'change', () => mapped)
-  yield* listening(days, 'change', () => opened())
+  yield* listening(days, 'change', () => opened)
   yield* listening(element, 'click', (event) =>
     Option.match(heard_on(event, '[data-device], [data-kind]'), {
       onNone: () => Effect.void,
@@ -212,5 +227,5 @@ export const heating = Effect.fnUntraced(function* (ask: TAsk, listening: TEdge[
     }),
   )
 
-  return { element, opened: opened() }
+  return { element, opened }
 })

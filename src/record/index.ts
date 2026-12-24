@@ -602,9 +602,13 @@ export const start_recording = Effect.fn('replay.log.start')(function* (options:
   }
   const pressed = (event: PointerEvent) =>
     sample({ _tag: 'Press', at: tab.now(), x: Math.round(event.clientX), y: Math.round(event.clientY) })
-  /** Does it stay in place as the page scrolls, itself or what holds it? */
-  const stays = (element: Element): boolean =>
-    /fixed|sticky/.test(win.getComputedStyle(element).position) || Option.exists(Option.fromNullishOr(element.parentElement), stays)
+  /** Does it stay in place as the page scrolls, itself or what holds it? What is sticky does once it rests where it sticks. */
+  const stays = (element: Element): boolean => {
+    const { position, top, bottom } = win.getComputedStyle(element)
+    const box = element.getBoundingClientRect()
+    const stuck = Math.abs(box.top - parseFloat(top)) <= 1 || Math.abs(win.innerHeight - box.bottom - parseFloat(bottom)) <= 1
+    return position === 'fixed' || (position === 'sticky' && stuck) || Option.exists(Option.fromNullishOr(element.parentElement), stays)
+  }
   /** A click or a tap: not one a key made, which is nowhere. */
   const tapped = (event: MouseEvent) => {
     if (event.detail === 0) return

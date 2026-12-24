@@ -135,6 +135,8 @@ export const heat_parts = (doings: ReadonlyArray<THeatDoing>, rage: 'bursts' | '
   }
 
   Arr.forEach(doings, (doing) => {
+    // A key's click (Enter in a form) is nowhere, which a browser says as the window's corner.
+    if ((doing.k === 'tap' || doing.k === 'dead') && doing.x === 0 && doing.y === 0) return
     switch (doing.k) {
       case 'page':
         now.path = Option.some(heat_path(doing.path))

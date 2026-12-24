@@ -16,6 +16,7 @@ import * as Schema from 'effect/Schema'
 
 import { is_dom_event, type TDomEvent } from '../domain/dom'
 import { log_chunk_of } from '../domain/log'
+import { PATH_KEPT } from '../domain/plain'
 import { RRWEB_FORMAT, type TReplay } from '../domain/shape'
 import { MARKS_FORMAT, events_of, type TMarkEvent } from '../marks/format'
 import type { ErrorMarksVisits } from '../seams'
@@ -222,13 +223,20 @@ export const parts_of_dom = (chunks: ReadonlyArray<TChunk>): ReadonlyArray<THeat
 export const parts_of_log = (chunks: ReadonlyArray<TChunk>): ReadonlyArray<THeatPart> =>
   heat_of_log(Arr.flatMap(Arr.getSomes(Arr.map(chunks, log_chunk_of)), (chunk) => chunk.side))
 
+/** Forgotten since it was listed: it has no parts, and the others are read. */
+const forgotten = (error: ErrorReplays): Effect.Effect<ReadonlyArray<THeatPart>, ErrorReplays> =>
+  error.reason === 'not_found' ? Effect.succeed([]) : Effect.fail(error)
+
 const read_replay = (replays: Replays['Service']): TRead =>
   Effect.fn('replay.heat.read')(function* ({ id }) {
     yield* Effect.annotateCurrentSpan({ 'replay.name': id })
     const { replay, chunks } = yield* replays.open(id)
     const read = yield* chunks_read(chunks, (seq) => replays.chunk(id, seq))
-    return replay.format === RRWEB_FORMAT ? parts_of_dom(read) : parts_of_log(read)
-  })
+    // A page's name as the head cuts it: a visit from before v0.14.0 has its whole address.
+    return replay.format === RRWEB_FORMAT
+      ? Arr.map(parts_of_dom(read), (part) => ({ ...part, path: part.path.slice(0, PATH_KEPT) }))
+      : parts_of_log(read)
+  }, Effect.catchTag('ErrorReplays', forgotten))
 
 const read_marks = (store: MarksStore['Service']): TRead =>
   Effect.fn('replay.heat.read')(function* ({ id }) {
