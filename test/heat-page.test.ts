@@ -7,7 +7,7 @@ import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { assert, describe, layer } from '@effect/vitest'
+import { assert, layer } from '@effect/vitest'
 import * as Arr from 'effect/Array'
 import * as Clock from 'effect/Clock'
 import * as Config from 'effect/Config'
@@ -175,106 +175,102 @@ const shot = Effect.fnUntraced(function* (page: Page, name: string) {
   if (Option.isSome(kept)) yield* ask(() => page.screenshot({ path: join(kept.value, `${name}.png`) }))
 })
 
-describe('a heatmap end to end', () => {
-  layer(Site.layer, { excludeTestServices: true, timeout: '60 seconds' })((it) => {
-    it.effect(
-      'two widths recorded, summed apart, and drawn where they were tapped',
-      () =>
-        Effect.scoped(
-          Effect.gen(function* () {
-            yield* Effect.all([visited(PHONE, 1), visited(PHONE, 2), visited(DESKTOP, 1)], { concurrency: 3 })
-            const { heat, visits, unread } = yield* answered
-            assert.deepStrictEqual([visits, unread], [3, 0])
-            assert.deepStrictEqual(heat_counts(heat.phone), { visits: 2, taps: 7, rage: 0, dead: 2 })
-            assert.deepStrictEqual(heat_counts(heat.desktop), { visits: 1, taps: 3, rage: 0, dead: 1 })
-            const at = (sum: THeatSum, name: string) => Arr.dedupe(Arr.map(Arr.filter(sum.taps, (tap) => tap.name === name), (tap) => `${tap.x},${tap.y + tap.top},${tap.page}`))
-            assert.deepStrictEqual(at(heat.phone, 'Buy now'), ['46,1214,3000'])
-            assert.deepStrictEqual(at(heat.desktop, 'Read more'), ['46,1914,3000'])
-            assert.deepStrictEqual(Arr.map(heat.phone.reach, (reach) => [reach.y, reach.page]), [[2200, 3000], [2200, 3000]])
+layer(Site.layer, { excludeTestServices: true, timeout: '60 seconds' })('a heatmap end to end', (it) => {
+  it.effect(
+    'two widths recorded, summed apart, and drawn where they were tapped',
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          yield* Effect.all([visited(PHONE, 1), visited(PHONE, 2), visited(DESKTOP, 1)], { concurrency: 3 })
+          const { heat, visits, unread } = yield* answered
+          assert.deepStrictEqual([visits, unread], [3, 0])
+          assert.deepStrictEqual(heat_counts(heat.phone), { visits: 2, taps: 7, rage: 0, dead: 2 })
+          assert.deepStrictEqual(heat_counts(heat.desktop), { visits: 1, taps: 3, rage: 0, dead: 1 })
+          const at = (sum: THeatSum, name: string) => Arr.dedupe(Arr.map(Arr.filter(sum.taps, (tap) => tap.name === name), (tap) => `${tap.x},${tap.y + tap.top},${tap.page}`))
+          assert.deepStrictEqual(at(heat.phone, 'Buy now'), ['46,1214,3000'])
+          assert.deepStrictEqual(at(heat.desktop, 'Read more'), ['46,1914,3000'])
+          assert.deepStrictEqual(Arr.map(heat.phone.reach, (reach) => [reach.y, reach.page]), [[2200, 3000], [2200, 3000]])
 
-            // Over the page as it is today, 400 px further down.
-            const today = yield* opened('/console', { width: 390, height: 800 })
-            yield* ask(() => today.evaluate((sum) => void Reflect.get(globalThis, 'heat_way').map_of('/today', sum, 'taps'), heat.phone))
-            yield* ask(() => today.waitForFunction(() => document.querySelector('[role=region]')?.getAttribute('aria-busy') === 'false'))
-            yield* shot(today, 'today-top')
-            // The bar's own button, which stays in the window.
-            yield* strong(today, [340, 24], [20, 255])
-            yield* ask(() => today.evaluate(() => void (document.querySelector('[role=region]')!.scrollTop = 1200)))
-            yield* Effect.sleep(100)
-            yield* shot(today, 'today-buy')
-            yield* strong(today, [46, 424], [150, 255])
-            yield* strong(today, [46, 14], NONE)
+          // Over the page as it is today, 400 px further down.
+          const today = yield* opened('/console', { width: 390, height: 800 })
+          yield* ask(() => today.evaluate((sum) => void Reflect.get(globalThis, 'heat_way').map_of('/today', sum, 'taps'), heat.phone))
+          yield* ask(() => today.waitForFunction(() => document.querySelector('[role=region]')?.getAttribute('aria-busy') === 'false'))
+          yield* shot(today, 'today-top')
+          // The bar's own button, which stays in the window.
+          yield* strong(today, [340, 24], [20, 255])
+          yield* ask(() => today.evaluate(() => void (document.querySelector('[role=region]')!.scrollTop = 1200)))
+          yield* Effect.sleep(100)
+          yield* shot(today, 'today-buy')
+          yield* strong(today, [46, 424], [150, 255])
+          yield* strong(today, [46, 14], NONE)
 
-            // What is under the pointer: both visits' three taps on it.
-            yield* ask(() => today.mouse.move(60, 424))
-            const told = yield* ask(() => today.evaluate(() => document.querySelector<HTMLElement>('[role=region] [style*="visibility: visible"]')?.textContent))
-            assert.strictEqual(told, '3 0 0 100% Buy now')
-            // How far down they got: all of them to 2200 of 3000, and nobody past it.
-            yield* ask(() => today.evaluate((sum) => void Reflect.get(globalThis, 'heat_map').draw(sum, 'scroll'), heat.phone))
-            yield* ask(() => today.evaluate(() => void (document.querySelector('[role=region]')!.scrollTop = 1800)))
-            yield* Effect.sleep(100)
-            yield* shot(today, 'today-scroll')
-            yield* strong(today, [200, 300], [100, 150])
-            yield* strong(today, [200, 500], NONE)
-            // In vain: a ring on "Read more", white between its edge and its middle's page.
-            yield* ask(() => today.evaluate((sum) => void Reflect.get(globalThis, 'heat_map').draw(sum, 'vain'), heat.phone))
-            yield* shot(today, 'today-vain')
-            yield* strong(today, [50, 524], [255, 255])
-            yield* strong(today, [46, 24], NONE)
-            // In a console narrower than the visitors' window the page is drawn smaller, never laid out narrower.
-            yield* ask(() => today.setViewportSize({ width: 300, height: 800 }))
-            yield* Effect.sleep(100)
-            const wide = yield* ask(() => today.evaluate(() => document.querySelector('iframe')?.offsetWidth))
-            assert.strictEqual(wide, 390)
-            yield* ask(() => today.evaluate(() => void Reflect.get(globalThis, 'heat_map').destroy()))
-            const left = yield* ask(() => today.evaluate(() => document.querySelectorAll('[role=region], iframe, canvas').length))
-            assert.strictEqual(left, 0)
+          // What is under the pointer: both visits' three taps on it.
+          yield* ask(() => today.mouse.move(60, 424))
+          const told = yield* ask(() => today.evaluate(() => document.querySelector<HTMLElement>('[role=region] [style*="visibility: visible"]')?.textContent))
+          assert.strictEqual(told, '3 0 0 100% Buy now')
+          // How far down they got: all of them to 2200 of 3000, and nobody past it.
+          yield* ask(() => today.evaluate((sum) => void Reflect.get(globalThis, 'heat_map').draw(sum, 'scroll'), heat.phone))
+          yield* ask(() => today.evaluate(() => void (document.querySelector('[role=region]')!.scrollTop = 1800)))
+          yield* Effect.sleep(100)
+          yield* shot(today, 'today-scroll')
+          yield* strong(today, [200, 300], [100, 150])
+          yield* strong(today, [200, 500], NONE)
+          // In vain: a ring on "Read more", white between its edge and its middle's page.
+          yield* ask(() => today.evaluate((sum) => void Reflect.get(globalThis, 'heat_map').draw(sum, 'vain'), heat.phone))
+          yield* shot(today, 'today-vain')
+          yield* strong(today, [50, 524], [255, 255])
+          yield* strong(today, [46, 24], NONE)
+          // In a console narrower than the visitors' window the page is drawn smaller, never laid out narrower.
+          yield* ask(() => today.setViewportSize({ width: 300, height: 800 }))
+          yield* Effect.sleep(100)
+          const wide = yield* ask(() => today.evaluate(() => document.querySelector('iframe')?.offsetWidth))
+          assert.strictEqual(wide, 390)
+          yield* ask(() => today.evaluate(() => void Reflect.get(globalThis, 'heat_map').destroy()))
+          const left = yield* ask(() => today.evaluate(() => document.querySelectorAll('[role=region], iframe, canvas').length))
+          assert.strictEqual(left, 0)
 
-            // A path a visit made up, of another site: never opened, and the map is drawn without it.
-            yield* ask(() => today.evaluate((sum) => void Reflect.get(globalThis, 'heat_way').map_of('//elsewhere.test/shop', sum, 'taps'), heat.phone))
-            const alone = yield* ask(() => today.evaluate(() => [document.querySelectorAll('iframe').length, document.querySelectorAll('canvas').length]))
-            assert.deepStrictEqual(alone, [0, 1])
+          // A path a visit made up, of another site: never opened, and the map is drawn without it.
+          yield* ask(() => today.evaluate((sum) => void Reflect.get(globalThis, 'heat_way').map_of('//elsewhere.test/shop', sum, 'taps'), heat.phone))
+          const alone = yield* ask(() => today.evaluate(() => [document.querySelectorAll('iframe').length, document.querySelectorAll('canvas').length]))
+          assert.deepStrictEqual(alone, [0, 1])
 
-            const viewer = yield* opened('/console', { width: 1280, height: 860 })
-            yield* ask(() => viewer.evaluate(() => void Reflect.get(globalThis, 'heat_way').viewer()))
-            yield* ask(() => viewer.click('text=Heatmap'))
-            yield* ask(() => viewer.waitForSelector('canvas'))
-            yield* Effect.sleep(500)
-            yield* shot(viewer, 'viewer-taps')
-            yield* ask(() => viewer.click('text=Scroll'))
-            yield* ask(() => viewer.evaluate(() => void (document.querySelector('body')!.shadowRoot!.querySelector('[role=region]')!.scrollTop = 1500)))
-            yield* Effect.sleep(200)
-            yield* shot(viewer, 'viewer-scroll')
-            yield* ask(() => viewer.click('text=In vain'))
-            yield* Effect.sleep(200)
-            yield* shot(viewer, 'viewer-vain')
-            // A period changed while the one before is still read: the last one's map, and no other's.
-            const covers = () => ask(() => viewer.evaluate(() => document.body.shadowRoot?.querySelector('.covers')?.textContent))
-            yield* ask(() => viewer.selectOption('[aria-label=Period]', '30'))
-            yield* ask(() => viewer.selectOption('[aria-label=Period]', '1'))
-            yield* ask(() => viewer.waitForSelector('canvas'))
-            yield* Effect.sleep(500)
-            const day = yield* covers()
-            assert.strictEqual(day, '2 visits')
-            // A long name is cut the same in the list and in the visit.
-            yield* visited(PHONE, 1, LONG)
-            yield* ask(() => viewer.selectOption('[aria-label=Period]', '7'))
-            yield* ask(() => viewer.waitForSelector(`option[value="${LONG.slice(0, 80)}"]`, { state: 'attached' }))
-            yield* ask(() => viewer.selectOption('[aria-label=Page]', LONG.slice(0, 80)))
-            yield* ask(() => viewer.waitForSelector('iframe', { state: 'attached' }))
-            yield* Effect.sleep(500)
-            const one = yield* covers()
-            assert.strictEqual(one, '1 visit')
-            const small = yield* opened('/console', { width: 390, height: 844 })
-            yield* ask(() => small.evaluate(() => void Reflect.get(globalThis, 'heat_way').viewer()))
-            yield* ask(() => small.click('text=Heatmap'))
-            yield* ask(() => small.waitForSelector('canvas'))
-            yield* ask(() => small.click('text=Scroll'))
-            yield* Effect.sleep(500)
-            yield* shot(small, 'viewer-small')
-          }),
-        ),
-      { timeout: 60_000 },
-    )
-  })
+          const viewer = yield* opened('/console', { width: 1280, height: 860 })
+          yield* ask(() => viewer.evaluate(() => void Reflect.get(globalThis, 'heat_way').viewer()))
+          yield* ask(() => viewer.click('text=Heatmap'))
+          yield* ask(() => viewer.waitForSelector('canvas'))
+          yield* Effect.sleep(500)
+          yield* shot(viewer, 'viewer-taps')
+          yield* ask(() => viewer.click('text=Scroll'))
+          yield* ask(() => viewer.evaluate(() => void (document.querySelector('body')!.shadowRoot!.querySelector('[role=region]')!.scrollTop = 1500)))
+          yield* Effect.sleep(200)
+          yield* shot(viewer, 'viewer-scroll')
+          yield* ask(() => viewer.click('text=In vain'))
+          yield* Effect.sleep(200)
+          yield* shot(viewer, 'viewer-vain')
+          // A period changed while the one before is still read: the last one's map, and no other's.
+          const covers = (said: string) =>
+            ask(() => viewer.waitForFunction((words) => document.body.shadowRoot?.querySelector('.covers')?.textContent === words, said))
+          yield* ask(() => viewer.selectOption('[aria-label=Period]', '30'))
+          yield* ask(() => viewer.selectOption('[aria-label=Period]', '1'))
+          yield* covers('2 visits')
+          yield* Effect.sleep(500)
+          yield* covers('2 visits')
+          // A long name is cut the same in the list and in the visit.
+          yield* visited(PHONE, 1, LONG)
+          yield* ask(() => viewer.selectOption('[aria-label=Period]', '7'))
+          yield* ask(() => viewer.waitForSelector(`option[value="${LONG.slice(0, 80)}"]`, { state: 'attached' }))
+          yield* ask(() => viewer.selectOption('[aria-label=Page]', LONG.slice(0, 80)))
+          yield* covers('1 visit')
+          yield* ask(() => viewer.waitForSelector('iframe', { state: 'attached' }))
+          const small = yield* opened('/console', { width: 390, height: 844 })
+          yield* ask(() => small.evaluate(() => void Reflect.get(globalThis, 'heat_way').viewer()))
+          yield* ask(() => small.click('text=Heatmap'))
+          yield* ask(() => small.waitForSelector('canvas'))
+          yield* ask(() => small.click('text=Scroll'))
+          yield* Effect.sleep(500)
+          yield* shot(small, 'viewer-small')
+        }),
+      ),
+    { timeout: 60_000 },
+  )
 })
