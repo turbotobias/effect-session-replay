@@ -17,6 +17,7 @@ import type { TReplayProblem } from '../domain/drawn'
 import type { TReplayList, TReplayOpened } from '../domain/shape'
 import { funnel_steps_said, type TFunnelAnswer } from '../funnel'
 import type { TDrop } from '../funnel/draw'
+import type { THeatAnswer, THeatPages } from '../heat/api'
 import { chunk_events, visit_events } from '../player-dom'
 import type { DEFAULT_ENDPOINT } from '../seams'
 import type { TSourcesAnswer } from '../sources/shape'
@@ -73,6 +74,11 @@ const is_sources = (value: unknown): value is TSourcesAnswer => Predicate.hasPro
 // effect-allow(no-unknown): as above
 const is_funnel = (value: unknown): value is TFunnelAnswer => Predicate.hasProperty(value, 'all') && Predicate.hasProperty(value, 'devices')
 
+// effect-allow(no-unknown): as above
+const is_heat = (value: unknown): value is THeatAnswer => Predicate.hasProperty(value, 'heat') && Predicate.hasProperty(value.heat, 'desktop')
+// effect-allow(no-unknown): as above
+const is_pages = (value: unknown): value is THeatPages => Predicate.hasProperty(value, 'pages') && Arr.isArray(value.pages)
+
 /** The seams' own, by its type: the value would bring every seam into the viewer, 0.6 kB gzipped (scripts/cost.mjs, viewer.all). */
 const ENDPOINT: typeof DEFAULT_ENDPOINT = '/api'
 
@@ -93,7 +99,8 @@ type TQuery = Readonly<Record<string, string>>
 const query_said = (query: TQuery): string => (Record.isEmptyRecord(query) ? '' : `?${new URLSearchParams(query)}`)
 
 export const asking = (options: TAskOptions) => {
-  const base = `${options.endpoint ?? ENDPOINT}/admin/replays`
+  const admin = `${options.endpoint ?? ENDPOINT}/admin`
+  const base = `${admin}/replays`
   const at = (name: string, rest = '') => `${base}/${encodeURIComponent(name)}${rest}`
   // @effect-diagnostics-next-line globalFetch:off the browser's own; HttpClient would cost the viewer 12.7 kB gzipped over its 38 (scripts/cost.mjs, viewer.all)
   const send = options.fetch ?? ((input: string, init: RequestInit) => fetch(input, init))
@@ -172,6 +179,15 @@ export const asking = (options: TAskOptions) => {
       const said = { steps: funnel_steps_said(drop.steps), since: String(since), until: String(until), far: String(drop.far) }
       const more = Record.getSomes({ device: drop.device, cursor })
       return yield* json(`${base}/funnel/visits?${new URLSearchParams({ ...said, ...more })}`, is_list)
+    }, told),
+    /** The pages opened since then, the most visited first. */
+    pages: Effect.fn('replay.viewer.ask_pages')(function* (since: number, until: number) {
+      return yield* json(`${admin}/heat/pages?${String(new URLSearchParams({ since: String(since), until: String(until) }))}`, is_pages)
+    }, told),
+    /** A page's heatmap over some of the visits since then; and on from there, by the last answer's cursor. */
+    heat: Effect.fn('replay.viewer.ask_heat')(function* (path: string, since: number, until: number, cursor: string | null) {
+      const asked = new URLSearchParams({ path, since: String(since), until: String(until), ...(Predicate.isNull(cursor) ? {} : { cursor }) })
+      return yield* json(`${admin}/heat?${String(asked)}`, is_heat)
     }, told),
     /** Tell the routes a visit drew nothing. */
     drawn: Effect.fn('replay.viewer.ask_drawn')(function* (name: string, problem: TReplayProblem) {

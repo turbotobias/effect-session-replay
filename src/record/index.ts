@@ -584,9 +584,15 @@ export const start_recording = Effect.fn('replay.log.start')(function* (options:
   /* ── The stream beside the log ─────────────────────────────────────────── */
 
   // The last place the page came to rest at, whatever the rate let by.
-  const scrolled = throttled(tab.now, later, SCROLL_MS, () =>
-    sample({ _tag: 'Scroll', at: tab.now(), x: Math.round(win.scrollX), y: Math.round(win.scrollY) }),
-  )
+  const at_scroll = () =>
+    sample({
+      _tag: 'Scroll',
+      at: tab.now(),
+      x: Math.round(win.scrollX),
+      y: Math.round(win.scrollY),
+      height: doc.documentElement.scrollHeight,
+    })
+  const scrolled = throttled(tab.now, later, SCROLL_MS, at_scroll)
   const moved = (event: PointerEvent) => {
     if (event.pointerType === 'touch') return
     const at = tab.now()
@@ -596,6 +602,25 @@ export const start_recording = Effect.fn('replay.log.start')(function* (options:
   }
   const pressed = (event: PointerEvent) =>
     sample({ _tag: 'Press', at: tab.now(), x: Math.round(event.clientX), y: Math.round(event.clientY) })
+  /** Does it stay in place as the page scrolls, itself or what holds it? What is sticky does once it rests where it sticks. */
+  const stays = (element: Element): boolean => {
+    const { position, top, bottom } = win.getComputedStyle(element)
+    const box = element.getBoundingClientRect()
+    const stuck = Math.abs(box.top - parseFloat(top)) <= 1 || Math.abs(win.innerHeight - box.bottom - parseFloat(bottom)) <= 1
+    return position === 'fixed' || (position === 'sticky' && stuck) || Option.exists(Option.fromNullishOr(element.parentElement), stays)
+  }
+  /** A click or a tap: not one a key made, which is nowhere. */
+  const tapped = (event: MouseEvent) => {
+    if (event.detail === 0) return
+    sample({
+      _tag: 'Tap',
+      at: tab.now(),
+      x: Math.round(event.clientX),
+      y: Math.round(event.clientY),
+      height: doc.documentElement.scrollHeight,
+      fixed: event.target instanceof Element && stays(event.target),
+    })
+  }
   const sized = rested(later, VIEWPORT_MS, () =>
     sample({ _tag: 'Viewport', at: tab.now(), width: win.innerWidth, height: win.innerHeight }),
   )
@@ -625,7 +650,7 @@ export const start_recording = Effect.fn('replay.log.start')(function* (options:
   const first = tab.path()
   if (!is_private(first)) at_page(first)
   sample({ _tag: 'Viewport', at: now, width: win.innerWidth, height: win.innerHeight })
-  sample({ _tag: 'Scroll', at: now, x: Math.round(win.scrollX), y: Math.round(win.scrollY) })
+  at_scroll()
   if (story.on)
     yield* collecting_story({
       win,
@@ -641,6 +666,7 @@ export const start_recording = Effect.fn('replay.log.start')(function* (options:
     listen(win, 'scroll', scrolled, at_once)
     listen(win, 'pointermove', moved, at_once)
     listen(win, 'pointerdown', pressed, at_once)
+    listen(win, 'click', tapped, at_once)
     listen(win, 'resize', sized, at_once)
     listen(doc, 'visibilitychange', shown, at_once)
   })

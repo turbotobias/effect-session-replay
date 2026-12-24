@@ -22,7 +22,7 @@
  *
  * @see ./ask.ts — what it asks the routes
  * @see ./stage.ts — the visit open: its player, its controls, its following
- * @see ../sources/draw.ts, ../funnel/draw.ts — what fills the stage's place: the sources, the funnel
+ * @see ./heat.ts, ../sources/draw.ts, ../funnel/draw.ts — what fills the stage's place: the heatmaps, the sources, the funnel
  * @see ./parts.ts — what it draws
  */
 import * as Arr from 'effect/Array'
@@ -43,6 +43,7 @@ import { SOURCES_STYLE, sources_board } from '../sources/draw'
 import { had_problem } from '../story'
 import { asking, denied, type ErrorReplayViewer, type TAskOptions } from './ask'
 import { busy_while, edge, heard_on, place } from './edge'
+import { heating } from './heat'
 import { blank, el, row_of } from './parts'
 import { FOLLOW_MS, staging } from './stage'
 import { NARROW, STYLE } from './style'
@@ -95,7 +96,7 @@ const WAITING = 'Waiting for a visit…'
 const NONE = 'No visits yet. Open a recorded page and click around.'
 
 /** What can fill the stage's place, each by its button beside the list. */
-const VIEWS = { sources: 'Sources', funnel: 'Funnel' } as const
+const VIEWS = { sources: 'Sources', funnel: 'Funnel', heatmap: 'Heatmap' } as const
 type TView = keyof typeof VIEWS
 
 /** The visits from a cursor on. */
@@ -139,7 +140,8 @@ const working = Effect.fnUntraced(function* (root: HTMLElement, options: TViewer
   const funnel = yield* funnel_board(ask, listening, options.funnel ?? [], Ref.get(seen), (drop) =>
     show_some('funnel', { said: Str.capitalize(drop.said), asked: (cursor) => Effect.map(ask.funnel_visits(drop, cursor), only_problems) }),
   )
-  const counted = { sources: sources.recount, funnel: funnel.recount } satisfies Record<TView, Effect.Effect<void>>
+  const heat = yield* heating(ask, listening)
+  const counted = { sources: sources.recount, funnel: funnel.recount, heatmap: heat.opened } satisfies Record<TView, Effect.Effect<void>>
   const app = el(
     'div',
     { class: options.list === false ? 'app solo' : 'app' },
@@ -147,6 +149,7 @@ const working = Effect.fnUntraced(function* (root: HTMLElement, options: TViewer
     stage.element,
     sources.element,
     funnel.element,
+    heat.element,
   )
   shadow.replaceChildren(el('style', {}, STYLE + SOURCES_STYLE + FUNNEL_STYLE), app)
   yield* Effect.addFinalizer(() => Effect.sync(() => shadow.replaceChildren()))

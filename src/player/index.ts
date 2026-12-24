@@ -273,6 +273,8 @@ export const moments_of = (
         return [{ at: item.at, what: item.visible ? words.back_tab : words.left_tab, kind: item.visible ? 'back' : 'away' }]
       case 'Scroll':
       case 'Pointer':
+      // Its press is said.
+      case 'Tap':
       case 'Viewport':
       case 'Story':
       case 'Canvas':

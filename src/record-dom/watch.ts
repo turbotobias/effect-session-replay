@@ -639,9 +639,11 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
     else options.whole?.()
   }
 
+  /** How high the page is, as a heatmap needs it (`../heat`): where a tap was, of how much. */
+  const page_height = () => document.documentElement.scrollHeight
   const picture = () => {
     const at = now()
-    emit({ type: DOM_EVENT.Meta, data: { href: location.href, width: innerWidth, height: innerHeight }, timestamp: at })
+    emit({ type: DOM_EVENT.Meta, data: { href: location.href, width: innerWidth, height: innerHeight, page: page_height() }, timestamp: at })
     const initialOffset = { left: scrollX, top: scrollY }
     room = FIRST_NODES
     first_seen = true
@@ -1144,7 +1146,8 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
     scrolls.delete(target)
     if (at === undefined || stopped || !(target instanceof Node)) return
     const id = ids.get(target)
-    if (id !== undefined && !unsent(target)) incremental({ source: DOM_SOURCE.Scroll, id, x: at.x, y: at.y })
+    if (id === undefined || unsent(target)) return
+    incremental({ source: DOM_SOURCE.Scroll, id, x: at.x, y: at.y, ...(target === document ? { page: page_height() } : {}) })
   }
   const on_scroll = ({ target }: Pick<Event, 'target'>) => {
     if (!(target instanceof Node)) return

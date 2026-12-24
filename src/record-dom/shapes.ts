@@ -194,7 +194,14 @@ export const DomInteraction = Schema.Struct({
 })
 
 /** A part, or the page, scrolled to. */
-export const DomScroll = Schema.Struct({ source: Schema.Literal(DOM_SOURCE.Scroll), id: NodeId, x: Schema.Finite, y: Schema.Finite })
+export const DomScroll = Schema.Struct({
+  source: Schema.Literal(DOM_SOURCE.Scroll),
+  id: NodeId,
+  x: Schema.Finite,
+  y: Schema.Finite,
+  /** The page's height, when it is the page that scrolled. */
+  page: Schema.optionalKey(Schema.Finite),
+})
 
 /** The window's new size. */
 export const DomResize = Schema.Struct({
@@ -249,8 +256,8 @@ export const DomIncremental = Schema.Union([
   DomCanvas,
 ])
 
-/** The page the picture is of, and its window. */
-export const DomMeta = Schema.Struct({ href: Schema.String, width: Schema.Finite, height: Schema.Finite })
+/** The page the picture is of, its window, and how high the page is. */
+export const DomMeta = Schema.Struct({ href: Schema.String, width: Schema.Finite, height: Schema.Finite, page: Schema.Finite })
 
 /** The picture: every node, and where the page was scrolled to. */
 export const DomSnapshot = Schema.Struct({
@@ -261,5 +268,8 @@ export const DomSnapshot = Schema.Struct({
 /** The mark a still page in view makes (`ALIVE_TAG`): nothing but that it is there. */
 export const DomAlive = Schema.Struct({})
 
-/** A custom event: a mark of the visit's story (`STORY_TAG`), or the page alive (`ALIVE_TAG`). */
-export const DomCustom = Schema.Struct({ tag: Schema.String, payload: Schema.Union([StoryMark, DomAlive]) })
+/** The page the tab came to (`PAGE_TAG`), as the product names it. */
+export const DomPage = Schema.Struct({ path: Schema.String })
+
+/** A custom event: a mark of the visit's story (`STORY_TAG`), the page they came to (`PAGE_TAG`), or the page alive (`ALIVE_TAG`). */
+export const DomCustom = Schema.Struct({ tag: Schema.String, payload: Schema.Union([StoryMark, DomPage, DomAlive]) })

@@ -124,6 +124,12 @@ export const HOVER_CLASS = 'rp-hover'
  */
 export const ALIVE_TAG = 'alive'
 
+/**
+ * The custom event a page is named by as the tab comes to it (v0.14.0), `{ tag: 'page', payload: { path } }`: as the
+ * product names it (`ReplayPages.here`), and also where a script turned the page with no new picture.
+ */
+export const PAGE_TAG = 'page'
+
 /** The custom event a mark of the visit's story is kept as: `{ tag: 'story', payload: TStoryMark }`. */
 export const STORY_TAG = 'story'
 
