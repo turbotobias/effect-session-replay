@@ -7,7 +7,7 @@ core reads a visit an older one recorded. `adopt.mjs` prints what lies between a
 
 - **`effect-session-replay/funnel-answer` and `/heat-answer`**: the Schemas a console written with Effect decodes a funnel and a heatmap
   by, and nothing else. In `/funnel-api` and `/heat-api` they come with the routes, so `HttpApi` and every other answer of the core's
-  came along: 5 kB in the first load of every page of Pace's site, whose bundler keeps Effect in one chunk. Take the Schemas from the new
+  came along: 3 kB in the first load of every page of Pace's site, whose bundler keeps Effect in one chunk. Take the Schemas from the new
   paths. The old ones still have them.
 
 ## v0.14.0 — 2026-12-24 · Where visits come from, where they stop, where they tap, and iPhone apps
