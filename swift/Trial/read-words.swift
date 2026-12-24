@@ -30,10 +30,18 @@ func words(in image: CGImage, on shade: CGFloat) throws -> [String] {
   return (ask.results ?? []).compactMap { $0.topCandidates(1).first?.string }
 }
 
+/// The reader refuses now and then on a Mac with no memory to spare: asked again, and the last refusal is said.
+func patiently(_ image: CGImage, on shade: CGFloat) throws -> [String] {
+  for pause in [1.0, 3, 9] {
+    do { return try words(in: image, on: shade) } catch { Thread.sleep(forTimeInterval: pause) }
+  }
+  return try words(in: image, on: shade)
+}
+
 for path in CommandLine.arguments.dropFirst() {
   var said: [String] = []
   if let source = CGImageSourceCreateWithURL(URL(filePath: path) as CFURL, nil), let image = CGImageSourceCreateImageAtIndex(source, 0, nil) {
-    said = try words(in: image, on: 1) + words(in: image, on: 0)
+    said = try patiently(image, on: 1) + patiently(image, on: 0)
   }
   let line = try JSONSerialization.data(withJSONObject: ["file": path, "words": said] as [String: Any], options: [.sortedKeys, .withoutEscapingSlashes])
   FileHandle.standardOutput.write(line + Data("\n".utf8))

@@ -36,7 +36,7 @@ const KEPT_BACK = [
   'Notesfield', 'Marigold', 'Clover', 'Sorrel', 'Yarrow', 'Heather', 'Mallow', 'Tansy', 'Saffron', 'Bramble', 'Foxglove', 'Larkspur',
 ]
 /** The app's own words, marked shown: they must arrive. */
-const SHOWN = ['Save changes', 'Customer', 'Delivery address', 'Close this']
+const SHOWN = ['Save changes', 'Customer', 'Delivery address', 'Close this', 'Uikit own']
 
 /* ── The server and the viewer ───────────────────────────────────────────── */
 
@@ -207,7 +207,7 @@ const measure = async () => {
 }
 
 if (args.includes('--serve')) {
-  const { origin } = await serve(Number(told('--serve') ?? 5298), false)
+  const { origin } = await serve(Number(told('--serve') ?? 5298), false, 'served')
   process.stdout.write(`${origin}\n`)
 } else if (sim === undefined) {
   process.stderr.write('Which simulator? --sim <udid> (xcrun simctl list devices)\n')

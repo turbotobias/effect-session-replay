@@ -10,6 +10,7 @@ import { gzipSync } from 'node:zlib'
 import * as Arr from 'effect/Array'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
+import { constVoid } from 'effect/Function'
 import * as Logger from 'effect/Logger'
 import * as Option from 'effect/Option'
 import * as References from 'effect/References'
@@ -392,6 +393,22 @@ describe('the player', () => {
       plain.pause(0)
       assert.isNull(plain.wrapper.querySelector('canvas'))
       assert.strictEqual(plain.wrapper.querySelector<HTMLElement>('.replayer-shell')?.style.display, 'block')
+    }).pipe(on_test_frames, Effect.scoped),
+  )
+
+  it.effect('draws a finger’s trail anew from where it lands, never from where the last one lifted', () =>
+    Effect.gen(function* () {
+      const finger = (at: number, type: number, x: number): TDomEvent => ({ type: 3, timestamp: T + at, data: { source: 2, type, id: 8, x, y: 5, pointerType: 2 } })
+      const slid = (at: number, x: number): TDomEvent => ({ type: 3, timestamp: T + at, data: { source: 6, positions: [{ x, y: 5, id: 8, timeOffset: 0 }] } })
+      const visit = [meta(0), full(1), finger(100, 7, 10), slid(200, 40), finger(210, 9, 40), finger(300, 7, 300), slid(400, 330), finger(410, 9, 330), added(900, 20, 'Later')]
+      const lines = new Array<string>()
+      const pen = { clearRect: () => lines.splice(0), beginPath: constVoid, stroke: constVoid, moveTo: (x: number) => lines.push(`from ${x}`), lineTo: (x: number) => lines.push(`to ${x}`) }
+      const drawing = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(pen as never)
+      yield* Effect.addFinalizer(() => Effect.sync(() => drawing.mockRestore()))
+      const player = yield* start_dom_player(visit, { root: box(), tail: { color: 'red', width: 3, duration: 5_000 } })
+      player.play(0)
+      yield* TestClock.adjust('600 millis')
+      assert.deepStrictEqual(lines, ['from 10', 'to 40', 'from 40', 'to 40', 'from 300', 'to 330', 'from 330', 'to 330'])
     }).pipe(on_test_frames, Effect.scoped),
   )
 

@@ -197,7 +197,7 @@ const size_in = ({ event, source }: TAction): TPlayerSize | null => {
   const height = number(field(event.data, 'height'))
   return width === undefined || height === undefined || width <= 0 || height <= 0 ? null : { width, height }
 }
-/** What an action says of the pointer: where, a finger's or a mouse's, over which node, and whether it hovers there. */
+/** What an action says of the pointer: where, a finger's or a mouse's, just landed or not, over which node, and whether it hovers there. */
 const pointer_in = ({ event, source, nth }: TAction) => {
   if (source === DOM_SOURCE.MouseInteraction) {
     const spot = spot_in(event.data)
@@ -207,13 +207,20 @@ const pointer_in = ({ event, source, nth }: TAction) => {
     // A phone keeps what was tapped hovered until the next tap; a mouse's follows it.
     return spot === null
       ? null
-      : { ...spot, touch, id: number(field(event.data, 'id')), hovers: !touch || kind === DOM_INTERACTION.TouchStart, click: kind === DOM_INTERACTION.Click }
+      : {
+          ...spot,
+          touch,
+          lands: kind === DOM_INTERACTION.TouchStart,
+          id: number(field(event.data, 'id')),
+          hovers: !touch || kind === DOM_INTERACTION.TouchStart,
+          click: kind === DOM_INTERACTION.Click,
+        }
   }
   if (!MOVING.has(source)) return null
   const position = list(event.data, 'positions')[nth]
   const spot = spot_in(position)
   const touch = source === DOM_SOURCE.TouchMove
-  return spot === null ? null : { ...spot, touch, id: number(field(position, 'id')), hovers: !touch, click: false }
+  return spot === null ? null : { ...spot, touch, lands: false, id: number(field(position, 'id')), hovers: !touch, click: false }
 }
 type TPointer = NonNullable<ReturnType<typeof pointer_in>>
 
@@ -377,8 +384,8 @@ const player_of = (
   /* ── The pointer ───────────────────────────────────────────────────────── */
 
   const pointer: {
-    /** Where the trail's points were, and when. */
-    points: Array<TSpot & { readonly at: number }>
+    /** Where the trail's points were, and when; where a finger landed, a new line begins. */
+    points: Array<TSpot & { readonly at: number; readonly lands: boolean }>
     /** Where it is, and as it is drawn. */
     at: TPointer | null
     drawn: TPointer | null
@@ -465,7 +472,7 @@ const player_of = (
     for (let at = 1; at < points.length; at += 1) {
       const from = points[at - 1]
       const to = points[at]
-      if (from === undefined || to === undefined) continue
+      if (from === undefined || to === undefined || to.lands) continue
       pen.globalAlpha = Math.max(0, 1 - (at_now - to.at) / look.duration)
       pen.beginPath()
       pen.moveTo(from.x, from.y)
@@ -705,7 +712,9 @@ const player_of = (
         news_of(action)
         const was = pointer.at
         point(action)
-        if (Option.isSome(trail) && pointer.at !== null && pointer.at !== was) pointer.points.push({ x: pointer.at.x, y: pointer.at.y, at: at_now })
+        if (Option.isSome(trail) && pointer.at !== null && pointer.at !== was) {
+          pointer.points.push({ x: pointer.at.x, y: pointer.at.y, at: at_now, lands: pointer.at.lands })
+        }
       }
       draw(actions[end - 1]?.event)
       if (pointer.over !== over && !pointer.stale) hover()

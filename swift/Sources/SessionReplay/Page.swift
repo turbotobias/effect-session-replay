@@ -262,6 +262,6 @@ struct Page: Sendable {
     + ".w{border-radius:8px;padding:4px 2px;background-image:linear-gradient(#80808059,#80808059),none;background-clip:content-box,border-box}"
     + ".n{background-image:repeating-linear-gradient(#0000 0 5px,#80808059 5px 16px,#0000 16px 21px)}"
     + ".i{background-image:linear-gradient(#80808040,#80808040)}"
-    + ".g{background-color:#ffffffb3}.d .g{background-color:#282828b3}"
+    + ".g{background-color:#ffffffb3;backdrop-filter:blur(8px)}.d .g{background-color:#282828b3}"
     + ".p{background-size:100% 100%;background-repeat:no-repeat}"
 }

@@ -47,7 +47,7 @@ private struct Names: View {
     NavigationStack {
       ScrollView {
         VStack(alignment: .leading, spacing: 10) {
-          Text("Save changes").font(.title2).replayShown()
+          Label("Save changes", systemImage: "square.and.arrow.down").font(.title2).foregroundStyle(.orange).replayShown()
           Text("Wilhelmina Aldous").font(.title3)
           Text("081 234 5678").font(.title3)
           Label("Labelled Thistle", systemImage: "person")
@@ -120,6 +120,10 @@ private struct Drawn: UIViewRepresentable {
     let label = UILabel(frame: CGRect(x: 0, y: 0, width: 240, height: 26))
     label.text = "Uikitlabel Heather"
     view.addSubview(label)
+    let own = UILabel(frame: CGRect(x: 150, y: 0, width: 90, height: 26))
+    own.text = "Uikit own"
+    own.replay = .shown
+    view.addSubview(own)
     let text = CATextLayer()
     text.string = "Textlayer Mallow"
     text.fontSize = 20

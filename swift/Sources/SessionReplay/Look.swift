@@ -90,6 +90,7 @@
       let view = layer.delegate as? UIView
       let kind = view.map(kind) ?? .plain
       if kind == .mark, let mark = view as? MarkView { return meet(mark, frame, parent, origin) }
+      if kind == .twice { return }
       var marking: ReplayMarking? = kind == .shown ? .shown : nil
       if ReplayMarks.said, let said = view?.replay { marking = said }
       if kind == .field || marking == .hidden {
@@ -110,8 +111,8 @@
       var within = clip
       if keeping == 0 {
         let scrolls = kind == .scroll
-        let holds = !sublayers.isEmpty && (scrolls || (masks && (layer.cornerRadius > 0 || !frame.contains(clip))))
-        if var part = painted(layer, own, frame, origin, visible: visible, holds: holds, bare: view != nil || sublayers.isEmpty) {
+        let holds = !sublayers.isEmpty && kind != .bar && (scrolls || (masks && (layer.cornerRadius > 0 || !frame.contains(clip))))
+        if var part = painted(layer, own, frame, origin, visible: visible, holds: holds, bar: kind == .bar) {
           part.parent = parent
           part.there = UInt8((min(there, 1) * 255).rounded())
           if scrolls && holds { part.what = .scroll(x: Half(bounds.minX), y: Half(bounds.minY)) }
@@ -173,9 +174,10 @@
 
     /// The layer's own part, or none for one that paints nothing and holds nothing apart.
     private func painted(
-      _ layer: CALayer, _ own: CGAffineTransform, _ frame: CGRect, _ origin: CGPoint, visible: Bool, holds: Bool, bare: Bool
+      _ layer: CALayer, _ own: CGAffineTransform, _ frame: CGRect, _ origin: CGPoint, visible: Bool, holds: Bool, bar: Bool
     ) -> Part? {
-      guard visible else { return holds ? part(layer, holds ? .clip : .box, frame, origin) : nil }
+      // One that cuts away what is behind it paints nothing of its own.
+      guard visible, !cuts(layer) else { return holds ? part(layer, .clip, frame, origin) : nil }
       let drawn = drawing(layer)
       var fill = ink(layer.backgroundColor)
       if drawn == .unknown { fill = nil }
@@ -191,7 +193,7 @@
         one.shades = (shades.colors ?? []).compactMap { CFGetTypeID($0 as CFTypeRef) == CGColor.typeID ? ink(($0 as! CGColor)) : nil }
         return one
       }
-      if drawn == .glass { return bar(layer, frame, origin) }
+      if drawn == .glass { return blur(layer, frame, origin) }
       if drawn == .picture || drawn == .text || layer.contents != nil || Look.surface(layer) {
         // One that holds others would be read with all of theirs: it is not read. Nor is one of a kind not known.
         if drawn != .picture, drawn != .unknown, layer.sublayers?.isEmpty ?? true, let mark = showing(frame) { return picture(layer, frame, origin, mark) }
@@ -207,12 +209,14 @@
         return one
       }
       // Rounded, and paints nothing of its own: glass, as iOS draws its bars and buttons.
-      if radius.isNaN || radius > 0, !layer.masksToBounds, min(frame.width, frame.height) >= 24, !glass.contains(frame) {
+      if radius.isNaN || radius > 0, bar || !layer.masksToBounds, min(frame.width, frame.height) >= 24, !glass.contains(frame) {
         glass = frame
         return part(layer, .glass, frame, origin)
       }
       return nil
     }
+
+    private func cuts(_ layer: CALayer) -> Bool { layer.compositingFilter.map { "\($0)".hasPrefix("dest") } ?? false }
 
     /// SwiftUI draws some of what it draws on a surface it hangs, with no size of its own, in the layer it is for.
     private static func surface(_ layer: CALayer) -> Bool {
@@ -229,7 +233,13 @@
 
     /// A blur behind a sheet or a bar. From iOS 26 one as wide as the window is the edge a list fades under, and no
     /// bar; and what is glass says its own corners nowhere that can be read.
-    private func bar(_ layer: CALayer, _ frame: CGRect, _ origin: CGPoint) -> Part? {
+    private func blur(_ layer: CALayer, _ frame: CGRect, _ origin: CGPoint) -> Part? {
+      if glass.contains(frame) {
+        // On glass already: which of a bar's is chosen.
+        var one = part(layer, .box, frame, origin)
+        one.fill = Ink(red: 0.5, green: 0.5, blue: 0.5, alpha: 0.18)
+        return one
+      }
       let whole = frame.width >= (layer.delegate as? UIView)?.window?.bounds.width ?? .infinity
       if #available(iOS 26, *) {
         if whole || min(frame.width, frame.height) < 24 { return nil }
@@ -304,7 +314,9 @@
 
     /* ── What a view, and a layer, are ────────────────────────────────────── */
 
-    private enum Kind { case plain, scroll, field, shown, mark }
+    /// `bar` is the glass iOS 26 lays its bars' buttons on. `twice` is what it draws of a tab bar a second time, for
+    /// the lens over the chosen one to show.
+    private enum Kind { case plain, scroll, field, shown, mark, bar, twice }
     private var kinds: [ObjectIdentifier: Kind] = [:]
     private static let web: AnyClass? = NSClassFromString("WKWebView")
 
@@ -324,10 +336,17 @@
         } else if view is UIScrollView {
           .scroll
         } else {
-          .plain
+          Look.ofBars(NSStringFromClass(type(of: view)))
         }
       kinds[own] = found
       return found
+    }
+
+    /// iOS says what these are by their names alone. One it renames is drawn as any other view is: plainer, no less
+    /// kept back.
+    private static func ofBars(_ name: String) -> Kind {
+      if name.hasSuffix("PlatterView") || name.hasSuffix("PlatterGlassView") { return .bar }
+      return name.contains("TabBar") && name.hasSuffix("SelectedContentView") ? .twice : .plain
     }
 
     /// `picture` is drawn by the graphics chip or a film's decoder: drawing it again to read it is slow at best, and
@@ -351,7 +370,7 @@
           .picture
         } else if NSStringFromClass(type(of: layer)).hasSuffix("BackdropLayer") {
           .glass
-        } else if type(of: layer) == CALayer.self || layer.delegate != nil {
+        } else if type(of: layer) == CALayer.self || layer.delegate != nil || layer.superlayer?.delegate is UILabel {
           .plain
         } else {
           .unknown
@@ -366,6 +385,7 @@
       let contents: ObjectIdentifier?
       let place: CGSize
       let dark: Bool
+      let tint: UIColor?
       let number: Int
       let hash: Int
       var at: Int
@@ -392,7 +412,8 @@
       for one in wanted where closed.contains(one.mark) {
         let key = parts[one.part].key
         let contents = (one.layer.contents as AnyObject?).map(ObjectIdentifier.init)
-        if let had = taken[key], had.contents == contents, had.place == one.frame.size, had.dark == dark {
+        let tint = tint(one.layer)
+        if let had = taken[key], had.contents == contents, had.place == one.frame.size, had.dark == dark, had.tint == tint {
           if had.number > 0 { parts[one.part].what = .picture(had.number) }
           if had.at < oldest?.at ?? .max { oldest = (key, had.at, one.layer, one.part) }
           continue
@@ -403,7 +424,7 @@
         }
         let read = read(one.layer)
         // One that would not be read stays kept back, and is not asked again until it is another.
-        taken[key] = Taken(contents: contents, place: one.frame.size, dark: dark, number: read?.number ?? 0, hash: read?.hash ?? 0, at: looks)
+        taken[key] = Taken(contents: contents, place: one.frame.size, dark: dark, tint: tint, number: read?.number ?? 0, hash: read?.hash ?? 0, at: looks)
         guard let read else { continue }
         parts[one.part].what = .picture(read.number)
         pixels.append(read)
@@ -411,13 +432,20 @@
       if pixels.isEmpty, let oldest, looks - oldest.at > 8, let had = taken[oldest.key] {
         taken[oldest.key]?.at = looks
         if let read = read(oldest.layer), read.hash != had.hash {
-          taken[oldest.key] = Taken(contents: had.contents, place: had.place, dark: had.dark, number: read.number, hash: read.hash, at: looks)
+          taken[oldest.key] = Taken(contents: had.contents, place: had.place, dark: had.dark, tint: had.tint, number: read.number, hash: read.hash, at: looks)
           parts[oldest.part].what = .picture(read.number)
           pixels.append(read)
         }
       }
       if taken.count > 600 { taken = taken.filter { looks - $0.value.at < 200 } }
       return (pixels, more)
+    }
+
+    /// The colour a symbol is shown in, which its pixels do not say: UIKit colours them as it shows them.
+    private func tint(_ layer: CALayer) -> UIColor? {
+      guard let view = layer.delegate as? UIImageView, let image = view.image else { return nil }
+      let coloured = image.renderingMode == .alwaysTemplate || image.renderingMode == .automatic && image.isSymbolImage
+      return coloured ? view.tintColor?.resolvedColor(with: view.traitCollection) : nil
     }
 
     /// One layer's pixels, twice as many as its points: enough to read, and few enough to send.
@@ -437,6 +465,11 @@
         pen.scaleBy(x: scale, y: -scale)
         pen.translateBy(x: -bounds.minX, y: -bounds.minY)
         layer.render(in: pen)
+        if let tint = tint(layer) {
+          pen.setBlendMode(.sourceIn)
+          pen.setFillColor(tint.cgColor)
+          pen.fill(bounds)
+        }
         return true
       }
       guard drawn, stride(from: 3, to: bytes.count, by: 4).contains(where: { bytes[$0] > 0 }) else { return nil }
