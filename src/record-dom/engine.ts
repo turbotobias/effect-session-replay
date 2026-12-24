@@ -16,7 +16,7 @@
 // @effect-diagnostics preferEffectArray:off preferEffectRecord:off preferEffectString:off asyncFunction:off newPromise:off the same
 import * as Predicate from 'effect/Predicate'
 
-import { ALIVE_TAG, DOM_EVENT, DOM_SOURCE, STORY_TAG, data_field, type TDomEvent } from '../domain/dom'
+import { ALIVE_TAG, DOM_EVENT, DOM_SOURCE, PAGE_TAG, STORY_TAG, data_field, type TDomEvent } from '../domain/dom'
 import {
   BUILD_KEPT,
   HEAD_HEADER,
@@ -259,6 +259,8 @@ export type TEngine = {
 type TCurrent = {
   visit: TDomVisit
   events: Array<TDomEvent>
+  /** The page its events are of, as they last said (`PAGE_TAG`): none before the first. */
+  on: string
   over: boolean
   /** Its page watched: none before its picture is taken. */
   page: TWatch | null
@@ -437,13 +439,19 @@ export const record_dom = (options: TEngineOptions): TEngine => {
 
   /** Start recording `visit` on this page. */
   const begin = (visit: TDomVisit): void => {
-    const started: TCurrent = { visit, events: [], over: false, page: null }
+    const started: TCurrent = { visit, events: [], on: '', over: false, page: null }
     current = started
     keep(visit)
     const { personal, blocked } = mask
     try {
       const emit = (event: TDomEvent) => {
         if (started.over) return
+        // A page they came to, before anything of it: a script may turn the page with no new picture.
+        const path = options.here()
+        if (path !== started.on) {
+          started.on = path
+          started.events.push({ type: DOM_EVENT.Custom, data: { tag: PAGE_TAG, payload: { path } }, timestamp: event.timestamp })
+        }
         started.events.push(event)
         if (event.timestamp - started.visit.head.started > MAX_MS) end(true)
         else if (started.events.length >= FLUSH_EVENTS) flush(false)

@@ -17,6 +17,7 @@
     "src/server/index.ts",
     "src/server-marks/index.ts",
     "src/story/index.ts",
-    "src/say/index.ts"
+    "src/say/index.ts",
+    "src/heat/server.ts"
   ]
 }

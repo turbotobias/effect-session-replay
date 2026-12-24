@@ -37,10 +37,12 @@ const Px = Schema.Int
  * One thing the tab saw beside the log:
  *
  * - `Scroll` — the page's scroll position (`scrollX`, `scrollY`), at most
- *   every {@link SCROLL_MS};
+ *   every {@link SCROLL_MS}, and the page's height then (v0.14.0);
  * - `Pointer` — a mouse's or a pen's place in the window, at most every
  *   {@link POINTER_MS} (a finger has none until it presses);
- * - `Press` — a press of any pointer, where in the window;
+ * - `Press` — a press of any pointer, where in the window: a finger's that scrolls is one too;
+ * - `Tap` — a click or a tap (v0.14.0), where in the window, the page's height then, and whether it was on
+ *   something that stays in place as the page scrolls (a bar, a header): what a heatmap places (`../heat`);
  * - `Viewport` — the window's inner size, as the visit starts and after it changes;
  * - `Visibility` — the tab hidden or in sight again;
  * - `Page` — the page the tab is on, as the router moves it;
@@ -53,9 +55,10 @@ const Px = Schema.Int
  * A member a player does not know is left out, never the chunk (`log_chunk_of`).
  */
 export const Side = Schema.Union([
-  Schema.TaggedStruct('Scroll', { at: At, x: Px, y: Px }),
+  Schema.TaggedStruct('Scroll', { at: At, x: Px, y: Px, height: Schema.optionalKey(Px) }),
   Schema.TaggedStruct('Pointer', { at: At, x: Px, y: Px }),
   Schema.TaggedStruct('Press', { at: At, x: Px, y: Px }),
+  Schema.TaggedStruct('Tap', { at: At, x: Px, y: Px, height: Px, fixed: Schema.Boolean }),
   Schema.TaggedStruct('Viewport', { at: At, width: Px, height: Px }),
   Schema.TaggedStruct('Visibility', { at: At, visible: Schema.Boolean }),
   Schema.TaggedStruct('Page', { at: At, path: Schema.String }),

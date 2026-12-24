@@ -15,7 +15,8 @@
  * - `POST /replay/:id/:seq`, `POST /replay/:id/forget`: what a tab sends. Open to anyone, as a
  *   page's own requests are.
  * - `GET /admin/replays`, `GET /admin/replays/:name`, `GET /admin/replays/:name/:seq`,
- *   `POST /admin/replays/:name/drawn`, `POST /admin/replays/:name/forget`: what a viewer reads.
+ *   `POST /admin/replays/:name/drawn`, `POST /admin/replays/:name/forget`, `GET /admin/heat`,
+ *   `GET /admin/heat/pages`: what a viewer reads.
  *   Only for a request `watch` lets in; with no `watch`, for nobody.
  *
  * @see ../server — the routes one by one, for a product that mounts its own
@@ -42,6 +43,8 @@ import {
   watch_forget_endpoint,
 } from '../server/ingest'
 import { Replays } from '../server/store'
+import { heat_endpoint, heat_pages_endpoint } from '../heat/server'
+import { HeatVisits } from '../heat/visits'
 
 export { memory_bucket } from '../testing/bucket'
 export type { TReplayBucket } from '../seams'
@@ -126,7 +129,7 @@ export const routes = (options: THandlerOptions) => {
     }),
   })
   // Fresh, each: a router builds a layer it meets twice once, so two `routes` in it would share the first one's bucket.
-  const seams = Layer.mergeAll(Layer.fresh(Replays.layer), Layer.fresh(ReplayDoorLive)).pipe(
+  const seams = Layer.mergeAll(Layer.provideMerge(Layer.fresh(HeatVisits.of_replays), Layer.fresh(Replays.layer)), Layer.fresh(ReplayDoorLive)).pipe(
     Layer.provideMerge(Layer.mergeAll(ReplayStorage.layer(options.bucket), gate)),
     Layer.merge(watcher(options.watch)),
   )
@@ -140,6 +143,8 @@ export const routes = (options: THandlerOptions) => {
         mounted('GET', `${base}/admin/replays/:name/:seq([0-9]+)`, watch_chunk_endpoint),
         mounted('POST', `${base}/admin/replays/:name/drawn`, drawn_endpoint),
         mounted('POST', `${base}/admin/replays/:name/forget`, watch_forget_endpoint),
+        mounted('GET', `${base}/admin/heat`, heat_endpoint),
+        mounted('GET', `${base}/admin/heat/pages`, heat_pages_endpoint),
       ],
       { concurrency: 1 },
     ),
@@ -149,7 +154,11 @@ export const routes = (options: THandlerOptions) => {
 
 /** Is this path one of the replay routes under `base`? */
 export const is_replay_path = (path: string, base: string = DEFAULT_ENDPOINT): boolean =>
-  path.startsWith(`${base}/replay/`) || path === `${base}/admin/replays` || path.startsWith(`${base}/admin/replays/`)
+  path.startsWith(`${base}/replay/`) ||
+  path === `${base}/admin/replays` ||
+  path.startsWith(`${base}/admin/replays/`) ||
+  path === `${base}/admin/heat` ||
+  path === `${base}/admin/heat/pages`
 
 /** The routes as the platform's `fetch`: what `HttpRouter.toWebHandler` builds, once. */
 type TWebApp = {
