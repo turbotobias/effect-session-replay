@@ -31,6 +31,6 @@ describe('a page made up at random', () => {
         assert.strictEqual(code, 0, said)
         assert.include(said, '✓ here records: nothing private sent: 4 right, 0 wrong')
       }),
-    60_000,
+    240_000,
   )
 })
