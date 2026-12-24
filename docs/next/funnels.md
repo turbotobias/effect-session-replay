@@ -73,3 +73,23 @@ Nothing, to stay as it is. For a funnel:
 - Say the steps on the way to its goal, where it says none yet (`say_step`).
 - Say in the view that these are recorded visits, not all visitors.
 
+## Costs measured
+
+Against v0.13.1, 2026-12-24, on an M-series Mac.
+
+| What is downloaded, kB gzipped | v0.13.1 | now |
+| --- | --- | --- |
+| A visitor's page: the DOM recorder, once the page is up | 16.6 | 16.7 |
+| A visitor's page: the marks recorder | 10.9 | 11.0 |
+| A visitor's page: the canvas recorder | 3 | 3 |
+| The viewer, whole (a console's page, never a visitor's) | 43.2 | 46.9 |
+| The Worker, whole | 122.8 | 124.6 |
+
+A visitor's page grows by 0.1 kB: when each step was reached, in the visit's summary (`node scripts/cost.mjs --payload`).
+
+It is no slower. `node scripts/formats.mjs --base <v0.13.1> --runs 5`: every figure is within its noise of v0.13.1's (the log's start 5.6 ms
+against 5.7, typing 8.6 against 8.8; the marks' start 3.3 against 3.7, 200 clicks 1.5 against 1.4). What is sent is the same to the byte
+shown. The Mac was busy with another build throughout, the two versions run in turn beside it.
+
+A funnel of 5,000 visits, the most one answer reads: 150 to 185 ms of the Worker's time (360 the first time), five listings, a 2.8 kB
+answer. Of 500 visits: 15 ms.
