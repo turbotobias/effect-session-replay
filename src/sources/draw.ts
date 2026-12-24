@@ -194,8 +194,7 @@ export const sources_board = Effect.fnUntraced(function* (
 /** How the board looks: the viewer's own colours, and one hue for the bars. */
 export const SOURCES_STYLE = `
 .sources { display: none; container-type: inline-size; overflow: auto; min-width: 0; min-height: 0; padding: 16px 20px 32px; }
-.app.from-where > .sources { display: block; }
-.app.from-where > .stage { display: none; }
+.app[data-view=sources] > .sources { display: block; }
 .sources[aria-busy=true] .table { opacity: .5; }
 .sources header { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: end; justify-content: space-between; margin-bottom: 16px; }
 .sources h2 { margin: 0; font-size: 17px; }
@@ -233,9 +232,5 @@ export const SOURCES_STYLE = `
   .sources tbody th button { min-height: 28px; }
   .sources .one th, .sources .one .much { padding-left: 0; }
   .sources td[data-said]::before { content: attr(data-said); display: block; color: var(--muted); font-size: 11px; white-space: normal; }
-}
-@media (max-width: 760px) {
-  .app.from-where { grid-template-rows: auto minmax(0, 1fr); }
-  .app.from-where .find, .app.from-where .list, .app.from-where .which { display: none; }
 }
 `

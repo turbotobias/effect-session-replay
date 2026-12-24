@@ -9,11 +9,14 @@
 import * as Arr from 'effect/Array'
 import * as Data from 'effect/Data'
 import * as Effect from 'effect/Effect'
+import type * as Option from 'effect/Option'
 import * as Predicate from 'effect/Predicate'
 import * as Record from 'effect/Record'
 
 import type { TReplayProblem } from '../domain/drawn'
 import type { TReplayList, TReplayOpened } from '../domain/shape'
+import { funnel_steps_said, type TFunnelAnswer } from '../funnel'
+import type { TDrop } from '../funnel/draw'
 import { chunk_events, visit_events } from '../player-dom'
 import type { DEFAULT_ENDPOINT } from '../seams'
 import type { TSourcesAnswer } from '../sources/shape'
@@ -66,6 +69,9 @@ const is_list = (value: unknown): value is TReplayList => Predicate.hasProperty(
 const is_opened = (value: unknown): value is TReplayOpened => Predicate.hasProperty(value, 'chunks') && Arr.isArray(value.chunks)
 // effect-allow(no-unknown): as above
 const is_sources = (value: unknown): value is TSourcesAnswer => Predicate.hasProperty(value, 'channels') && Predicate.hasProperty(value, 'covers')
+
+// effect-allow(no-unknown): as above
+const is_funnel = (value: unknown): value is TFunnelAnswer => Predicate.hasProperty(value, 'all') && Predicate.hasProperty(value, 'devices')
 
 /** The seams' own, by its type: the value would bring every seam into the viewer, 0.6 kB gzipped (scripts/cost.mjs, viewer.all). */
 const ENDPOINT: typeof DEFAULT_ENDPOINT = '/api'
@@ -155,6 +161,17 @@ export const asking = (options: TAskOptions) => {
     }, told),
     forget: Effect.fn('replay.viewer.ask_forget')(function* (name: string) {
       yield* answer(at(name, '/forget'), { method: 'POST' })
+    }, told),
+    /** How many visits since `since` got to each of these steps. */
+    funnel: Effect.fn('replay.viewer.ask_funnel')(function* (steps: ReadonlyArray<string>, since: number) {
+      return yield* json(`${base}/funnel?${new URLSearchParams({ steps: funnel_steps_said(steps), since: String(since) })}`, is_funnel)
+    }, told),
+    /** The visits one of a funnel's drops counted, newest first, from `cursor` on. */
+    funnel_visits: Effect.fn('replay.viewer.ask_funnel_visits')(function* (drop: TDrop, cursor: Option.Option<string>) {
+      const { since, until } = drop.answer
+      const said = { steps: funnel_steps_said(drop.steps), since: String(since), until: String(until), far: String(drop.far) }
+      const more = Record.getSomes({ device: drop.device, cursor })
+      return yield* json(`${base}/funnel/visits?${new URLSearchParams({ ...said, ...more })}`, is_list)
     }, told),
     /** Tell the routes a visit drew nothing. */
     drawn: Effect.fn('replay.viewer.ask_drawn')(function* (name: string, problem: TReplayProblem) {

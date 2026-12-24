@@ -9,6 +9,7 @@ import * as Layer from 'effect/Layer'
 import { HttpRouter } from 'effect/http'
 
 import type { TConformanceDoor, TConformanceProduct } from '../conformance'
+import { funnel_endpoint, funnel_visits_endpoint } from '../funnel/serve'
 import type { TReplayBucket, TVisitBegun } from '../seams'
 import { WORDS_EN } from '../seams'
 import {
@@ -59,6 +60,8 @@ export const sample_door = (
         mounted('GET', `${SAMPLE_BASE}/admin/replays/:name`, open_endpoint),
         mounted('GET', `${SAMPLE_BASE}/admin/replays/:name/:seq([0-9]+)`, watch_chunk_endpoint),
         mounted('POST', `${SAMPLE_BASE}/admin/replays/:name/forget`, watch_forget_endpoint),
+        mounted('GET', `${SAMPLE_BASE}/admin/replays/funnel`, funnel_endpoint),
+        mounted('GET', `${SAMPLE_BASE}/admin/replays/funnel/visits`, funnel_visits_endpoint),
       ],
       { concurrency: 1 },
     ),

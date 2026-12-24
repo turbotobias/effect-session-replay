@@ -18,6 +18,7 @@
     "src/server-marks/index.ts",
     "src/story/index.ts",
     "src/say/index.ts",
-    "src/sources/index.ts"
+    "src/sources/index.ts",
+    "src/funnel/index.ts"
   ]
 }

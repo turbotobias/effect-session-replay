@@ -17,7 +17,8 @@ export const STYLE = `
 .live { display: none; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); cursor: pointer; font-size: 12px; font-weight: 600; }
 .live.on { display: inline-block; }
 .live[aria-pressed=true] { color: var(--bad); border-color: var(--bad); }
-@media ${NARROW} { .app { grid-template-columns: 1fr; grid-template-rows: 40% 60%; } }
+.app[data-view] > .stage { display: none; }
+@media ${NARROW} { .app { grid-template-columns: 1fr; grid-template-rows: 40% 60%; } .app[data-view] { grid-template-rows: auto minmax(0, 1fr); } .app[data-view] :is(.find, .list, .which) { display: none; } }
 .side { display: flex; flex-direction: column; border-right: 1px solid var(--line); min-height: 0; }
 .top { display: flex; gap: 8px; align-items: center; padding: 10px 12px; border-bottom: 1px solid var(--line); }
 .top b { flex: 1; font-size: 15px; }

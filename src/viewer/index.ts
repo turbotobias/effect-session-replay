@@ -22,6 +22,7 @@
  *
  * @see ./ask.ts — what it asks the routes
  * @see ./stage.ts — the visit open: its player, its controls, its following
+ * @see ../sources/draw.ts, ../funnel/draw.ts — what fills the stage's place: the sources, the funnel
  * @see ./parts.ts — what it draws
  */
 import * as Arr from 'effect/Array'
@@ -36,7 +37,10 @@ import * as Result from 'effect/Result'
 import * as Scope from 'effect/Scope'
 import * as Str from 'effect/String'
 
-import { SOURCES_STYLE, sources_board, type TFrom } from '../sources/draw'
+import type { TReplay, TReplayList } from '../domain/shape'
+import { FUNNEL_STYLE, funnel_board } from '../funnel/draw'
+import { SOURCES_STYLE, sources_board } from '../sources/draw'
+import { had_problem } from '../story'
 import { asking, denied, type ErrorReplayViewer, type TAskOptions } from './ask'
 import { busy_while, edge, heard_on, place } from './edge'
 import { blank, el, row_of } from './parts'
@@ -61,6 +65,11 @@ export type TViewerOptions = TAskOptions & {
    * (v0.14.0). Without them, whoever reads the table picks one your visits have reached.
    */
   readonly goals?: ReadonlyArray<string>
+  /**
+   * The steps the funnel starts with, in order (v0.14.0): one your pages say (`say_step`), or a page by its path,
+   * `['/pricing', 'signed-up', 'paid']`. Those the visits have said, when none are named.
+   */
+  readonly funnel?: ReadonlyArray<string>
 }
 
 /** The visit a link names, from the address's hash. */
@@ -83,6 +92,17 @@ export type TViewer = {
 }
 
 const WAITING = 'Waiting for a visit…'
+const NONE = 'No visits yet. Open a recorded page and click around.'
+
+/** What can fill the stage's place, each by its button beside the list. */
+const VIEWS = { sources: 'Sources', funnel: 'Funnel' } as const
+type TView = keyof typeof VIEWS
+
+/** The visits from a cursor on. */
+type TAsked = (cursor: Option.Option<string>) => Effect.Effect<TReplayList, ErrorReplayViewer>
+/** Some of the visits, as a view names them: a source's, or those that left a funnel at a step. */
+// effect-allow(prefer-schema): what a press in a view carries to the list, never data to decode; the viewer reaches no Schema
+type TSome = { readonly said: string; readonly asked: TAsked }
 
 /** As {@link busy_while}, a button with `meanwhile` on it, and its own words after. */
 const pending =
@@ -104,22 +124,31 @@ const working = Effect.fnUntraced(function* (root: HTMLElement, options: TViewer
   const count = el('span', { class: 'muted' })
   const list = el('div', { class: 'list', role: 'list' })
   const top = el('div', { class: 'top' }, el('b', {}, 'Replays'), count, el('label', { class: 'muted' }, problems_only, ' problems'), again)
-  const sources = el('button', { class: 'small', type: 'button', 'aria-pressed': 'false' }, 'Sources')
-  const views = el('nav', { class: 'views', 'aria-label': 'What the visits say' }, sources)
+  const buttons = Arr.map(Record.toEntries(VIEWS), ([view, said]) => el('button', { class: 'small', type: 'button', 'aria-pressed': 'false', 'data-view': view }, said))
+  const views = el('nav', { class: 'views', 'aria-label': 'What the visits say' }, ...buttons)
   /** Which visits the list has, when not all of them. */
   const which = el('div', { class: 'which', role: 'status', hidden: '' })
   const forget = el('button', { class: 'small', type: 'button', title: 'Delete this visit for good' }, 'Forget')
   const stage = yield* staging(ask, listening, forget)
   const shadow = root.shadowRoot ?? root.attachShadow({ mode: 'open' })
-  const board = yield* sources_board(ask, listening, options.goals ?? [], (from) => show_from(from))
+  /** The visits the list has: the steps they said are those a funnel starts with. */
+  const seen = yield* Ref.make<ReadonlyArray<TReplay>>([])
+  const sources = yield* sources_board(ask, listening, options.goals ?? [], ({ said, query }) =>
+    show_some('sources', { said, asked: (cursor) => every(cursor, query) }),
+  )
+  const funnel = yield* funnel_board(ask, listening, options.funnel ?? [], Ref.get(seen), (drop) =>
+    show_some('funnel', { said: Str.capitalize(drop.said), asked: (cursor) => Effect.map(ask.funnel_visits(drop, cursor), only_problems) }),
+  )
+  const counted = { sources: sources.recount, funnel: funnel.recount } satisfies Record<TView, Effect.Effect<void>>
   const app = el(
     'div',
     { class: options.list === false ? 'app solo' : 'app' },
     el('div', { class: 'side' }, top, views, which, find, list),
     stage.element,
-    board.element,
+    sources.element,
+    funnel.element,
   )
-  shadow.replaceChildren(el('style', {}, STYLE + SOURCES_STYLE), app)
+  shadow.replaceChildren(el('style', {}, STYLE + SOURCES_STYLE + FUNNEL_STYLE), app)
   yield* Effect.addFinalizer(() => Effect.sync(() => shadow.replaceChildren()))
 
   /** The visit open, by its name. */
@@ -138,28 +167,36 @@ const working = Effect.fnUntraced(function* (root: HTMLElement, options: TViewer
     })
   })
 
-  /** The source whose visits the list has, once one is tapped. */
-  const listed_from = yield* Ref.make(Option.none<TFrom>())
+  /** The visits the list has, when a view named them; all of them otherwise. */
+  const narrowed = yield* Ref.make(Option.none<TSome>())
   /** How the list goes on past the visits it has. */
   const further = yield* Ref.make<Effect.Effect<void>>(Effect.void)
 
+  /** The visits, newest first: those with a problem, when only those are wanted, and those `query` names. */
+  const every = (cursor: Option.Option<string>, query: Readonly<Record<string, string>> = {}) =>
+    ask.list({ ...(problems_only.checked ? { story: 'problem' } : {}), ...query, ...Record.getSomes({ cursor }) })
+  /** The same of a list whose route takes no such filter. */
+  const only_problems = (listed: TReplayList): TReplayList =>
+    problems_only.checked ? { ...listed, replays: Arr.filter(listed.replays, ({ story }) => had_problem(story)) } : listed
+
   /**
-   * The list asked for, from `cursor` on, and drawn after those it has. A source's visits are looked for among all of
+   * The list asked for, from `cursor` on, and drawn after those it has. A view's visits are looked for among all of
    * its time's, so a page that found none asks for the next.
    */
-  const more_rows: (query: Readonly<Record<string, string>>, had: number) => Effect.Effect<void, ErrorReplayViewer> = Effect.fnUntraced(
-    function* (query, had) {
-      const { replays, cursor } = yield* ask.list(query)
-      const has = had + replays.length
+  const more_rows: (some: Option.Option<TSome>, cursor: Option.Option<string>, had: number) => Effect.Effect<void, ErrorReplayViewer> = Effect.fnUntraced(
+    function* (some, cursor, had) {
+      const listed = yield* Option.match(some, { onNone: () => every(cursor), onSome: ({ asked }) => asked(cursor) })
+      const has = had + listed.replays.length
       const now = yield* Clock.currentTimeMillis
       if (had === 0) list.replaceChildren()
+      if (Option.isNone(some) && Option.isNone(cursor)) yield* Ref.set(seen, listed.replays)
       list.querySelector('.more')?.remove()
-      Arr.forEach(replays, (replay) => list.appendChild(row_of(replay, now)))
+      Arr.forEach(listed.replays, (replay) => list.appendChild(row_of(replay, now)))
       yield* settle_rows
-      const next = Option.map(Option.fromNullOr(cursor), (at) => more_rows({ ...query, cursor: at }, has))
+      const next = Option.map(Option.fromNullOr(listed.cursor), (at) => more_rows(some, Option.some(at), has))
       count.textContent = `${has}${Option.isSome(next) ? '+' : ''}`
-      if (Option.isNone(next)) return has === 0 ? blank(list, 'No visits yet. Open a recorded page and click around.') : undefined
-      if (replays.length === 0 && Record.has(query, 'from')) return yield* next.value
+      if (Option.isNone(next)) return has === 0 ? blank(list, Option.isSome(some) ? 'No such visits.' : NONE) : undefined
+      if (listed.replays.length === 0 && Option.isSome(some)) return yield* next.value
       yield* Ref.set(further, Effect.catch(next.value, (error) => Effect.sync(() => window.alert(denied(error)))))
       list.appendChild(el('button', { class: 'more', type: 'button' }, 'More'))
     },
@@ -167,44 +204,51 @@ const working = Effect.fnUntraced(function* (root: HTMLElement, options: TViewer
 
   /** The list asked for again, and drawn. */
   const relist = Effect.fn('replay.viewer.refresh')(function* () {
-    const from = yield* Ref.get(listed_from)
-    const query = {
-      ...(problems_only.checked ? { story: 'problem' } : {}),
-      ...Option.match(from, { onNone: () => ({}), onSome: (one) => one.query }),
-    }
-    yield* more_rows(query, 0).pipe(
+    const some = yield* Ref.get(narrowed)
+    yield* more_rows(some, Option.none(), 0).pipe(
       pending(again, 'Loading…', 'Refresh'),
       Effect.catch((error) => Effect.sync(() => blank(list, denied(error)))),
     )
   })
   const refresh = listing(relist())
 
-  /** The sources in the stage's place, counted afresh each time they are shown. */
-  const show_sources = (is: boolean) => {
-    app.classList.toggle('from-where', is)
-    sources.setAttribute('aria-pressed', String(is))
-    return is ? board.recount : Effect.void
+  /** A view in the stage's place, counted afresh each time it is shown; or the stage back. */
+  const show_view = (view: Option.Option<TView>): Effect.Effect<void> => {
+    Arr.forEach(buttons, (button) => button.setAttribute('aria-pressed', String(Option.contains(view, button.dataset['view']))))
+    return Option.match(view, {
+      onNone: () => Effect.sync(() => app.removeAttribute('data-view')),
+      onSome: (one) => {
+        app.setAttribute('data-view', one)
+        return counted[one]
+      },
+    })
   }
-  /** The visits of one source in the list, or all of them again. */
-  const show_from = (from: TFrom): Effect.Effect<void> =>
+  /** No line of a view said to be the one listed, but in the view `kept`. */
+  const unmarked = (kept: Option.Option<TView>) => {
+    if (!Option.contains(kept, 'sources')) sources.element.querySelector('[aria-current]')?.removeAttribute('aria-current')
+    if (!Option.contains(kept, 'funnel')) funnel.element.querySelector('[data-far][aria-pressed=true]')?.setAttribute('aria-pressed', 'false')
+  }
+  /** The visits a view named in the list, or all of them again. */
+  const show_some = (view: TView, some: TSome): Effect.Effect<void> =>
     Effect.gen(function* () {
-      yield* Ref.set(listed_from, Option.some(from))
-      which.replaceChildren(el('span', {}, from.said), el('button', { class: 'small', type: 'button' }, 'All visits'))
+      yield* Ref.set(narrowed, Option.some(some))
+      unmarked(Option.some(view))
+      which.replaceChildren(el('span', {}, some.said), el('button', { class: 'small', type: 'button' }, 'All visits'))
       which.hidden = false
       // Beside the list where there is room; in its place where there is not.
-      if (window.matchMedia(NARROW).matches) yield* show_sources(false)
+      if (window.matchMedia(NARROW).matches) yield* show_view(Option.none())
       yield* refresh
     })
   const show_all = Effect.gen(function* () {
-    yield* Ref.set(listed_from, Option.none())
+    yield* Ref.set(narrowed, Option.none())
     which.hidden = true
-    board.element.querySelector('[aria-current]')?.removeAttribute('aria-current')
+    unmarked(Option.none())
     yield* refresh
   })
 
   /** A visit drawn on the stage, in the stage's Scope: its row said open, and its name kept in the address. */
   const drawn = Effect.fnUntraced(function* (name: string, follows: boolean) {
-    yield* show_sources(false)
+    yield* show_view(Option.none())
     yield* Ref.set(opened, Option.some(name))
     yield* settle_rows
     if (links && (location.hash === '' || Option.isSome(linked()))) history.replaceState(history.state, '', `#replay=${encodeURIComponent(name)}`)
@@ -264,7 +308,12 @@ const working = Effect.fnUntraced(function* (root: HTMLElement, options: TViewer
       onSome: (more) => further.pipe(Ref.get, Effect.flatMap(pending(more, 'Loading…', 'More'))),
     }),
   )
-  yield* listening(sources, 'click', () => show_sources(!app.classList.contains('from-where')))
+  yield* listening(views, 'click', (event) =>
+    Option.match(heard_on(event, '[data-view]'), {
+      onNone: () => Effect.void,
+      onSome: (button) => show_view(Arr.findFirst(Record.keys(VIEWS), (view) => view === button.dataset['view'] && view !== app.dataset['view'])),
+    }),
+  )
   yield* listening(which, 'click', (event) => (Option.isSome(heard_on(event, 'button')) ? show_all : Effect.void))
   yield* listening(problems_only, 'change', () => refresh)
   yield* listening(again, 'click', () => refresh)
