@@ -3,6 +3,13 @@
 Every change to the core gets a line here (DESIGN.md, "Rules for anyone changing the core"). The log only grows: a console on a newer
 core reads a visit an older one recorded. `adopt.mjs` prints what lies between a product's pin and the new one.
 
+## v0.14.1 — 2026-12-24 · A console decodes without the routes
+
+- **`effect-session-replay/funnel-answer` and `/heat-answer`**: the Schemas a console written with Effect decodes a funnel and a heatmap
+  by, and nothing else. In `/funnel-api` and `/heat-api` they come with the routes, so `HttpApi` and every other answer of the core's
+  came along: 5 kB in the first load of every page of Pace's site, whose bundler keeps Effect in one chunk. Take the Schemas from the new
+  paths. The old ones still have them.
+
 ## v0.14.0 — 2026-12-24 · Where visits come from, where they stop, where they tap, and iPhone apps
 
 The owner: "Add support for heatmaps, funnels and mobile apps … tracking signals and sources as well".

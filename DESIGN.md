@@ -51,8 +51,8 @@ a core release before it is a product's bump.
 | `effect-session-replay/story` | A visit's story (v0.4.0): its marks (our errors, requests failed or slow, rage and dead taps, loads, the product's steps), the summary a list filters by, and what a console says of them. No DOM: a Worker reads it (`tsconfig.worker.json`); the collector every recorder runs is the recorders' own (`src/story/collect.ts`) | Plain functions, no Schema |
 | `effect-session-replay/say` | What a product's page says of itself (v0.4.0): `say_step`, `say_problem`, `hear_early` | Plain, a few hundred bytes |
 | `effect-session-replay/sources` | Where a visit came from and signs of how it went (v0.14.0): `source_of`, `signals_of`, `sources_of`, over a head or a marks product's row | Plain functions |
-| `effect-session-replay/funnel` · `/funnel-api` | How far visits got along named steps (v0.14.0): `funnel_of`, `left_at` · its wire, `FunnelApi` | Plain functions · `HttpApi` |
-| `effect-session-replay/heat` · `/server-heat` · `/heat-api` | Heatmaps (v0.14.0): a visit's taps and depth, their sums, and the layer that draws them · the two routes, over `HeatVisits` · their Schemas | Plain functions · `Context.Service` · `Schema` |
+| `effect-session-replay/funnel` · `/funnel-answer` · `/funnel-api` | How far visits got along named steps (v0.14.0): `funnel_of`, `left_at` · the answers a console decodes · its wire, `FunnelApi` | Plain functions · `Schema` · `HttpApi` |
+| `effect-session-replay/heat` · `/server-heat` · `/heat-answer` · `/heat-api` | Heatmaps (v0.14.0): a visit's taps and depth, their sums, and the layer that draws them · the two routes, over `HeatVisits` · the answers a console decodes · their wire | Plain functions · `Context.Service` · `Schema` · `HttpApi` |
 | `Package.swift`, `swift/` | The iPhone recorder (v0.14.0), a Swift package of its own: it meets the core at the wire | None |
 | `effect-session-replay/seams` | The seams below, each a service with the core's default where one is safe | `Context.Service`, `Context.Reference` |
 | `effect-session-replay/conformance` | The suite a product runs against its own seams | Effect |

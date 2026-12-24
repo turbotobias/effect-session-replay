@@ -77,4 +77,12 @@ export { C, type D } from '../c'`,
       expect(Arr.filter(outside, ({ specifier }) => specifier !== 'effect/Predicate')).toEqual([])
     }
   })
+
+  // A console decodes by these. With the routes' modules came `HttpApi` and every answer of the core's: 5 kB in the
+  // first load of every page of Pace's (2026-12-24).
+  it('decodes a funnel and a heatmap without the routes that answer them', () => {
+    const { seen, outside } = reached(['funnel/shape.ts', 'heat/answer.ts'])
+    expect(Arr.filter(outside, ({ specifier }) => specifier.startsWith('effect/http'))).toEqual([])
+    expect(seen).not.toContain(join(SRC, 'api/index.ts'))
+  })
 })

@@ -56,8 +56,10 @@
     "./health": "./src/health/index.ts",
     "./funnel": "./src/funnel/index.ts",
     "./funnel-api": "./src/funnel/wire.ts",
+    "./funnel-answer": "./src/funnel/shape.ts",
     "./heat": "./src/heat/index.ts",
     "./heat-api": "./src/heat/api.ts",
+    "./heat-answer": "./src/heat/answer.ts",
     "./server-heat": "./src/heat/server.ts"
   },
   "scripts": {

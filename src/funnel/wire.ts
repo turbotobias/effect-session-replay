@@ -10,8 +10,9 @@
  *
  * Its own group beside `WatchApi`, so a product that mounts that one has nothing to change.
  *
- * With the Schemas it is made of, this is `effect-session-replay/funnel-api`: what a console written
- * with Effect decodes the answer by, and none of the server.
+ * With the Schemas it is made of, this is `effect-session-replay/funnel-api`: a client of the routes, and none of
+ * the server. A page that only decodes the answers takes `effect-session-replay/funnel-answer` (`./shape.ts`), which
+ * loads no `HttpApi`.
  */
 import * as Schema from 'effect/Schema'
 import { HttpApi, HttpApiEndpoint, HttpApiGroup } from 'effect/http-api'
