@@ -183,5 +183,7 @@ describe('what is said of the numbers', () => {
     assert.match(said[1] ?? '', /^The newest 1 visit only, since /)
     assert.deepStrictEqual(said.slice(2), ['Left out: 2 visits from known robots’ networks.', 'Left out: 1 visit recorded before steps were.'])
     assert.match(covers_said({ ...answer, whole: true, robots: 0 }, all)[1] ?? '', /^All 1 visit since /)
+    // On a tablet nobody came, and still one visit was read.
+    assert.match(covers_said(answer, funnel_of([], ['a']))[1] ?? '', /^The newest 1 visit only, since /)
   })
 })

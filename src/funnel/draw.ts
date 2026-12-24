@@ -129,7 +129,7 @@ export const covers_said = (answer: TFunnelAnswer, funnel: TFunnel): ReadonlyArr
   const since = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' }).format(answer.since)
   return [
     'These are recorded visits, not all visitors: a browser that asks not to be followed is never recorded, nor is a private page.',
-    answer.whole ? `All ${visits_said(funnel.visits)} since ${since}.` : `The newest ${visits_said(funnel.visits)} only, since ${since}: there were more than are read at once.`,
+    answer.whole ? `All ${visits_said(funnel.visits)} since ${since}.` : `The newest ${visits_said(answer.all.visits)} only, since ${since}: there were more than are read at once.`,
     ...(answer.robots > 0 ? [`Left out: ${visits_said(answer.robots)} from known robots’ networks.`] : []),
     ...(funnel.unsaid > 0 ? [`Left out: ${visits_said(funnel.unsaid)} recorded before steps were.`] : []),
   ]
