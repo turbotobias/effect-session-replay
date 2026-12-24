@@ -233,20 +233,27 @@ struct Pace: Sendable, Equatable {
 
     /* ── Left and come back to ────────────────────────────────────────────── */
 
+    /// What waits to be sent has this long once the app is left. iOS gives about 30 s, then closes an app that does not
+    /// hand them back at once: the recorder never comes near, however slow the server.
+    private static let leaving = 10.0
+
     private func left() {
       asleep = true
-      let app = UIApplication.shared
-      let task = OSAllocatedUnfairLock(initialState: UIBackgroundTaskIdentifier.invalid)
-      let done: @Sendable () -> Void = {
-        let ours = task.withLock { held in
-          defer { held = .invalid }
-          return held
-        }
-        if ours != .invalid { Task { @MainActor in UIApplication.shared.endBackgroundTask(ours) } }
+      let time = Borrowed()
+      time.task = UIApplication.shared.beginBackgroundTask(withName: "replay") { time.back() }
+      DispatchQueue.main.asyncAfter(deadline: .now() + Watch.leaving) { time.back() }
+      news.yield(.away(at: Moment.now(), done: { Task { @MainActor in time.back() } }))
+    }
+
+    /// The time iOS lends an app that is left, handed back once.
+    @MainActor private final class Borrowed {
+      var task = UIBackgroundTaskIdentifier.invalid
+
+      func back() {
+        guard task != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(task)
+        task = .invalid
       }
-      let begun = app.beginBackgroundTask(withName: "replay", expirationHandler: done)
-      task.withLock { $0 = begun }
-      news.yield(.away(at: Moment.now(), done: done))
     }
 
     private func came() {

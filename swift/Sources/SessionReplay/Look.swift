@@ -132,7 +132,12 @@
       // What a part holds is faded with it: said once.
       let left = inside == parent ? there : 1
       let flat = sublayers.allSatisfy { $0.zPosition == 0 }
-      for one in flat ? sublayers : sublayers.enumerated().sorted(by: { ($0.element.zPosition, $0.offset) < ($1.element.zPosition, $1.offset) }).map(\.element) {
+      var rising = flat ? sublayers : sublayers.enumerated().sorted(by: { ($0.element.zPosition, $0.offset) < ($1.element.zPosition, $1.offset) }).map(\.element)
+      if drawing(layer) == .onGlass {
+        let glass = rising.map { $0.sublayers?.first.map(drawing) == .glass }
+        rising = zip(rising, glass).filter(\.1).map(\.0) + zip(rising, glass).filter { !$0.1 }.map(\.0)
+      }
+      for one in rising {
         walk(one, own, inside, corner, within, left)
       }
     }
@@ -358,7 +363,9 @@
 
     /// `picture` is drawn by the graphics chip or a film's decoder: drawing it again to read it is slow at best, and
     /// has stopped an app (a Metal map's). It is never read, whatever the app says of it.
-    private enum Drawing { case plain, shape, shades, text, picture, glass, unknown }
+    /// `onGlass` is SwiftUI's own for what stands on glass: it hangs the glass last, and shows the rest above it by a
+    /// second way that is not followed here.
+    private enum Drawing { case plain, shape, shades, text, picture, glass, onGlass, unknown }
     private var drawings: [ObjectIdentifier: Drawing] = [:]
 
     private func drawing(_ layer: CALayer) -> Drawing {
@@ -377,6 +384,8 @@
           .picture
         } else if NSStringFromClass(type(of: layer)).hasSuffix("BackdropLayer") {
           .glass
+        } else if NSStringFromClass(type(of: layer)).hasSuffix(".SDFLayer") {
+          .onGlass
         } else if type(of: layer) == CALayer.self || layer.delegate != nil || layer.superlayer?.delegate is UILabel {
           .plain
         } else {

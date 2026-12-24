@@ -114,8 +114,12 @@ Proved with `node scripts/app-trial.mjs --sim <udid>`, measured with `--measure`
 > thread, but for one look as a finger comes down: it has to know what is there. A still screen wakes nobody. What changed is worked out, packed and sent by an actor off the main thread. Low Power
 > Mode and a hot phone make it look less; a server that is away costs 2 MB of memory at the most, then what waited goes and the next look is a whole page. So does what
 > waits behind a chunk the server refused; refused three times on end, the visit is given up.
+> Left, the app is held awake for what is still to be sent, 10 s at the most: iOS lends about 30, and closes an app that does not hand
+> them back.
 >
-> **iOS 26's glass** is known by its views' class names (`Look.ofBars`). One Apple renames is drawn plainer, and hides as much.
+> **iOS 26's glass** is known by its views' and layers' class names (`Look.ofBars`, `Look.drawing`). One Apple renames is drawn
+> plainer, and hides as much. SwiftUI hangs its glass after what stands on it, and the recorder puts it under. A glass's tint cannot be
+> read: a red button of glass plays clear.
 >
 > **What another platform must send** (Android has no recorder, and no product has an Android app). The same requests:
 >
@@ -129,6 +133,8 @@ Proved with `node scripts/app-trial.mjs --sim <udid>`, measured with `--measure`
 >   `alive`. A screen opened is a `Meta` alone. After a chunk that was lost, the next look is a whole `FullSnapshot`.
 > - A part kept back is an element with `rr_width` and `rr_height`: the player draws its panel.
 > - Bars in the place of any text the app has not marked: never its letters, how many there are, or a hash of them.
+> - In the head's `story`, beside `steps`, `when`: whole seconds, the first step's since 1970 and each other's since the one before it.
+>   A funnel says the time between two steps by it.
 >
 > `test/fixtures/app-visit.json` is such a visit, whole, and `test/app.test.ts` holds the reader to it.
 

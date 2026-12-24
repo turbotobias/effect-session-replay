@@ -37,7 +37,9 @@ const KEPT_BACK = [
   'Cypress',
 ]
 /** The app's own words, marked shown: they must arrive. */
-const SHOWN = ['Save changes', 'Customer', 'Delivery address', 'Close this', 'Uikit own', 'Printed slip', 'Tabbed Fern', 'Second Tab']
+const SHOWN = ['Save changes', 'Customer', 'Delivery address', 'Close this', 'Uikit own', 'Printed slip', 'Tabbed Fern', 'Second Tab', 'Glassed Alder']
+/** These lie on glass, and it may not be drawn over them. */
+const ON_GLASS = 'Glassed Alder'
 
 /* ── The server and the viewer ───────────────────────────────────────────── */
 
@@ -124,12 +126,63 @@ const sent = (visits) => {
   return { texts, heads: names.filter((name) => name.endsWith('.json')).map((name) => readFileSync(join(visits, name), 'utf8')), names }
 }
 
-const read_in = (files) =>
-  files.length === 0 ? [] : execFileSync(join(OUT, 'read-words'), files, { encoding: 'utf8', maxBuffer: 1 << 26 }).trim().split('\n').map((line) => JSON.parse(line))
+const read_in = async (files) =>
+  files.length === 0 ? [] : (await run(join(OUT, 'read-words'), files, { encoding: 'utf8', maxBuffer: 1 << 26 })).stdout.trim().split('\n').map((line) => JSON.parse(line))
+/**
+ * Whether the part that shows the picture of the rule `name` lay on glass of its own, about its size, and never under
+ * it: the page is put together as it was sent, and what comes later beside a part is drawn over it. Other glass, a
+ * sheet's, may cover both.
+ */
+const seen_above = (texts, name) => {
+  const page = new Map()
+  const put = (node, parent, next) => {
+    page.set(node.id, { parent, said: { ...node.attributes }, inside: [] })
+    const beside = page.get(parent)?.inside ?? []
+    beside.splice(beside.includes(next) ? beside.indexOf(next) : beside.length, 0, node.id)
+    for (const child of node.childNodes ?? []) put(child, node.id)
+  }
+  const forget = (id) => {
+    for (const child of page.get(id)?.inside ?? []) forget(child)
+    page.delete(id)
+  }
+  const drop = (id) => {
+    const beside = page.get(page.get(id)?.parent)?.inside ?? []
+    if (beside.includes(id)) beside.splice(beside.indexOf(id), 1)
+    forget(id)
+  }
+  const classes = (said) => String(said.class ?? '').split(' ')
+  const box = ({ style = '' }) => ['left', 'top', 'width', 'height'].map((side) => Number(new RegExp(`(?:^|;)${side}:(-?[0-9.]+)px`).exec(style)?.[1] ?? 0))
+  const round = (glass, words) => {
+    const [[left, top, width, height], [x, y, wide, high]] = [box(glass), box(words)]
+    return left <= x && x + wide <= left + width && top <= y && y + high <= top + height && width - wide < 40 && height - high < 40
+  }
+  const lies = { on: false, under: false }
+  const look = () => {
+    for (const [id, { parent, said }] of page) {
+      if (!classes(said).includes(name)) continue
+      const beside = page.get(parent)?.inside ?? []
+      const glass = beside.filter((one) => classes(page.get(one).said).includes('g') && round(page.get(one).said, said))
+      lies.on ||= glass.some((one) => beside.indexOf(one) < beside.indexOf(id))
+      lies.under ||= glass.some((one) => beside.indexOf(one) > beside.indexOf(id))
+    }
+  }
+  for (const { type, data } of texts.flatMap((text) => JSON.parse(text))) {
+    if (type === 2) {
+      page.clear()
+      put(data.node)
+    } else if (type === 3 && data.source === 0) {
+      for (const { id } of data.removes) drop(id)
+      for (const { parentId, nextId, node } of data.adds) put(node, parentId, nextId)
+      for (const { id, attributes } of data.attributes) Object.assign(page.get(id)?.said ?? {}, attributes)
+    }
+    look()
+  }
+  return lies.on && !lies.under
+}
 const bare = (text) => text.toLowerCase().replaceAll(/[^a-z0-9]/g, '')
 
 /** All that came, as text and as an eye reads its pictures. */
-const told_of = (visits, asked, name) => {
+const told_of = async (visits, asked, name) => {
   const { texts, heads, names } = sent(visits)
   const all = [...texts, ...heads, ...names, ...asked].join('\n')
   const pictures = [...new Set([...all.matchAll(/data:image\/(png|jpeg);base64,([A-Za-z0-9+/=]+)/g)].map(([, kind, data]) => `${kind},${data}`))]
@@ -140,10 +193,13 @@ const told_of = (visits, asked, name) => {
     return file
   })
   const plain = bare(all.replaceAll(/data:image\/[a-z]+;base64,[A-Za-z0-9+/=]+/g, ''))
-  const words = read_in(files)
+  const words = await read_in(files)
   const read = bare(words.flatMap((one) => one.words).join(' '))
   const light = bare(words.flatMap((one) => one.light).join(' '))
-  return { chunks: texts.length, pictures: files.length, plain, read, light, leaked: KEPT_BACK.filter((word) => plain.includes(bare(word)) || read.includes(bare(word))) }
+  const on_glass = pictures[words.findIndex((one) => bare(one.words.join(' ')).includes(bare(ON_GLASS)))]?.split(',')[1]
+  const rule = on_glass === undefined ? undefined : /\.(p[0-9]+)\{[^{}]*$/.exec(all.slice(0, all.indexOf(on_glass)))?.[1]
+  const above = rule !== undefined && seen_above(texts, rule)
+  return { chunks: texts.length, pictures: files.length, plain, read, light, above, leaked: KEPT_BACK.filter((word) => plain.includes(bare(word)) || read.includes(bare(word))) }
 }
 
 const prove = async () => {
@@ -152,12 +208,18 @@ const prove = async () => {
   const app = await built()
   await simctl('install', sim, app)
   const wrong = []
-  // Left for another app: what is left goes at once, and a busy Mac takes its time over it.
+  // Its first chunk goes 10 s after its first event, while the app is open: a busy Mac hardly runs one that was left.
+  // Then left for another app, where what is left goes at once.
+  const more = async (asked, before) => {
+    for (let tries = 0; tries < 60 && asked.length === before; tries += 1) await wait(500)
+    return asked.length > before
+  }
   const leave = async (asked) => {
+    await more(asked, 0)
     const before = asked.length
     await simctl('launch', sim, 'com.apple.Preferences')
-    for (let tries = 0; tries < 60 && asked.length === before; tries += 1) await wait(500)
-    await wait(3_000)
+    if (await more(asked, before)) await wait(1_000)
+    else process.stdout.write('Left, and nothing more came in 30 s: is the Mac too busy to run what is left?\n')
   }
   // Off first: nothing of the recorder's may be asked for.
   await launch(origin, 'names', false, 600)
@@ -178,12 +240,16 @@ const prove = async () => {
   server.close()
   leaky.server.close()
 
-  const came = told_of(visits, asked, 'picture')
-  const { chunks: leaky_chunks, leaked: caught } = told_of(leaky.visits, leaky.asked, 'leaky')
-  const on_screen = bare(read_in([seen]).flatMap((one) => one.words).join(' '))
+  const [came, { chunks: leaky_chunks, leaked: caught }, screen] = await Promise.all([
+    told_of(visits, asked, 'picture'),
+    told_of(leaky.visits, leaky.asked, 'leaky'),
+    read_in([seen]),
+  ])
+  const on_screen = bare(screen.flatMap((one) => one.words).join(' '))
   for (const word of came.leaked) wrong.push(`sent: ${word}`)
   // Read as they are seen, on a light screen: white words came, and cannot be read there.
   for (const words of SHOWN) if (!came.light.includes(bare(words))) wrong.push(`marked shown, and ${came.read.includes(bare(words)) ? 'came in white' : 'never came'}: ${words}`)
+  if (!came.above) wrong.push(`on glass, and did not come above it: ${ON_GLASS}`)
   const unseen = ['Wilhelmina', 'Thistle', 'Hawthorn', 'Juniper', 'Rowan', 'Larkspur'].filter((word) => !on_screen.includes(bare(word)))
   if (unseen.length > 0) wrong.push(`never on the screen, so nothing is proved of: ${unseen.join(', ')}`)
   if (came.chunks === 0) wrong.push('no chunk came')

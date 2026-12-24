@@ -53,6 +53,9 @@ struct StorySummary: Sendable, Equatable {
   private(set) var slow = 0
   private(set) var rage = 0
   private(set) var steps: [String] = []
+  /// When each of `steps` was reached, in whole seconds: the first since 1970, each other since the one before it. What
+  /// a funnel says the time between two steps by.
+  private(set) var when: [Int] = []
 
   static let countMost = 100_000
   static let stepsKept = 12
@@ -68,8 +71,10 @@ struct StorySummary: Sendable, Equatable {
         slow = more(slow)
       }
     case .rage: rage = more(rage)
-    case .step(_, let name):
-      if !steps.contains(name), steps.count < Self.stepsKept { steps.append(name) }
+    case .step(let at, let name):
+      guard !steps.contains(name), steps.count < Self.stepsKept else { return }
+      steps.append(name)
+      when.append(max(0, (at + 500) / 1_000 - when.reduce(0, +)))
     case .away: break
     }
   }
@@ -79,7 +84,7 @@ struct StorySummary: Sendable, Equatable {
       .init("errors", .int(errors)), .init("failed", .int(failed)), .init("slow", .int(slow)), .init("rage", .int(rage)),
       // An app has neither: a tap that did nothing is not told from one on a still part, and no page loads.
       .init("dead", .int(0)), .init("steps", .array(steps.map(Json.string))), .init("load", .int(0)),
-    ])
+    ] + (when.isEmpty ? [] : [.init("when", .array(when.map(Json.int)))]))
   }
 }
 
