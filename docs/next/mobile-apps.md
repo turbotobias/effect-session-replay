@@ -80,7 +80,8 @@ Proved with `node scripts/app-trial.mjs --sim <udid>`, measured with `--measure`
 > ## iPhone apps (v0.14.0)
 >
 > `swift/`, a package of its own beside `src/`. The two meet at the wire and nowhere else: a native visit is the DOM format, a
-> page of absolutely placed boxes, so the server, the store, the story, the viewer and every product's console take it as it is.
+> page of absolutely placed boxes, so the server, the store, the story, the viewer and any console that plays that format take it
+> as it is.
 >
 > **A tree, not a film.** Both were tried on a real screen of each app (iPhone 17 Pro simulator, iOS 26.5, a debug build):
 >
@@ -123,7 +124,7 @@ Proved with `node scripts/app-trial.mjs --sim <udid>`, measured with `--measure`
 >   0), a finger as `TouchStart` (7), `TouchMove` (6), `TouchEnd` (9), a tap as `Click` (2) on the body, and `Custom` (5) events tagged `story` and
 >   `alive`. A screen opened is a `Meta` alone. After a chunk that was lost, the next look is a whole `FullSnapshot`.
 > - A part kept back is an element with `rr_width` and `rr_height`: the player draws its panel.
-> - Bars, not letters, for each word the app has not marked. Never a letter count that can be read back, never a hash of the text.
+> - Bars in the place of any text the app has not marked: never its letters, how many there are, or a hash of them.
 >
 > `test/fixtures/app-visit.json` is such a visit, whole, and `test/app.test.ts` holds the reader to it.
 
@@ -140,7 +141,9 @@ branches are pushed and not merged. They name this package at `exactVersion: 0.1
   `/forget`: mount the core's `routes` there, for signed-in staff and with its own bucket prefix, 30 days kept. The core keeps
   the town and network of a connection beside the country; the words below name the country alone, so leave the rest out there.
 - **A place in the console.** The console plays marks. The app's visits need `effect-session-replay/viewer`, or a list and `player-dom`.
-- **SPEC §11** says no shop's visits are recorded. The owner's to change, with the words below.
+- **SPEC §11** says the site's own pages alone are recorded, never a shop's, where Setyang is the shop's processor. A staff
+  member's use of the app is Setyang's own to handle, and their customers' data never leaves the phone; still, it is the
+  owner's to change, with the words below.
 
 ### The decision: turning it on
 
@@ -239,11 +242,12 @@ and "การเข้าชมเว็บไซต์นี้ที่บั
 > การเข้าชมเว็บไซต์นี้และการใช้แอป iPhone ที่บันทึกไว้เก็บ 30 วัน
 
 `ios/App/PrivacyInfo.xcprivacy` and App Privacy: **no change.** Product Interaction, Other Usage Data, Performance Data and Other
-Diagnostic Data are declared already, for Analytics too, linked and not used for tracking. SPEC §11, where it says no shop's
-visits are recorded:
+Diagnostic Data are declared already, for Analytics too, linked and not used for tracking. SPEC §11, "Recorded visits", a sentence at
+its end:
 
-> No shop's visits are recorded, but those of a person on an iPhone who turned it on (Settings → Your account): the app's own words
-> and grey boxes, no customer, sum, photo or typed word, 30 days, for our staff alone.
+> The iPhone app's own visits are recorded only for a person who turned it on (Settings → Your account), as the DOM format of effect-session-replay
+> v0.14.0: the app's own words and grey boxes, no customer, sum, photo or typed word, never tied to the person, 30 days, for our
+> staff alone. A no deletes the visit under way.
 
 A Thai speaker should read the Thai once before it is published.
 
