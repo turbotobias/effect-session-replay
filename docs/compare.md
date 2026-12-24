@@ -4,7 +4,7 @@ Checked 2026-12-07 on each product's pricing page, docs and repository. Prices a
 
 | | License | Where it runs | Free | Recorder, gzipped | Masked by default | Do Not Track · GPC | On the timeline | Beyond replay |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| **effect-session-replay** | Apache-2.0 | A library on your server, visits in your bucket. No database | Free; storage is yours | **1.8 kB**, +16 kB when recorded | Typing | ✅ · ✅ | Errors, failed requests, rage taps | — |
+| **effect-session-replay** | Apache-2.0 | A library on your server, visits in your bucket. No database | Free; storage is yours | **1.8 kB**, +17 kB when recorded | Typing; in an app, everything until shown | ✅ · ✅ | Errors, failed requests, rage taps | Sources, funnels, heatmaps, iPhone apps |
 | [rrweb](https://github.com/rrweb-io/rrweb) | MIT | A library; you build the server and the viewer | Free | 22.6 kB (record only) | Passwords | ❌ · ❌ | With plugins, no viewer | — |
 | [PostHog](https://posthog.com/pricing) | MIT, `ee/` apart | Cloud, or ~50 services (ClickHouse, Kafka…) self-hosted, unsupported | 5,000 a month | 129.8 kB, recorder extra | Inputs | Opt-in · ❌ | Console, network | Analytics, heatmaps, funnels, mobile |
 | [OpenReplay](https://openreplay.com/pricing) | AGPL-3.0 | Cloud, or ~15 services on one VM | Self-hosted | 67.9 kB | Inputs | Opt-in · ❌ | Console, network, errors | Analytics, heatmaps, funnels, mobile |
@@ -15,9 +15,11 @@ Checked 2026-12-07 on each product's pricing page, docs and repository. Prices a
 | [Microsoft Clarity](https://learn.microsoft.com/en-us/clarity/faq) | Proprietary; SDK MIT | Cloud, kept 30 days | Free, no limit | 27.1 kB | Inputs, numbers, emails | ❌ · ❌ | Script errors | Heatmaps, mobile |
 | [Datadog](https://www.datadoghq.com/pricing/list/) | Proprietary; SDK Apache-2.0 | Cloud, kept 30 days | Trial only | 70.1 kB | All text, inputs, images | Not documented | Console, network, errors | RUM, analytics, mobile |
 
-**Choose this** for the replay and its marked bugs on your own storage, with no service to run. **Choose another** for
-heatmaps, funnels, product analytics, mobile apps or someone else's cloud. They mix: keep PostHog or Sentry for those,
-and tag a visit with their id (`tags: { trace }`) to go between them.
+**Choose this** for the replay and its marked bugs on your own storage, with sources, funnels and heatmaps counted from the same visits, and
+no service to run. **Choose another** for Android, product analytics over every event, people followed from visit to visit, or someone
+else's cloud. They mix: keep PostHog or Sentry for those, and tag a visit with their id (`tags: { trace }`) to go between them.
+
+What it counts is recorded visits: whoever asks not to be tracked is in none of its numbers, by design.
 
 Sizes: this one as [`scripts/cost.mjs`](../scripts/cost.mjs) measures what loads; the others by bundlephobia, the whole
 package minified and gzipped, so a loader that fetches its recorder later looks smaller than it is. Hotjar takes no new

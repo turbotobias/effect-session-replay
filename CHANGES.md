@@ -3,6 +3,99 @@
 Every change to the core gets a line here (DESIGN.md, "Rules for anyone changing the core"). The log only grows: a console on a newer
 core reads a visit an older one recorded. `adopt.mjs` prints what lies between a product's pin and the new one.
 
+## v0.14.0 — 2026-12-24 · Where visits come from, where they stop, where they tap, and iPhone apps
+
+The owner: "Add support for heatmaps, funnels and mobile apps … tracking signals and sources as well".
+
+`viewer()` has three buttons beside its list, **Sources**, **Funnel** and **Heatmap**, one shown at a time. A tap on a source, or on a
+funnel's drop, and the list holds those very visits, to watch. All three count **visits already stored**, on demand: nothing new is
+collected about anybody, no database is added, and a map or a table is gone as its visits are, after thirty days. All three say what they
+are of: **recorded visits, not all visitors**, since a browser that asks not to be followed is never recorded.
+
+A visitor's page, kB gzipped (`node scripts/cost.mjs --payload`, against v0.13.1), and the console's:
+
+| | v0.13.1 | Now |
+| --- | --- | --- |
+| `record()`: every page · once recorded | 1.8 · 16.6 | 1.8 · 16.8 |
+| `record_marks()` | 1.2 · 10.9 | 1.2 · 11 |
+| `recording()`, in an Effect app | 5.9 · 15.8 | 6 · 15.9 |
+| `viewer()`, an owner's page · in an Effect app | 43.2 · 23.3 | 58.3 · 38.3 |
+| `handler()` in a Worker | 122.8 | 139.9 |
+
+### Sources, and signs of how a visit went
+
+- **Every visit has a source**: ads, search, social, AI assistants, messaging, email, another site or direct, and who it was (Google,
+  LinkedIn, ChatGPT, `news.example`). Beside each: its visits, and how many stayed, went deep, met a problem, tapped in vain, reached a
+  step and reached your goal, every share with its count. `viewer(root, { goals: ['paid'] })` says the goal; without it, whoever reads picks one.
+- **The signs.** `stayed`: ten seconds or more, a second page, or a step; `left`: none of those. `deep`: three pages or more, or nine tenths
+  down one. `problem`: what the list's problem filter finds. `vain`: rage or dead taps. `step`, `goal`: your own (`say_step`).
+- **For your own console**: `sources_of(visits, goals)`, `source_of` and `signals_of` from `effect-session-replay/sources`, over visits in any
+  format. On the server `Replays.sources({ days, device, goals })`; on the wire `GET /admin/replays/sources?days=30&device=phone&goal=paid`,
+  and the list takes `from`, `device` and `days`: `?from=search:Google`, `?from=ai`, `?from=direct`.
+
+### Funnels
+
+- **How many visits reached each step, how many left there, and the very visits that left.** A step is one your pages say
+  (`say_step('booked')`), or a page by its path (`/pricing`, `/races/*`, `/docs/**`). `viewer(root, { funnel: ['/pricing', 'signed-up', 'paid'] })`.
+- A visit is as far as the furthest step it reached. A step repeated counts once; a step skipped stops nobody, and is said. So nobody who
+  paid is ever among those that left.
+- **The time between two steps**, from visits recorded from now on (`StorySummary.when`, seconds).
+- **For your own console**: `funnel_of(visits, steps)` and `left_at` from `effect-session-replay/funnel`; the wire is `FunnelApi`,
+  `effect-session-replay/funnel-api`.
+
+### Heatmaps
+
+- **Where people tapped on a page, how far down it they got, and where they tapped in vain**, drawn over the page itself as the newest of
+  those visits had it. Phones, tablets and desktops are never mixed. In all three formats.
+- A tap is placed by the page, so it lands right on one of another height; on a control the page has since moved, it is drawn where that
+  control is now.
+- A month's map is drawn at its first answer, up to forty visits, and grows as the rest are read. It says how many it is of.
+- **For your own console**: `effect-session-replay/heat` (the sums, and `heat_layer`, which draws one over a page), `/server-heat` (the two
+  routes), `/heat-api` (their Schemas).
+
+### iPhone apps
+
+- **A Swift package at the root of this repository**, `SessionReplay`: iOS 17 and later, Swift 6, no dependency. A visit goes to the same
+  server, is in the same list and plays in the same viewer: screens, taps, scrolls, steps, the calls that failed, and when the app was left.
+- **Nothing is seen that the app has not said may be seen.** A word, a picture or a drawing is a grey bar or box until its view is marked
+  `.replayShown()`. Fields, web views, video, the camera, maps and whatever is `.replayHidden()` are never seen, marked or not.
+- **A tree, not a film.** The screen's layers are read, not photographed: 2.5 ms a look on a list that scrolls, against 30 to 48 ms for a
+  picture of the screen. A still screen is not looked at. Before `ReplayRecorder.start(…)` there is no observer, no timer and no request.
+- [docs/apps.md](docs/apps.md) says how. Android has no recorder; DESIGN.md says what one must send.
+
+### And
+
+- **The list goes on**: More, under its last visit. Until now the viewer showed the newest 50 and no way past them.
+- **A filtered list asks the bucket far less often**: a page the filter left one row short went on a visit at a time. A page of 50 whose
+  filter keeps 1 visit in 20 took 88 listings, and takes 5; 49 of the newest and then none took 951, and takes 5. A filter that keeps
+  nearly all reads somewhat more: 156 heads for a page, where it was 56.
+- **The player** draws a finger's trail from where it lands, no longer from where the last one lifted.
+- The message log has a `Tap` (a finger that scrolls was a `Press` too), its `Scroll` and the DOM format say the page's height, and the DOM
+  format names a page a script turned to.
+
+Not better, and what they cannot do:
+
+- **Direct is whatever says nothing**: an address typed, a bookmark, and an app or a site that keeps it to itself. An AI assistant's app often
+  sends no referrer. `fbclid` is on every link out of Facebook, so tag paid links (`utm_medium=paid_social`), or they count as social.
+- One visit is one tab's. Somebody who came by an ad and bought the next day is two visits: nothing links them, and nothing will.
+- One answer reads the newest 5,000 visits at most, and says when there were more. A visit names its first twelve steps and pages.
+- A visit from before v0.4.0 has no story: it counts as a visit, and its shares are of those that have one.
+- The page under a heatmap is one page, the newest visit's. A page only some visitors see is drawn as that visit had it. One visit gives a page
+  a hundred taps at the most. No map says where they stopped to read.
+- **The iPhone recorder was measured in the simulator, not on a phone.** Apple asks for the person's consent before it records (App Review
+  Guideline 2.5.14).
+
+The wire, the stored visits and every export only grew: an older console plays a newer visit, without what it does not know.
+
+A product must: nothing, to stay as it is. For the three views in a console of its own:
+
+- **Sources**: mount `sources_route` beside `list_route`, **before** the route that opens a visit by its name. With its own rows (marks):
+  `sources_of(rows.map(visit_of_marks), goals)`, and `came_from` for the list. A product's own fake of the store needs `sources`.
+- **Funnels**: `funnel_route` at `GET <watch>/replays/funnel` and `funnel_visits_route` at `…/funnel/visits`, also before the visit's own. With
+  its own rows: `funnels_of(rows, steps)` and `left_at(row, steps, far)`.
+- **Heatmaps**: `heat_route` and `heat_pages_route` behind its own sign-in, with `HeatVisits.of_replays`, or `HeatVisits.of_marks` over its own table;
+  then `heat_read` and `heat_layer`. `frame-src` needs `'self'`.
+
 ## v0.13.1 — 2026-12-23 · A tap on a canvas is not a dead one
 
 - **A tap on a canvas is never a dead tap, nor quick ones rage.** A canvas draws its answer, and the page stays as it was: a map

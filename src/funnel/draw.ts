@@ -39,6 +39,7 @@ export const FUNNEL_STYLE = `
 .steps .name { font-weight: 600; overflow-wrap: anywhere; }
 .steps .got { font-variant-numeric: tabular-nums; }
 .steps .got b { font-size: 16px; }
+.steps .muted { grid-column: 1 / -1; }
 .meter { grid-column: 1 / -1; height: 12px; background: color-mix(in srgb, var(--accent) 14%, var(--bg)); border-radius: 0 4px 4px 0; }
 .meter i { display: block; height: 100%; background: var(--accent); border-radius: 0 4px 4px 0; }
 .drop { display: block; margin: 4px 0 16px; padding: 4px 0; border: 0; background: none; color: var(--muted); font-size: 12px; text-align: left; }

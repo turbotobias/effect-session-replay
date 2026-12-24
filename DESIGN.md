@@ -50,6 +50,10 @@ a core release before it is a product's bump.
 | `effect-session-replay/player-dom` | The DOM player (v0.6.0, `dom_player`: the visit drawn in a sandboxed frame at any moment, played, followed live; hover found under the pointer as a browser finds it) and its model (v0.2.0): chunks to events, the line, where a live follow starts, what was kept back drawn as kept back | Plain functions, one `Effect.fn` (unzip) |
 | `effect-session-replay/story` | A visit's story (v0.4.0): its marks (our errors, requests failed or slow, rage and dead taps, loads, the product's steps), the summary a list filters by, and what a console says of them. No DOM: a Worker reads it (`tsconfig.worker.json`); the collector every recorder runs is the recorders' own (`src/story/collect.ts`) | Plain functions, no Schema |
 | `effect-session-replay/say` | What a product's page says of itself (v0.4.0): `say_step`, `say_problem`, `hear_early` | Plain, a few hundred bytes |
+| `effect-session-replay/sources` | Where a visit came from and signs of how it went (v0.14.0): `source_of`, `signals_of`, `sources_of`, over a head or a marks product's row | Plain functions |
+| `effect-session-replay/funnel` · `/funnel-api` | How far visits got along named steps (v0.14.0): `funnel_of`, `left_at` · its wire, `FunnelApi` | Plain functions · `HttpApi` |
+| `effect-session-replay/heat` · `/server-heat` · `/heat-api` | Heatmaps (v0.14.0): a visit's taps and depth, their sums, and the layer that draws them · the two routes, over `HeatVisits` · their Schemas | Plain functions · `Context.Service` · `Schema` |
+| `Package.swift`, `swift/` | The iPhone recorder (v0.14.0), a Swift package of its own: it meets the core at the wire | None |
 | `effect-session-replay/seams` | The seams below, each a service with the core's default where one is safe | `Context.Service`, `Context.Reference` |
 | `effect-session-replay/conformance` | The suite a product runs against its own seams | Effect |
 | `effect-session-replay/testing` | A bucket in memory, a sample product's seams | Layers |
@@ -413,6 +417,127 @@ store filters its list by them (`Replays.list(cursor, size, filter)`, the watch 
 whole visit for the DOM and the marks recorders, and 2.6–2.9 kB more gzipped code in each recorder's chunk. Listeners,
 not polling: one each for clicks and errors, `fetch` wrapped so the page gets the very promise it would have, and a
 `MutationObserver` that lives one second, only after a tap on something tappable.
+
+## The viewer's three views (v0.14.0)
+
+Sources, Funnel and Heatmap are one row of buttons beside the list, and fill the stage's place one at a time (`data-view` on the viewer);
+opening a visit gives the stage back. The first two name visits, and the list holds those: `TSome`, the words said above the list and how
+its pages are asked for. So there is one list, one More and one "All visits", whichever view named them. Each view is counted afresh when
+it is shown. A viewer is an owner's page: what the three weigh is never a visitor's.
+
+## Where visits come from (v0.14.0)
+
+`src/sources/`. A visit's source is **read, never stored**: `source_of` takes what a head already holds (the referrer's host, the
+landing link's `utm_*`, the *name* of an ad click's id, and the app, for a product that keeps it), so a better table of hosts names
+old visits better too. What says most is read first: an ad's click or a paid tag, an email tag, a known tag, a known site, a known app,
+then the visit's own words. A tag's words are masked as everything said by a page is: an address in one is never shown.
+
+The channels and the signs are closed sets: a console that misses a word for one does not compile. The known hosts are one small table
+(`known.ts`); a host it does not know is another site, by its own name, so nothing is ever guessed. No visitor's page loads any of it.
+
+Counting is plain and takes any visits (`sum.ts`). `stayed + left = visits`, always. A share is of the visits that could say: `problem`,
+`vain`, `step` and `goal` come from a visit's story, so one recorded without a story is in none of those shares.
+
+**A line's number is its list's length.** The table and the list read the same heads by the same rule (`came_from`), the time and the
+device in both, robots in neither. The server's half (`src/server/sources.ts`) reads heads, never a chunk, 5,000 at most, and `covers`
+says how many it read and whether that was all.
+
+What a page draws a table from (`table.ts`, `say.ts`) is apart from what reads a visit (`source.ts`, `known.ts`), so the viewer
+carries neither the hosts nor Schema.
+
+## A funnel (v0.14.0)
+
+`src/funnel/`. Counting is plain and takes any visits (`count.ts`): a head, or a product's own row with the same `pages` and `story`.
+The order is the funnel's, not the visit's, and a visit is as far as the furthest step it reached. The stricter rule, each step only
+after the one before, would list a visit that paid among those that left; and a head could not say it, since it keeps the order of its
+steps and the order of its pages, never the two together.
+
+`visits = before + every left + those that got all the way`, always: each visit is in one place, and `left_at` finds that place again.
+So a drop's list is the same rule over the same heads, and nothing is kept between the two.
+
+The server's half (`serve.ts`) reads heads through `Replays.list`, never a chunk: five listings of a thousand at the most, one after
+another. `since` and `until` in the answer are what it covered, and the drop is asked for with them.
+
+The wire is a group of its own (`FunnelApi`), so a product that mounts `WatchApi` changes nothing. The viewer's drawing is `draw.ts`.
+
+## Heatmaps (v0.14.0)
+
+`src/heat/`. A visit in any format is first said the same way (`marks.ts`, `log.ts`, `dom.ts`: opened, scrolled, tapped, in
+vain), then followed once (`follow.ts`) to its taps and its depth on each page. A sum (`sum.ts`) is the taps themselves and
+one reach a visit, sorted, so its order says nothing of who came first: sums of sums are the sum of all, in any order and
+however split.
+
+- **Taps are kept as taps, not as squares of a grid.** A tap has its place in the window, the scroll, the window and the page's
+  height, so it is placed when it is drawn, on the page drawn: another height moves nothing above it, another width moves
+  it in proportion. A page's month is a few kB gzipped.
+- **On what stays in the window** (a bar, a header) a tap is drawn there, however far down they were.
+- **In vain** is the story's word (`story/mark.ts`), rage and dead; the marks format's own bursts too. Quick taps the page
+  answered are none.
+- **On demand, not at ingest.** Both were made and measured (below). A sum at ingest would have to be read, added to and
+  written back at every chunk: two more calls to the bucket for each, while the visitor's tab waits, and two chunks at once
+  would lose one of them, for maps that mostly nobody opens. It would also know nothing of the visits from before it, and a
+  sum once kept is wrong for as long as it is kept if the way of counting is ever mended. On demand a map costs only who
+  looks at it, is right for every visit still kept, and is gone with its visits.
+- **An answer is bounded** (`HEAT_MOST`): 40 visits, 600 chunks, 6 MB gzipped, 4 visits at a time, and one visit larger than
+  6 MB is said not to be read. It says of how many visits it is and where to go on from; `heat_read` asks until there is no
+  more, at most 25 times, and every answer is drawn as it lands.
+- **Which visits** is the store's to say (`HeatVisits`): the core's own store reads its heads (`of_replays`), a marks product its
+  own table (`of_marks(list)`, two queries).
+- **The page beneath runs nothing** (`heat_page`): a frame with no script, so it is no visit and records none; of the console's own
+  site, or none: a visit's path is a visitor's word.
+
+## iPhone apps (v0.14.0)
+
+`swift/`, a package of its own beside `src/`. The two meet at the wire and nowhere else: a native visit is the DOM format, a
+page of absolutely placed boxes, so the server, the store, the story, the viewer and any console that plays that format take it
+as it is.
+
+**A tree, not a film.** Both were tried on a real screen of each app (iPhone 17 Pro simulator, iOS 26.5, a debug build):
+
+| The main thread, ms a look | Pace, races over its map | Setyang, its jobs |
+| --- | --- | --- |
+| The tree of layers, read | 0.8 (166 layers) | 5.0–5.8 (470 layers) |
+| A picture, `drawHierarchy` | 32–42 | 40–48 |
+| A picture, `layer.render`, at 1× | closes the app | 33–36, most of it black |
+
+`drawHierarchy` must run on the main thread and takes two to three frames of it at every scale. Then a film needs an encoder,
+and everything private painted over by somebody who knows where it is: one missed place is a leak. A tree is read in part of a
+frame, sends 108 kB a minute while a list scrolls (a canvas's film, v0.13.0: 850 to 1,490), is sharp at any size, and holds only
+what was put in it. What is hidden is never read.
+
+**It fails closed.** SwiftUI says nobody which layer is which view, so the recorder does not guess what is private. Every layer
+with something painted in it is a bar or a box, unless it lies between the two ends of a mark `replayShown()` laid round it, and
+inside their frame. A field, a web view, a player, a camera, a drawing layer whose class is not known: never, marked or not. A finger that comes down on a part kept back,
+or where the recorder does not know what is there now, is left out whole, to its lift: a pad's middle key is still a key. The
+trial app holds 24 words of somebody's, typed, drawn, in pictures, in UIKit and in SwiftUI. The proof looks for each in every
+byte that was sent and, by eye (Vision), in every picture. It then runs the same app with all of its screen marked shown, and
+must find them.
+
+**A Metal layer is never read.** `render(in:)` on one the app is drawing to closes the app: Pace's map did. A map, a game
+or a video is a panel.
+
+**It works when the app rests.** A look follows the app's own changes, as the main thread is about to sleep: ten a second at the
+most while a finger is down, four otherwise, slower each time nothing changed, and never more than a fiftieth of the main
+thread, but for one look as a finger comes down: it has to know what is there. A still screen wakes nobody. What changed is worked out, packed and sent by an actor off the main thread. Low Power
+Mode and a hot phone make it look less; a server that is away costs 2 MB of memory at the most, then what waited goes and the next look is a whole page. So does what
+waits behind a chunk the server refused; refused three times on end, the visit is given up.
+
+**iOS 26's glass** is known by its views' class names (`Look.ofBars`). One Apple renames is drawn plainer, and hides as much.
+
+**What another platform must send** (Android has no recorder, and no product has an Android app). The same requests:
+
+- `POST <endpoint>/replay/<id>/<seq>`: `id` 32 hex digits, random, new each visit and never kept; `seq` from 0. The body is a JSON
+  list of events, gzipped, 2 MB at the most. The header `x-replay-head` is `ReplayHead` (`src/domain/shape.ts`) as ASCII JSON of
+  at most 2,048 characters, with `format: "rrweb"`. The answer: 204 kept, 410 the visit is over (start another), 413 too large
+  (drop it), 429 or 5xx (try later).
+- The events, in the DOM format (`src/domain/dom.ts`): a `Meta` (4) with the screen's size and `href` as `app:///orders/12`, then a
+  `FullSnapshot` (2) of `html`, `head` with one `style`, and `body` (id 5) with a box for each view; then `Mutation`s (3, source
+  0), a finger as `TouchStart` (7), `TouchMove` (6), `TouchEnd` (9), a tap as `Click` (2) on the body, and `Custom` (5) events tagged `story` and
+  `alive`. A screen opened is a `Meta` alone. After a chunk that was lost, the next look is a whole `FullSnapshot`.
+- A part kept back is an element with `rr_width` and `rr_height`: the player draws its panel.
+- Bars in the place of any text the app has not marked: never its letters, how many there are, or a hash of them.
+
+`test/fixtures/app-visit.json` is such a visit, whole, and `test/app.test.ts` holds the reader to it.
 
 ## The one-line ways in (v0.7.0)
 

@@ -59,6 +59,11 @@ viewer(element, { headers: { authorization: `Bearer ${token}` } })
 
 `headers` carries whatever `watch` reads; leave it out when the app signs in with a cookie.
 
+For its Sources and Funnel, name the app's goal and the steps to it, `goals: ['paid']` and `funnel: ['/pricing', 'signed-up', 'paid']`: a page's
+path, or a step the tab says with `say_step('paid')` from `effect-session-replay/say`, where it happens.
+
+An iPhone app is recorded by the Swift package in this repository: [apps.md](apps.md).
+
 ## 5 · Vite
 
 In a Vite project, also add the plugin. In dev it records every page and plays the visits at `/__session-replay/`:

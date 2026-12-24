@@ -8,6 +8,7 @@ import * as Arr from 'effect/Array'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
+import * as Predicate from 'effect/Predicate'
 import * as Schema from 'effect/Schema'
 import { FetchHttpClient, HttpClient, HttpClientResponse } from 'effect/http'
 
@@ -213,6 +214,8 @@ const record = (): void => {
         const head = new Headers(init.headers).get(HEAD_HEADER)
         if (head !== null) sent.heads.push(head)
         const { body } = init
+        // A few words go as they are, not gzipped: the last chunk, where the one before it had just gone.
+        if (Predicate.isString(body)) sent.chunks.push(Effect.succeed(new TextEncoder().encode(body)))
         if (body instanceof ArrayBuffer || body instanceof Uint8Array) sent.chunks.push(Effect.succeed(body))
         return Promise.resolve(new Response(null, { status: 204 }))
       },
@@ -223,9 +226,12 @@ const record = (): void => {
   recording.pipe(Effect.provide(seams), Effect.scoped, Effect.runFork)
 }
 
-/** What `record` sent: its events, and its heads. */
-const recorded = (): Promise<{ readonly events: ReadonlyArray<TDomEvent>; readonly heads: ReadonlyArray<string> }> =>
-  texts().then((all) => ({ events: Arr.flatMap(all, events_in), heads: sent.heads }))
+/** The attribute a test ends its recording with, on the page's root. */
+const ENDED = 'data-ended'
+
+/** What `record` sent: its events, its heads, and whether the change it ended with is among them. */
+const recorded = (): Promise<{ readonly events: ReadonlyArray<TDomEvent>; readonly heads: ReadonlyArray<string>; readonly ended: boolean }> =>
+  texts().then((all) => ({ events: Arr.flatMap(all, events_in), heads: sent.heads, ended: Arr.some(all, (text) => text.includes(ENDED)) }))
 
 /* ── The marks format (v0.5.0) ───────────────────────────────────────────── */
 
@@ -342,6 +348,7 @@ const page = {
   record_marks,
   /** End the chunk being recorded now, as a page that is `leaving` does, or one that stays. */
   flush: (leaving: boolean) => flush(leaving),
+  ENDED,
   recorded,
   texts,
   play_marks,

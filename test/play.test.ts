@@ -24,6 +24,7 @@ import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
 import * as Predicate from 'effect/Predicate'
 import * as Record from 'effect/Record'
+import * as Schedule from 'effect/Schedule'
 import * as Schema from 'effect/Schema'
 import { build } from 'esbuild'
 import { existsSync } from 'node:fs'
@@ -179,9 +180,10 @@ const open = Effect.fnUntraced(function* (path = '/') {
 
 /** What the recorder sent, its last chunk ended now. */
 const recorded_in = Effect.fnUntraced(function* (page: Page) {
+  // The last change of all, so what is read holds every one before it, however long the machine takes to pack them.
+  yield* asked(() => page.evaluate(() => document.documentElement.setAttribute(rp_page.ENDED, '')))
   yield* asked(() => page.evaluate(() => rp_page.flush(false)))
-  yield* Effect.sleep('300 millis')
-  return yield* asked(() => page.evaluate(() => rp_page.recorded()))
+  return yield* asked(() => page.evaluate(() => rp_page.recorded())).pipe(Effect.repeat({ until: ({ ended }) => ended, schedule: Schedule.spaced('50 millis') }))
 })
 
 const play = (page: Page, events: ReadonlyArray<TDomEvent>, drawing: TDrawing, moments: ReadonlyArray<number>) =>
