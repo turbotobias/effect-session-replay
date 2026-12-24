@@ -87,22 +87,34 @@ export const heat_snapped = (tap: THeatTap, on: THeatOn, controls: ReadonlyMap<s
     : own
 }
 
+/** An address of this document's own site: a visit says what pages it opened, and a visitor's word is not taken for where. */
+const own_address = (address: string, doc: Document): Option.Option<string> =>
+  Option.liftThrowable(() => new URL(address, doc.baseURI))().pipe(
+    Option.filter((url) => url.origin === new URL(doc.baseURI).origin),
+    Option.map((url) => url.href),
+  )
+
 /**
  * Today's page as what is under a heatmap: a frame where nothing of it runs, so it is no visit and records none.
- * It must be of the console's own origin, or it cannot be scrolled with the map.
+ * It must be of the console's own origin, or it cannot be scrolled with the map: of another, there is none, and the
+ * map is drawn on an empty sheet.
  */
 export const heat_page =
   (address: string) =>
-  (box: HTMLElement, window: THeatWindow): HTMLIFrameElement => {
-    const frame = box.ownerDocument.createElement('iframe')
-    frame.setAttribute('sandbox', 'allow-same-origin')
-    frame.setAttribute('tabindex', '-1')
-    frame.setAttribute('aria-hidden', 'true')
-    frame.setAttribute('scrolling', 'no')
-    frame.setAttribute('width', String(window.width))
-    frame.setAttribute('height', String(window.height))
-    frame.style.cssText = 'display:block;border:0;background:#fff'
-    frame.setAttribute('src', address)
-    box.appendChild(frame)
-    return frame
-  }
+  (box: HTMLElement, window: THeatWindow): HTMLIFrameElement | undefined =>
+    own_address(address, box.ownerDocument).pipe(
+      Option.map((own) => {
+        const frame = box.ownerDocument.createElement('iframe')
+        frame.setAttribute('sandbox', 'allow-same-origin')
+        frame.setAttribute('tabindex', '-1')
+        frame.setAttribute('aria-hidden', 'true')
+        frame.setAttribute('scrolling', 'no')
+        frame.setAttribute('width', String(window.width))
+        frame.setAttribute('height', String(window.height))
+        frame.style.cssText = 'display:block;border:0;background:#fff'
+        frame.setAttribute('src', own)
+        box.appendChild(frame)
+        return frame
+      }),
+      Option.getOrUndefined,
+    )

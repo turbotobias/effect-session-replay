@@ -14,7 +14,8 @@ import { HttpApi, HttpApiEndpoint, HttpApiGroup } from 'effect/http-api'
 import { ReplayUnavailable, ReplayWatcher } from '../api'
 import { Heat } from './shape'
 
-const Moment = Schema.FiniteFromString
+/** A moment a `Date` can hold: a product's list may say it as one. */
+const Moment = Schema.FiniteFromString.check(Schema.isBetween({ minimum: 0, maximum: 8_640_000_000_000_000 }))
 const Period = { since: Moment, until: Moment }
 
 /** One answer: a part of the period's visits, summed. */

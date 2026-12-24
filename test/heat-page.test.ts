@@ -221,10 +221,16 @@ describe('a heatmap end to end', () => {
             // In a console narrower than the visitors' window the page is drawn smaller, never laid out narrower.
             yield* ask(() => today.setViewportSize({ width: 300, height: 800 }))
             yield* Effect.sleep(100)
-            assert.strictEqual(yield* ask(() => today.evaluate(() => document.querySelector('iframe')?.offsetWidth)), 390)
+            const wide = yield* ask(() => today.evaluate(() => document.querySelector('iframe')?.offsetWidth))
+            assert.strictEqual(wide, 390)
             yield* ask(() => today.evaluate(() => void Reflect.get(globalThis, 'heat_map').destroy()))
             const left = yield* ask(() => today.evaluate(() => document.querySelectorAll('[role=region], iframe, canvas').length))
             assert.strictEqual(left, 0)
+
+            // A path a visit made up, of another site: never opened, and the map is drawn without it.
+            yield* ask(() => today.evaluate((sum) => void Reflect.get(globalThis, 'heat_way').map_of('//elsewhere.test/shop', sum, 'taps'), heat.phone))
+            const alone = yield* ask(() => today.evaluate(() => [document.querySelectorAll('iframe').length, document.querySelectorAll('canvas').length]))
+            assert.deepStrictEqual(alone, [0, 1])
 
             const viewer = yield* opened('/console', { width: 1280, height: 860 })
             yield* ask(() => viewer.evaluate(() => void Reflect.get(globalThis, 'heat_way').viewer()))

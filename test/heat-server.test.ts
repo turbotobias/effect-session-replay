@@ -196,6 +196,16 @@ describe('over a marks product’s store and its own list', () => {
     }),
   )
 
+  it.effect('a period no date can say is refused before the product is asked', () =>
+    Effect.gen(function* () {
+      const never: THeatList = { on: () => Effect.die('asked'), pages: () => Effect.die('asked') }
+      const status = (query: string) =>
+        Effect.map(Effect.promise(() => app(never, MarksStore.layerTest())(new Request(`https://a.test${query}`))), (answer) => answer.status)
+      const said = yield* Effect.forEach(['/heat?path=/&since=-1&until=1', '/heat?path=/&since=0&until=9e15', '/heat/pages?since=0&until=9e15'], status, { concurrency: 3 })
+      assert.deepStrictEqual(said, [400, 400, 400])
+    }),
+  )
+
   it.effect('a product’s database that does not answer is a 502', () =>
     Effect.gen(function* () {
       const failing: THeatList = { ...list, on: () => Effect.fail(new ErrorMarksVisits({ cause: 'down' })) }
