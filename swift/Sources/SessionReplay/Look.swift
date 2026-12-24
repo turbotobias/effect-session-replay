@@ -139,12 +139,13 @@
     private func meet(_ mark: MarkView, _ frame: CGRect, _ parent: Int?, _ origin: CGPoint) {
       guard let pair = mark.pair.map(ObjectIdentifier.init) else { return }
       if mark.begins {
-        if mark.marking == .hidden {
+        guard let marking = mark.marking else { return }
+        if marking == .hidden {
           if keeping == 0, frame.width > 0, frame.height > 0 { keep(frame, key(mark.layer), parent, origin) }
           keeping += 1
         }
         marks += 1
-        open.append(Open(number: marks, pair: pair, marking: mark.marking, frame: frame))
+        open.append(Open(number: marks, pair: pair, marking: marking, frame: frame))
       } else if let at = open.lastIndex(where: { $0.pair == pair }) {
         close(from: at)
       }
@@ -191,9 +192,9 @@
         return one
       }
       if drawn == .glass { return bar(layer, frame, origin) }
-      if drawn == .picture || layer.contents != nil || Look.surface(layer) {
-        // One that holds others would be read with all of theirs: it is not read.
-        if layer.sublayers?.isEmpty ?? true, let mark = showing(frame) { return picture(layer, frame, origin, mark) }
+      if drawn == .picture || drawn == .text || layer.contents != nil || Look.surface(layer) {
+        // One that holds others would be read with all of theirs: it is not read. Nor is one of a kind not known.
+        if drawn != .picture, drawn != .unknown, layer.sublayers?.isEmpty ?? true, let mark = showing(frame) { return picture(layer, frame, origin, mark) }
         var one = part(layer, holds ? .clip : keptBack(layer, frame), frame, origin)
         one.fill = fill
         return one
@@ -329,7 +330,9 @@
       return found
     }
 
-    private enum Drawing { case plain, shape, shades, picture, glass, unknown }
+    /// `picture` is drawn by the graphics chip or a film's decoder: drawing it again to read it is slow at best, and
+    /// has stopped an app (a Metal map's). It is never read, whatever the app says of it.
+    private enum Drawing { case plain, shape, shades, text, picture, glass, unknown }
     private var drawings: [ObjectIdentifier: Drawing] = [:]
 
     private func drawing(_ layer: CALayer) -> Drawing {
@@ -340,7 +343,9 @@
           .shape
         } else if layer is CAGradientLayer {
           .shades
-        } else if layer is CATextLayer || layer is CAMetalLayer || layer is AVPlayerLayer || layer is AVCaptureVideoPreviewLayer
+        } else if layer is CATextLayer {
+          .text
+        } else if layer is CAMetalLayer || layer is AVPlayerLayer || layer is AVCaptureVideoPreviewLayer
           || layer is AVSampleBufferDisplayLayer
         {
           .picture

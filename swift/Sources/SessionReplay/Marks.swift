@@ -15,8 +15,9 @@
     /// The words and pictures here are the app's own (a label, a button, a heading), and may be seen in a replay.
     ///
     /// Everything painted within it is shown, but a field, and what `replayHidden()` keeps back: put it on a label,
-    /// not on a screen with somebody's name on it. With no recorder running it is nothing at all.
-    @MainActor public func replayShown() -> some View { modifier(ReplayMark(marking: .shown)) }
+    /// not on a screen with somebody's name on it. `when` false says nothing of it: for a part that draws whatever
+    /// words it is given, and knows which are the app's. With no recorder running it is nothing at all.
+    @MainActor public func replayShown(when own: Bool = true) -> some View { modifier(ReplayMark(marking: own ? .shown : nil)) }
 
     /// What is here is somebody's own: a replay has a panel in its place, and taps in it lose where they were.
     @MainActor public func replayHidden() -> some View { modifier(ReplayMark(marking: .hidden)) }
@@ -50,17 +51,21 @@
   /// A mark round a view, as two clear views: one painted just before what it holds, one just after. What is painted
   /// between them, inside their frame, is what was marked: SwiftUI tells nobody which layer is which of its views.
   private struct ReplayMark: ViewModifier {
-    let marking: ReplayMarking
+    let marking: ReplayMarking?
+
+    func body(content: Content) -> some View {
+      if ReplayMarks.wanted { content.modifier(MarkEnds(marking: marking)) } else { content }
+    }
+  }
+
+  private struct MarkEnds: ViewModifier {
+    let marking: ReplayMarking?
     @State private var pair = MarkPair()
 
     func body(content: Content) -> some View {
-      if ReplayMarks.wanted {
-        content
-          .background { MarkEnd(marking: marking, pair: pair, begins: true).allowsHitTesting(false).accessibilityHidden(true) }
-          .overlay { MarkEnd(marking: marking, pair: pair, begins: false).allowsHitTesting(false).accessibilityHidden(true) }
-      } else {
-        content
-      }
+      content
+        .background { MarkEnd(marking: marking, pair: pair, begins: true).allowsHitTesting(false).accessibilityHidden(true) }
+        .overlay { MarkEnd(marking: marking, pair: pair, begins: false).allowsHitTesting(false).accessibilityHidden(true) }
     }
   }
 
@@ -68,7 +73,7 @@
   final class MarkPair: Sendable {}
 
   private struct MarkEnd: UIViewRepresentable {
-    let marking: ReplayMarking
+    let marking: ReplayMarking?
     let pair: MarkPair
     let begins: Bool
 
@@ -81,7 +86,8 @@
   }
 
   final class MarkView: UIView {
-    var marking = ReplayMarking.hidden
+    /// None: nothing said of it.
+    var marking: ReplayMarking? = .hidden
     var pair: MarkPair?
     var begins = true
 

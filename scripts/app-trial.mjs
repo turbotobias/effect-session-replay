@@ -7,8 +7,8 @@
  *   node scripts/app-trial.mjs --serve [port]          the server and the viewer alone: any app's visits, played
  *
  * The proof looks for each word of `KEPT_BACK` in every byte that was sent, and by eye (Vision) in every picture in
- * it. That the words were on the screen, and that the eye reads such words, is checked too: a proof that could not
- * fail proves nothing.
+ * it. That the words were on the screen is checked too, and that an app which marks its whole screen shown is caught:
+ * a proof that could not fail proves nothing.
  */
 import { execFile, execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -40,9 +40,9 @@ const SHOWN = ['Save changes', 'Customer', 'Delivery address', 'Close this']
 
 /* ── The server and the viewer ───────────────────────────────────────────── */
 
-const serve = async (port, fresh = true) => {
+const serve = async (port, fresh = true, folder = 'visits') => {
   mkdirSync(OUT, { recursive: true })
-  const visits = join(OUT, 'visits')
+  const visits = join(OUT, folder)
   if (fresh) rmSync(visits, { recursive: true, force: true })
   const page = await build({
     stdin: { contents: "import { viewer } from './src/viewer'\nviewer(document.body, { endpoint: '/api' })", resolveDir: ROOT, loader: 'ts' },
@@ -112,8 +112,8 @@ const built = async () => {
 
 const sim = told('--sim')
 const simctl = (...said) => run('xcrun', ['simctl', ...said])
-const launch = (origin, screen, record, seconds) =>
-  simctl('launch', '--terminate-running-process', sim, APP, '-screen', screen, '-record', record ? 'YES' : 'NO', '-to', `${origin}/api`, '-measured', `${origin}/measured`, '-seconds', String(seconds))
+const launch = (origin, screen, record, seconds, ...more) =>
+  simctl('launch', '--terminate-running-process', sim, APP, '-screen', screen, '-record', record ? 'YES' : 'NO', '-to', `${origin}/api`, '-measured', `${origin}/measured`, '-seconds', String(seconds), ...more)
 
 /** Everything a visit sent, as the server kept it: its chunks unzipped, its heads. */
 const sent = (visits) => {
@@ -127,8 +127,25 @@ const words_in = (files) =>
   files.length === 0 ? [] : execFileSync(join(OUT, 'read-words'), files, { encoding: 'utf8', maxBuffer: 1 << 26 }).trim().split('\n').flatMap((line) => JSON.parse(line).words)
 const bare = (text) => text.toLowerCase().replaceAll(/[^a-z0-9]/g, '')
 
+/** All that came, as text and as an eye reads its pictures. */
+const told_of = (visits, asked, name) => {
+  const { texts, heads, names } = sent(visits)
+  const all = [...texts, ...heads, ...names, ...asked].join('\n')
+  const pictures = [...new Set([...all.matchAll(/data:image\/(png|jpeg);base64,([A-Za-z0-9+/=]+)/g)].map(([, kind, data]) => `${kind},${data}`))]
+  const files = pictures.map((one, at) => {
+    const [kind, data] = one.split(',')
+    const file = join(OUT, `${name}-${at}.${kind}`)
+    writeFileSync(file, Buffer.from(data, 'base64'))
+    return file
+  })
+  const plain = bare(all.replaceAll(/data:image\/[a-z]+;base64,[A-Za-z0-9+/=]+/g, ''))
+  const read = bare(words_in(files).join(' '))
+  return { chunks: texts.length, pictures: files.length, plain, read, leaked: KEPT_BACK.filter((word) => plain.includes(bare(word)) || read.includes(bare(word))) }
+}
+
 const prove = async () => {
   const { origin, visits, asked, server } = await serve(0)
+  const leaky = await serve(0, true, 'leaky')
   const app = await built()
   await simctl('install', sim, app)
   const wrong = []
@@ -148,30 +165,25 @@ const prove = async () => {
   await simctl('io', sim, 'screenshot', seen)
   await wait(2_000)
   await leave()
+  await launch(leaky.origin, 'names', true, 600, '-leaky', 'YES')
+  await wait(7_000)
+  await leave()
   await simctl('terminate', sim, APP).catch(() => undefined)
   server.close()
+  leaky.server.close()
 
-  const { texts, heads, names } = sent(visits)
-  const all = [...texts, ...heads, ...names, ...asked].join('\n')
-  const pictures = [...new Set([...all.matchAll(/data:image\/(png|jpeg);base64,([A-Za-z0-9+/=]+)/g)].map(([, kind, data]) => `${kind},${data}`))]
-  const files = pictures.map((one, at) => {
-    const [kind, data] = one.split(',')
-    const file = join(OUT, `picture-${at}.${kind}`)
-    writeFileSync(file, Buffer.from(data, 'base64'))
-    return file
-  })
-  const read = bare(words_in(files).join(' '))
+  const came = told_of(visits, asked, 'picture')
+  const caught = told_of(leaky.visits, leaky.asked, 'leaky').leaked
   const on_screen = bare(words_in([seen]).join(' '))
-  const plain = bare(all.replaceAll(/data:image\/[a-z]+;base64,[A-Za-z0-9+/=]+/g, ''))
-  for (const word of KEPT_BACK) {
-    if (plain.includes(bare(word))) wrong.push(`sent as text: ${word}`)
-    if (read.includes(bare(word))) wrong.push(`sent as a picture: ${word}`)
-  }
-  for (const words of SHOWN) if (!read.includes(bare(words))) wrong.push(`marked shown, and never came: ${words}`)
+  for (const word of came.leaked) wrong.push(`sent: ${word}`)
+  for (const words of SHOWN) if (!came.read.includes(bare(words))) wrong.push(`marked shown, and never came: ${words}`)
   const unseen = ['Wilhelmina', 'Thistle', 'Hawthorn', 'Juniper', 'Rowan', 'Larkspur'].filter((word) => !on_screen.includes(bare(word)))
   if (unseen.length > 0) wrong.push(`never on the screen, so nothing is proved of: ${unseen.join(', ')}`)
-  if (texts.length === 0) wrong.push('no chunk came')
-  process.stdout.write(`${texts.length} chunks, ${pictures.length} pictures, ${KEPT_BACK.length} words looked for\n`)
+  if (came.chunks === 0) wrong.push('no chunk came')
+  for (const word of ['Wilhelmina', 'Aldous', '081 234 5678', 'Thistle']) if (!caught.includes(word)) wrong.push(`an app that shows all of it was not caught by: ${word}`)
+  // What a person typed is kept back even then, and what the app took back.
+  for (const word of ['Typedname', 'Quill', 'hunter2secret', 'Notesfield', 'Saffron', 'Rowan']) if (caught.includes(word)) wrong.push(`kept back whatever the app says, and sent: ${word}`)
+  process.stdout.write(`${came.chunks} chunks, ${came.pictures} pictures, ${KEPT_BACK.length} words looked for; ${caught.length} caught in an app that marks all of it shown\n`)
   for (const one of wrong) process.stdout.write(`WRONG  ${one}\n`)
   if (wrong.length > 0) process.exitCode = 1
   else process.stdout.write('Nothing kept back was sent; all that is shown came; off asked for nothing.\n')

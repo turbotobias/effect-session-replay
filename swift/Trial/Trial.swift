@@ -9,6 +9,7 @@ import WebKit
 /// what may be; and two to measure on, one that never rests and one that never moves.
 ///
 ///   -screen names|busy|still   -record YES|NO   -to <endpoint>   -seconds <n>
+///   -leaky YES   the whole of `names` marked shown, as no app should: what the proof must catch
 @main struct TrialApp: App {
   init() {
     let said = UserDefaults.standard
@@ -71,6 +72,7 @@ private struct Names: View {
           Web().frame(height: 40)
         }
         .padding(.horizontal)
+        .modifier(Leaky())
       }
       .navigationTitle("Titled Bramble")
       .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Bar Foxglove") {} } }
@@ -89,6 +91,12 @@ private struct Names: View {
       ReplayRecorder.step("sheet-opened")
       ReplayRecorder.request("GET", "/people/wilhelmina@example.com?name=Aldous", status: 500, ms: 120)
       ReplayRecorder.problem("Could not save wilhelmina@example.com, 081 234 5678", in: "Names")
+    }
+  }
+
+  private struct Leaky: ViewModifier {
+    func body(content: Content) -> some View {
+      if UserDefaults.standard.bool(forKey: "leaky") { content.replayShown() } else { content }
     }
   }
 
