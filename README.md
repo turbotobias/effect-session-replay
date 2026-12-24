@@ -65,7 +65,7 @@ viewer(document.querySelector('#replays')!, {
 })
 ```
 
-![The viewer: visits listed on the left with their problems counted, one playing on the right with the typed name masked, its story below](docs/viewer.png)
+![The viewer: visits listed on the left with their problems counted, one playing on the right with the typed email masked, its story below](docs/viewer.png)
 
 Storage, privacy rules, words and console are each a service you can replace: [docs/effect.md](docs/effect.md).
 
