@@ -19,8 +19,12 @@
     /// words it is given, and knows which are the app's. With no recorder running it is nothing at all.
     @MainActor public func replayShown(when own: Bool = true) -> some View { modifier(ReplayMark(marking: own ? .shown : nil)) }
 
-    /// What is here is somebody's own: a replay has a panel in its place, and taps in it lose where they were.
+    /// What is here is somebody's own: a replay has a panel in its place, and is told nothing of a finger on it.
     @MainActor public func replayHidden() -> some View { modifier(ReplayMark(marking: .hidden)) }
+
+    /// What is here is drawn into a picture or a PDF (`ImageRenderer`, `drawingGroup`), where a mark would be drawn too:
+    /// it carries none.
+    @MainActor public func replayUnmarked() -> some View { environment(\.replayUnmarked, true) }
   }
 
   extension UIView {
@@ -34,9 +38,12 @@
     }
   }
 
+  extension EnvironmentValues {
+    @Entry fileprivate var replayUnmarked = false
+  }
+
   @MainActor enum ReplayMarks {
-    /// Whether marks are put in the app's views at all: decided once, as the recorder starts, so an app that does
-    /// not record carries none.
+    /// Whether views made now carry marks: while a recorder runs, so an app that does not record has none.
     static var wanted = false
     /// Whether any view was ever told apart in UIKit: until one is, none is asked.
     static var said = false
@@ -52,9 +59,13 @@
   /// between them, inside their frame, is what was marked: SwiftUI tells nobody which layer is which of its views.
   private struct ReplayMark: ViewModifier {
     let marking: ReplayMarking?
+    /// Decided as the view is made and not again: marks that came or went would make what they are round anew, and lose
+    /// what it held.
+    @State private var wanted = ReplayMarks.wanted
+    @Environment(\.replayUnmarked) private var unmarked
 
     func body(content: Content) -> some View {
-      if ReplayMarks.wanted { content.modifier(MarkEnds(marking: marking)) } else { content }
+      if wanted, !unmarked { content.modifier(MarkEnds(marking: marking)) } else { content }
     }
   }
 

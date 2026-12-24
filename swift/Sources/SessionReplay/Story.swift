@@ -85,10 +85,14 @@ struct StorySummary: Sendable, Equatable {
 
 /// What a mark may say (`src/story/mark.ts`, `src/domain/mask.ts`): one line, and nobody's own details.
 enum Words {
-  /// One line of at most `most` characters, every email and phone number in it stars.
+  /// One line of at most `most` characters, every email and phone number in it stars. Whoever says it waits for this,
+  /// so no more is read than could be kept: however long it is, it costs the same.
   static func kept(_ said: String, most: Int) -> String {
-    let line = said.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-    return clip(contactsMasked(line), most)
+    let near = said.prefix(most * 4)
+    var words = near.split(whereSeparator: \.isWhitespace)
+    // Cut through a word, that word is let go of: half an email looks like none.
+    if near.endIndex < said.endIndex, near.last?.isWhitespace == false, words.count > 1 { words.removeLast() }
+    return clip(contactsMasked(words.joined(separator: " ")), most)
   }
 
   /// Cut to `most` UTF-16 units, as the server counts them, never through a character.
@@ -100,20 +104,38 @@ enum Words {
     })
   }
 
+  /// Every email and phone number in it stars, as long as they were. Read once from end to end: a pattern that tries
+  /// each place again takes seconds over a long word.
   static func contactsMasked(_ said: String) -> String {
-    var out = said
-    if out.contains("@") {
-      out = out.replacing(#/[^\s@<>()]+@[^\s@<>()]+\.[^\s@<>()]+/#) { String(repeating: "*", count: $0.output.count) }
+    var out = Array(said)
+    func star(_ range: Range<Int>) { for at in range where !out[at].isWhitespace { out[at] = "*" } }
+    func runs(_ belongs: (Character) -> Bool, _ found: (Range<Int>) -> Void) {
+      var from: Int?
+      for at in 0...out.count {
+        if at < out.count, belongs(out[at]) {
+          from = from ?? at
+        } else if let begun = from {
+          found(begun..<at)
+          from = nil
+        }
+      }
     }
-    return out.replacing(#/\+?[0-9][0-9\s().-]{7,}[0-9]/#) { run in
-      let digits = run.output.count { $0.isNumber }
-      return digits < 9 ? String(run.output) : String(run.output.map { $0.isWhitespace ? $0 : "*" })
+    runs({ !$0.isWhitespace && !"<>()".contains($0) }) { word in
+      if let sign = out[word].lastIndex(of: "@"), sign > word.lowerBound { star(word) }
     }
+    // Nine digits or more, with nothing between them but what stands in a phone number.
+    runs({ $0.isWholeNumber || $0.isWhitespace || "+().-".contains($0) }) { run in
+      guard let first = out[run].firstIndex(where: \.isWholeNumber), let last = out[run].lastIndex(where: \.isWholeNumber),
+        out[first...last].count(where: \.isWholeNumber) >= 9
+      else { return }
+      star((first > run.lowerBound && out[first - 1] == "+" ? first - 1 : first)..<last + 1)
+    }
+    return String(out)
   }
 
   /// A path with no query and no hash, every part of it that looks like a key cut to `:key`.
   static func cutPath(_ path: String) -> String {
-    let bare = path.prefix { $0 != "?" && $0 != "#" }
+    let bare = path.prefix(2_000).prefix { $0 != "?" && $0 != "#" }
     let parts = bare.split(separator: "/", omittingEmptySubsequences: false).map { part -> String in
       isKey(part) ? ":key" : String(part.prefix(60))
     }

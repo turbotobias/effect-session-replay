@@ -7,13 +7,30 @@ import Testing
 /// A server of the test's own: it keeps what it is sent, and answers as it is told.
 private actor Door {
   private(set) var asked: [(path: String, head: String?, body: Data)] = []
+  /// The paths it has answered, in the order it did.
+  private(set) var answered: [String] = []
   private var answers: [Answer]
+  private var held: [CheckedContinuation<Void, Never>] = []
+  private var shut = false
 
   init(_ answers: [Answer] = []) { self.answers = answers }
 
-  func take(_ request: URLRequest, _ body: Data) -> Answer {
-    asked.append((request.url?.path() ?? "", request.value(forHTTPHeaderField: "x-replay-head"), body))
-    return answers.isEmpty ? .status(204) : answers.removeFirst()
+  /// Answers nobody until it is opened.
+  func shut(_ now: Bool) {
+    shut = now
+    if !now {
+      for one in held { one.resume() }
+      held = []
+    }
+  }
+
+  func take(_ request: URLRequest, _ body: Data) async -> Answer {
+    let path = request.url?.path() ?? ""
+    asked.append((path, request.value(forHTTPHeaderField: "x-replay-head"), body))
+    let answer = answers.isEmpty ? .status(204) : answers.removeFirst()
+    if shut { await withCheckedContinuation { held.append($0) } }
+    answered.append(path)
+    return answer
   }
 
   var paths: [String] { asked.map(\.path) }
@@ -34,7 +51,7 @@ private actor Door {
 }
 
 @Suite struct ReelTests {
-  private func reel(_ door: Door, _ change: (inout Reel.Limits) -> Void = { _ in }) throws -> Reel {
+  private func reel(_ door: Door, _ change: (inout Reel.Limits) -> Void = { _ in }, allowed: @escaping Reel.Allowed = { true }) throws -> Reel {
     var limits = Reel.Limits()
     limits.every = .seconds(600)
     limits.retry = .seconds(600)
@@ -42,7 +59,17 @@ private actor Door {
     let fixed = Reel.Fixed(
       endpoint: try #require(URL(string: "https://app.test/api")), agent: "Trial/1 (iPhone) SessionReplayApp/1",
       about: .init(build: "1", language: "en", timeZone: "UTC", dark: false, reducedMotion: false, pixelRatio: 3), tags: [], signedIn: false)
-    return Reel(fixed, limits: limits) { await door.take($0, $1) }
+    return Reel(fixed, limits: limits, allowed: allowed) { request, body in
+      // As the system's own line does: one that is called off reaches nobody.
+      Task.isCancelled ? .unreachable : await door.take(request, body)
+    }
+  }
+
+  /// The app left, and all that waited sent, or given up on for now: what the phone's background time is held for.
+  private func leave(_ reel: Reel, at: Int) async {
+    await withCheckedContinuation { gone in
+      Task { await reel.take(.away(at: at) { gone.resume() }) }
+    }
   }
 
   private func look(_ y: CGFloat, at: Int) -> News {
@@ -60,7 +87,7 @@ private actor Door {
     await reel.take(look(0, at: 1_250))
     await reel.take(look(5, at: 1_500))
     await reel.take(step("opened", at: 1_600))
-    await confirmation { left in await reel.take(.away(at: 2_000) { left() }) }
+    await leave(reel, at: 2_000)
     #expect(try await door.kinds(0) == ["4", "2", "3.0", "5.story", "5.alive"])
     let head = try #require(await door.asked[0].head)
     #expect(head.contains(#""pages":["/jobs"]"#) && head.contains(#""steps":["opened"]"#) && head.contains(#""events":5"#))
@@ -70,7 +97,7 @@ private actor Door {
     let door = Door()
     let reel = try reel(door)
     await reel.take(step("early", at: 1))
-    await confirmation { left in await reel.take(.away(at: 2) { left() }) }
+    await leave(reel, at: 2)
     #expect(await door.asked.isEmpty)
   }
 
@@ -78,13 +105,13 @@ private actor Door {
     let door = Door()
     let reel = try reel(door)
     await reel.take(look(0, at: 1_000))
-    await reel.take(.away(at: 2_000) {})
+    await leave(reel, at: 2_000)
     await reel.take(.back(at: 62_000))
     await reel.take(look(9, at: 62_100))
-    await reel.take(.away(at: 63_000) {})
+    await leave(reel, at: 63_000)
     await reel.take(.back(at: 63_000 + 31 * 60_000))
     await reel.take(look(9, at: 63_100 + 31 * 60_000))
-    await reel.take(.away(at: 64_000 + 31 * 60_000) {})
+    await leave(reel, at: 64_000 + 31 * 60_000)
     let paths = await door.paths
     #expect(paths.count == 3)
     let ids = paths.map { $0.split(separator: "/")[2] }
@@ -98,21 +125,31 @@ private actor Door {
     let door = Door([.unreachable])
     let reel = try reel(door)
     await reel.take(look(0, at: 1_000))
-    await reel.take(.away(at: 2_000) {})
+    await leave(reel, at: 2_000)
     await reel.take(.back(at: 3_000))
-    await reel.take(.away(at: 4_000) {})
+    await leave(reel, at: 4_000)
     let tails = await door.paths.map { $0.suffix(2) }
     #expect(tails == ["/0", "/0", "/1"])
+  }
+
+  @Test func `a chunk nobody answered is sent again by itself, with nothing new to say`() async throws {
+    let door = Door([.unreachable, .status(503)])
+    let reel = try reel(door) { $0.retry = .milliseconds(1) }
+    await reel.take(look(0, at: 1_000))
+    await leave(reel, at: 2_000)
+    for _ in 0..<500 where await reel.waitingBytes > 0 { try await Task.sleep(for: .milliseconds(2)) }
+    #expect(await door.paths.map { $0.suffix(2) } == ["/0", "/0", "/0"])
+    #expect(await reel.waitingBytes == 0)
   }
 
   @Test func `after a chunk the server would not take, the page is said whole again`() async throws {
     let door = Door([.status(413)])
     let reel = try reel(door)
     await reel.take(look(0, at: 1_000))
-    await reel.take(.away(at: 2_000) {})
+    await leave(reel, at: 2_000)
     await reel.take(.back(at: 3_000))
     await reel.take(look(4, at: 3_100))
-    await reel.take(.away(at: 4_000) {})
+    await leave(reel, at: 4_000)
     #expect(try await door.kinds(1).contains("2"))
   }
 
@@ -120,10 +157,10 @@ private actor Door {
     let door = Door([.status(410)])
     let reel = try reel(door)
     await reel.take(look(0, at: 1_000))
-    await reel.take(.away(at: 2_000) {})
+    await leave(reel, at: 2_000)
     await reel.take(.back(at: 3_000))
     await reel.take(look(4, at: 3_100))
-    await confirmation { left in await reel.take(.away(at: 4_000) { left() }) }
+    await leave(reel, at: 4_000)
     #expect(await door.asked.count == 1)
   }
 
@@ -131,7 +168,7 @@ private actor Door {
     let door = Door()
     let reel = try reel(door)
     await reel.take(look(0, at: 1_000))
-    await reel.take(.away(at: 2_000) {})
+    await leave(reel, at: 2_000)
     await reel.take(.back(at: 3_000))
     await reel.take(step("typed", at: 3_100))
     await reel.take(.stop(forgotten: true))
@@ -141,12 +178,99 @@ private actor Door {
     #expect(paths[1].hasSuffix("/forget"))
   }
 
+  @Test func `left on a slow line, it goes on with what comes next`() async throws {
+    let door = Door()
+    let reel = try reel(door)
+    await door.shut(true)
+    await reel.take(look(0, at: 1_000))
+    await reel.take(.away(at: 2_000) {})
+    // It would not return, were the answer waited for.
+    await reel.take(.back(at: 3_000))
+    await reel.take(look(4, at: 3_100))
+    await door.shut(false)
+    await leave(reel, at: 4_000)
+    #expect(await door.paths.map { $0.suffix(2) } == ["/0", "/1"])
+  }
+
+  @Test func `forgotten while a chunk is on its way, it is forgotten after it`() async throws {
+    let door = Door()
+    let reel = try reel(door)
+    await door.shut(true)
+    await reel.take(look(0, at: 1_000))
+    await reel.take(.away(at: 2_000) {})
+    while await door.asked.isEmpty { await Task.yield() }
+    async let stopped: Void = reel.take(.stop(forgotten: true))
+    for _ in 0..<200 { await Task.yield() }
+    #expect(await door.asked.count == 1)
+    await door.shut(false)
+    await stopped
+    let answered = await door.answered
+    #expect(answered.count == 2 && answered[0].hasSuffix("/0") && answered[1].hasSuffix("/forget"))
+  }
+
+  @Test func `a visit that is over, or that nobody would forget at first, is forgotten all the same`() async throws {
+    let door = Door([.status(410), .unreachable, .status(503)])
+    let reel = try reel(door) { $0.forget = [.milliseconds(1), .milliseconds(1), .milliseconds(1)] }
+    await reel.take(look(0, at: 1_000))
+    await leave(reel, at: 2_000)
+    #expect(await reel.over)
+    await reel.take(.stop(forgotten: true))
+    #expect(await door.paths.map { $0.hasSuffix("/forget") } == [false, true, true, true])
+  }
+
+  @Test func `stopped first, it can be forgotten after, once`() async throws {
+    let door = Door()
+    let reel = try reel(door)
+    await reel.take(look(0, at: 1_000))
+    await leave(reel, at: 2_000)
+    await reel.take(.stop(forgotten: false))
+    await reel.take(.stop(forgotten: true))
+    await reel.take(.stop(forgotten: true))
+    #expect(await door.paths.map { $0.hasSuffix("/forget") } == [false, true])
+  }
+
+  @Test func `no longer allowed, what was not sent never is`() async throws {
+    let door = Door()
+    let reel = try reel(door, allowed: { false })
+    await reel.take(look(0, at: 1_000))
+    await leave(reel, at: 2_000)
+    #expect(await door.asked.isEmpty)
+    #expect(await reel.waitingBytes == 0)
+  }
+
+  @Test func `behind a chunk that was refused nothing goes that was built on it`() async throws {
+    let door = Door([.unreachable, .status(400)])
+    let reel = try reel(door)
+    await reel.take(look(0, at: 1_000))
+    await leave(reel, at: 2_000)
+    await reel.take(.back(at: 3_000))
+    await reel.take(look(4, at: 3_100))
+    await leave(reel, at: 4_000)
+    await reel.take(.back(at: 5_000))
+    await leave(reel, at: 6_000)
+    let tails = await door.paths.map { $0.suffix(2) }
+    #expect(tails == ["/0", "/0", "/2"])
+    #expect(try await door.kinds(2).prefix(2) == ["4", "2"])
+  }
+
+  @Test func `a page too heavy to be taken is not sent, and not tried for ever`() async throws {
+    let door = Door()
+    let reel = try reel(door) { $0.chunk = 10 }
+    for turn in 0..<6 {
+      await reel.take(look(CGFloat(turn), at: 1_000 + turn * 1_000))
+      await leave(reel, at: 1_500 + turn * 1_000)
+      await reel.take(.back(at: 1_600 + turn * 1_000))
+    }
+    #expect(await door.asked.isEmpty)
+    #expect(await reel.over)
+  }
+
   @Test func `a server gone for long costs no more memory than it may`() async throws {
     let door = Door(Array(repeating: .unreachable, count: 50))
     let reel = try reel(door) { $0.waiting = 400 }
     for turn in 0..<20 {
       await reel.take(look(CGFloat(turn), at: 1_000 + turn * 1_000))
-      await reel.take(.away(at: 1_500 + turn * 1_000) {})
+      await leave(reel, at: 1_500 + turn * 1_000)
       await reel.take(.back(at: 1_600 + turn * 1_000))
     }
     #expect(await reel.waitingBytes <= 1_200)
@@ -160,8 +284,18 @@ private actor Door {
     var last = first
     for _ in 0..<10 { last = pace.next(after: 10, cost: 0.001, changed: false, strain: .none) }
     #expect(first == 0.25 && last == 2)
-    pace.touched(20)
+    #expect(pace.touched(20, due: 30) == 20.1)
     #expect(pace.next(after: 20.1, cost: 0.001, changed: true, strain: .none) == 0.1)
+  }
+
+  @Test func `a finger hurries it no further than it may take, nor on a hot phone`() {
+    var pace = Pace()
+    _ = pace.next(after: 10, cost: 0.03, changed: true, strain: .none)
+    #expect(pace.touched(10.1, due: 11.5) == 10 + 0.03 * 51)
+    #expect(!pace.mayLook(10.1) && pace.mayLook(11.6))
+    _ = pace.next(after: 20, cost: 0.002, changed: true, strain: .hot)
+    #expect(pace.touched(20.2, due: 22) == 20.2 + 0.1 * 8)
+    #expect(pace.mayLook(20.2))
   }
 
   @Test func `however slow a look is, it takes no more than a fiftieth of the time`() {

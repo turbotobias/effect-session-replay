@@ -18,8 +18,10 @@
     struct Seen {
       let sheet: Sheet
       let pixels: [Pixels]
-      /// Where nothing may be known of a tap but that there was one.
+      /// Where nothing may be known of a finger.
       let hidden: [CGRect]
+      /// Fields: which one was tapped may be known, and not where in it.
+      let fields: [CGRect]
       /// Pictures there was no time for: another look takes them.
       let more: Bool
     }
@@ -35,6 +37,7 @@
 
     private var parts: [Part] = []
     private var hidden: [CGRect] = []
+    private var fields: [CGRect] = []
     /// The marks open where the walk is, the innermost last, and those that closed.
     private var open: [Open] = []
     private var closed: Set<Int> = []
@@ -55,6 +58,7 @@
     func see(_ windows: [UIWindow], size: CGSize, dark: Bool, budget: Double) -> Seen {
       parts.removeAll(keepingCapacity: true)
       hidden.removeAll(keepingCapacity: true)
+      fields.removeAll(keepingCapacity: true)
       wanted.removeAll(keepingCapacity: true)
       closed.removeAll(keepingCapacity: true)
       marks = 0
@@ -68,7 +72,7 @@
       let (pixels, more) = pictures(within: budget)
       return Seen(
         sheet: Sheet(width: Int(size.width.rounded()), height: Int(size.height.rounded()), dark: dark, parts: parts), pixels: pixels,
-        hidden: hidden, more: more)
+        hidden: hidden, fields: fields, more: more)
     }
 
     private func walk(_ layer: CALayer, _ up: CGAffineTransform, _ parent: Int?, _ origin: CGPoint, _ clip: CGRect, _ above: CGFloat) {
@@ -93,8 +97,8 @@
       if kind == .twice { return }
       var marking: ReplayMarking? = kind == .shown ? .shown : nil
       if ReplayMarks.said, let said = view?.replay { marking = said }
-      if kind == .field || marking == .hidden {
-        if visible { keep(frame, key(layer), parent, origin) }
+      if kind == .field || kind == .hidden || marking == .hidden {
+        if visible { keep(frame, key(layer), parent, origin, field: kind == .field && marking != .hidden) }
         return
       }
       var mine: Int?
@@ -142,7 +146,7 @@
       if mark.begins {
         guard let marking = mark.marking else { return }
         if marking == .hidden {
-          if keeping == 0, frame.width > 0, frame.height > 0 { keep(frame, key(mark.layer), parent, origin) }
+          if keeping == 0, frame.width > 0, frame.height > 0 { keep(frame, key(mark.layer), parent, origin, field: false) }
           keeping += 1
         }
         marks += 1
@@ -159,8 +163,8 @@
       open.removeSubrange(at...)
     }
 
-    private func keep(_ frame: CGRect, _ key: UInt, _ parent: Int?, _ origin: CGPoint) {
-      hidden.append(frame)
+    private func keep(_ frame: CGRect, _ key: UInt, _ parent: Int?, _ origin: CGPoint, field: Bool) {
+      if field { fields.append(frame) } else { hidden.append(frame) }
       if keeping == 0 { parts.append(Part(key: key, parent: parent, what: .hidden, place: Place(frame.offsetBy(dx: -origin.x, dy: -origin.y)))) }
     }
 
@@ -316,7 +320,7 @@
 
     /// `bar` is the glass iOS 26 lays its bars' buttons on. `twice` is what it draws of a tab bar a second time, for
     /// the lens over the chosen one to show.
-    private enum Kind { case plain, scroll, field, shown, mark, bar, twice }
+    private enum Kind { case plain, scroll, field, hidden, shown, mark, bar, twice }
     private var kinds: [ObjectIdentifier: Kind] = [:]
     private static let web: AnyClass? = NSClassFromString("WKWebView")
 
@@ -327,9 +331,12 @@
       let found: Kind =
         if view is MarkView {
           .mark
-        } else if view is UITextField || view is UITextView || view is any UITextInput || view is UIPickerView || view is UIDatePicker
-          || Look.web.map(view.isKind) ?? false || kept.contains(where: view.isKind)
+        } else if kept.contains(where: view.isKind) {
+          .hidden
+        } else if view is UITextField || view is UITextView || view is any UIKeyInput || view is UIPickerView || view is UIDatePicker
+          || Look.web.map(view.isKind) ?? false
         {
+          // Whatever takes keys is a field: a one-time code's boxes take them and nothing else.
           .field
         } else if shown.contains(where: view.isKind) {
           .shown

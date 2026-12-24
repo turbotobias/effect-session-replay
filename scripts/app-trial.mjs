@@ -34,9 +34,10 @@ const wait = (ms) => new Promise((done) => setTimeout(done, ms))
 const KEPT_BACK = [
   'Wilhelmina', 'Aldous', '081 234 5678', '0812345678', 'Thistle', 'Hawthorn', 'Juniper', 'Rowan', 'Typedname', 'Quill', 'hunter2secret',
   'Notesfield', 'Marigold', 'Clover', 'Sorrel', 'Yarrow', 'Heather', 'Mallow', 'Tansy', 'Saffron', 'Bramble', 'Foxglove', 'Larkspur',
+  'Cypress',
 ]
 /** The app's own words, marked shown: they must arrive. */
-const SHOWN = ['Save changes', 'Customer', 'Delivery address', 'Close this', 'Uikit own']
+const SHOWN = ['Save changes', 'Customer', 'Delivery address', 'Close this', 'Uikit own', 'Printed slip']
 
 /* ── The server and the viewer ───────────────────────────────────────────── */
 
@@ -182,7 +183,7 @@ const prove = async () => {
   if (came.chunks === 0) wrong.push('no chunk came')
   for (const word of ['Wilhelmina', 'Aldous', '081 234 5678', 'Thistle']) if (!caught.includes(word)) wrong.push(`an app that shows all of it was not caught by: ${word}`)
   // What a person typed is kept back even then, and what the app took back.
-  for (const word of ['Typedname', 'Quill', 'hunter2secret', 'Notesfield', 'Saffron', 'Rowan']) if (caught.includes(word)) wrong.push(`kept back whatever the app says, and sent: ${word}`)
+  for (const word of ['Typedname', 'Quill', 'hunter2secret', 'Notesfield', 'Saffron', 'Rowan', 'Cypress']) if (caught.includes(word)) wrong.push(`kept back whatever the app says, and sent: ${word}`)
   process.stdout.write(`${came.chunks} chunks, ${came.pictures} pictures, ${KEPT_BACK.length} words looked for; ${caught.length} caught in an app that marks all of it shown\n`)
   for (const one of wrong) process.stdout.write(`WRONG  ${one}\n`)
   if (wrong.length > 0) process.exitCode = 1

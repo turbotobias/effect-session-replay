@@ -11,27 +11,40 @@ struct Pace: Sendable, Equatable {
   /// How many looks in a row found nothing new.
   private(set) var calm = 0
   private var touchedAt = -Double.infinity
+  /// What the last look took, and when the next may be at the earliest, whatever happens.
+  private var cost = 0.0
+  private var soonest = 0.0
+  private var eased = 1.0
 
   static let share = 50.0
+  /// A look this short may be had at once for a finger that comes down: it fits in the frame it is in.
+  static let quick = 0.008
 
   enum Strain: Sendable { case none, saving, hot }
 
-  mutating func touched(_ now: Double) {
+  /// A finger is on the screen: when to look next, of a look that was `due`.
+  mutating func touched(_ now: Double, due: Double) -> Double {
     touchedAt = now
     calm = 0
+    return max(min(due, now + 0.1 * eased), soonest)
   }
+
+  /// Whether to look at once, to know what a finger came down on.
+  func mayLook(_ now: Double) -> Bool { cost <= Self.quick || now >= soonest }
 
   /// How long after a look at `now` that took `cost` seconds the next may be.
   mutating func next(after now: Double, cost: Double, changed: Bool, strain: Strain) -> Double {
     calm = changed ? 0 : calm + 1
     let base = now - touchedAt < 1.5 ? 0.1 : 0.25
     let still = calm > 3 ? min(2, base * pow(2, Double(min(calm - 3, 5)))) : base
-    let eased: Double =
+    eased =
       switch strain {
       case .none: 1
       case .saving: 3
       case .hot: 8
       }
+    self.cost = cost
+    soonest = now + cost * (Self.share + 1)
     return max(still * eased, cost * Self.share)
   }
 }
@@ -55,6 +68,8 @@ struct Pace: Sendable, Equatable {
     private let stream: AsyncStream<News>
     /// Looks the reel has not taken yet: with one waiting, there is no use in another.
     private let waiting = OSAllocatedUnfairLock(initialState: 0)
+    /// The reel wants no more of this visit: there is nothing to look for.
+    private let over = OSAllocatedUnfairLock(initialState: false)
     private var worker: Task<Void, Never>?
     private var observer: CFRunLoopObserver?
     private var heard: [any NSObjectProtocol] = []
@@ -64,25 +79,37 @@ struct Pace: Sendable, Equatable {
     private var due = 0.0
     private var asked = false
     private var asleep = false
+    /// The main thread worked since the last look: what is on the screen may be something else.
+    private var stale = true
     private var ended = false
     private var last: Sheet?
     private var lastAt = 0.0
     private var changedAt = 0.0
+    /// Where nothing may be known of a finger, and where only which field it is.
     private var hidden: [CGRect] = []
+    private var fields: [CGRect] = []
+    /// The windows the last look saw: what is on any other is not known.
+    private var looked: Set<ObjectIdentifier> = []
     private var keyboard = CGRect.null
     private var taps: [(at: Double, point: CGPoint)] = []
+    /// Where the finger on the screen was last said to be: none for one that came down where nothing may be known, to
+    /// its end, for what it touched may be gone by then.
+    private var finger: CGPoint?
 
     init(_ options: ReplayOptions) {
       self.options = options
       eye = Look(shown: options.shown, hidden: options.hidden)
       (stream, news) = AsyncStream.makeStream(of: News.self)
-      reel = Reel(Watch.fixed(options), send: Reel.line())
+      let allowed = options.allowed
+      reel = Reel(Watch.fixed(options), allowed: { await allowed() }, send: Reel.line())
     }
 
     func begin() {
-      worker = Task.detached(priority: .utility) { [stream, reel, waiting] in
+      worker = Task.detached(priority: .utility) { [stream, reel, waiting, over] in
         for await one in stream {
           await reel.take(one)
+          let done = await reel.over
+          over.withLock { $0 = done }
           if case .look = one { waiting.withLock { $0 -= 1 } }
         }
       }
@@ -125,7 +152,8 @@ struct Pace: Sendable, Equatable {
     /* ── Looking ──────────────────────────────────────────────────────────── */
 
     private func rest() {
-      if asleep || ended { return }
+      if asleep || ended || over.withLock({ $0 }) { return }
+      stale = true
       let now = CACurrentMediaTime()
       guard now >= due else { return look(in: due - now) }
       look(now)
@@ -160,7 +188,10 @@ struct Pace: Sendable, Equatable {
       let seen = eye.see(windows, size: size, dark: scene.traitCollection.userInterfaceStyle == .dark, budget: 0.002)
       var sheet = seen.sheet
       hidden = seen.hidden
-      let keys = keyboard.intersection(CGRect(origin: .zero, size: size))
+      fields = seen.fields
+      looked = Set(windows.map(ObjectIdentifier.init))
+      // The keyboard says where it is on the whole screen.
+      let keys = scene.coordinateSpace.convert(keyboard, from: scene.screen.coordinateSpace).intersection(CGRect(origin: .zero, size: size))
       if !keys.isNull, keys.height > 1 {
         hidden.append(keys)
         sheet.parts.append(Part(key: 1, parent: nil, what: .hidden, place: Place(keys)))
@@ -173,6 +204,7 @@ struct Pace: Sendable, Equatable {
         news.yield(.look(sheet, pixels: seen.pixels, at: Moment.now()))
       }
       lastAt = CACurrentMediaTime()
+      stale = false
       let cost = lastAt - now
       costs.looks += 1
       costs.changes += changed ? 1 : 0
@@ -213,6 +245,8 @@ struct Pace: Sendable, Equatable {
 
     private func came() {
       asleep = false
+      stale = true
+      over.withLock { $0 = false }
       due = 0
       last = nil
       news.yield(.back(at: Moment.now()))
@@ -230,22 +264,26 @@ struct Pace: Sendable, Equatable {
     }
 
     private func felt(_ step: Finger.Step, _ window: UIWindow?) {
-      if ended || asleep { return }
+      if ended || asleep || over.withLock({ $0 }) { return }
       let now = CACurrentMediaTime()
-      pace.touched(now)
-      due = min(due, now + 0.1)
+      due = pace.touched(now, due: due)
       switch step {
       case .began(let point):
-        // A field or a pad may have come since the last look: where nothing may be known is asked again.
-        if now - lastAt > 0.05 { look(now) }
+        // A field or a pad may have come since the last look: where nothing may be known is asked again. Where it
+        // cannot be, nothing is said of this finger.
+        if stale, now - lastAt > 0.05, pace.mayLook(now) { look(now) }
         if ended { return }
-        say(.touch(.start, x: Int(kept(point).x), y: Int(kept(point).y)))
+        finger = stale && now - lastAt > 0.05 ? nil : place(point, in: window)
+        if let finger { say(.touch(.start, x: Int(finger.x), y: Int(finger.y))) }
       case .moved(let moves):
-        let seen = moves.filter { move in !hidden.contains { $0.contains(move.point) } }
-        guard let newest = moves.last?.at, !seen.isEmpty else { return }
+        guard finger != nil else { return }
+        let seen = moves.compactMap { move in place(move.point, in: window).flatMap { isField($0) ? nil : (at: move.at, point: $0) } }
+        guard let newest = moves.last?.at, let last = seen.last else { return }
+        finger = last.point
         say(.moves(seen.map { .init(x: Int($0.point.x), y: Int($0.point.y), ago: Int(((newest - $0.at) * 1_000).rounded())) }))
-      case .ended(let point, let tapped):
-        let at = kept(point)
+      case .ended(let tapped):
+        guard let at = finger else { return }
+        finger = nil
         say(.touch(.end, x: Int(at.x), y: Int(at.y)))
         if tapped {
           say(.touch(.click, x: Int(at.x), y: Int(at.y)))
@@ -254,12 +292,18 @@ struct Pace: Sendable, Equatable {
       }
     }
 
-    private func say(_ what: WireEvent.What) { news.yield(.event(WireEvent(at: Moment.now(), what: what))) }
-
-    /// Where a finger was, as a replay may have it: in a part kept back, that part's middle.
-    private func kept(_ point: CGPoint) -> CGPoint {
-      hidden.first { $0.contains(point) }.map { CGPoint(x: $0.midX, y: $0.midY) } ?? point
+    /// Where a finger was, as a replay may have it: in a field that field's middle, and none in a part kept back, for of a
+    /// pad's keys even the middle says which.
+    private func place(_ point: CGPoint, in window: UIWindow?) -> CGPoint? {
+      guard let window, looked.contains(ObjectIdentifier(window)), let scene = window.windowScene else { return nil }
+      let there = window.convert(point, to: scene.coordinateSpace)
+      if hidden.contains(where: { $0.contains(there) }) { return nil }
+      return fields.first { $0.contains(there) }.map { CGPoint(x: $0.midX, y: $0.midY) } ?? there
     }
+
+    private func isField(_ point: CGPoint) -> Bool { fields.contains { $0.contains(point) } }
+
+    private func say(_ what: WireEvent.What) { news.yield(.event(WireEvent(at: Moment.now(), what: what))) }
 
     /// Three taps on one spot in a second, and nothing on the screen changed since the first.
     private func rage(_ point: CGPoint, _ now: Double) {
@@ -301,7 +345,7 @@ struct Pace: Sendable, Equatable {
     enum Step {
       case began(CGPoint)
       case moved([(at: Double, point: CGPoint)])
-      case ended(CGPoint, tapped: Bool)
+      case ended(tapped: Bool)
     }
 
     private let tell: (Step, UIWindow?) -> Void
@@ -351,7 +395,7 @@ struct Pace: Sendable, Equatable {
       if let first, touches.contains(first) {
         tellMoves()
         self.first = nil
-        tell(.ended(first.location(in: nil), tapped: whole && !far && first.timestamp - beganAt < 0.6), view as? UIWindow)
+        tell(.ended(tapped: whole && !far && first.timestamp - beganAt < 0.6), view as? UIWindow)
       }
       if (numberOfTouches == 0 || first == nil), state == .possible { state = .failed }
     }

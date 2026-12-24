@@ -108,11 +108,24 @@ private func sheet(_ parts: [Part]) -> Sheet { Sheet(width: 402, height: 874, da
 
   @Test func `a picture is sent once, however often it is seen`() {
     var page = Page()
-    #expect(page.learn(number: 1, hash: 42, css: "data:a") != nil)
-    #expect(page.learn(number: 2, hash: 42, css: "data:a") == nil)
+    page.learn(number: 1, hash: 42, css: "data:a")
+    page.learn(number: 2, hash: 42, css: "data:b")
     let first = page.whole(sheet([part(1, .picture(1)), part(2, .picture(2))])).text()
     #expect(first.components(separatedBy: "\"p p1\"").count == 3)
     #expect(first.components(separatedBy: "data:a").count == 2)
+  }
+
+  @Test func `a page said whole again has the pictures on it, and another's when it is back`() {
+    var page = Page()
+    page.learn(number: 1, hash: 1, css: "data:a")
+    page.learn(number: 2, hash: 2, css: "data:b")
+    let (one, two) = (sheet([part(1, .picture(1))]), sheet([part(1, .picture(2))]))
+    #expect(!page.whole(one).text().contains("data:b"))
+    #expect(page.changed(to: two).json.text().contains("data:b"))
+    #expect(!page.changed(to: one).json.text().contains("data:"))
+    let again = page.whole(two).text()
+    #expect(again.contains("data:b") && !again.contains("data:a"))
+    #expect(page.changed(to: one).json.text().contains("data:a"))
   }
 
   @Test func `a part kept back says its size alone`() {

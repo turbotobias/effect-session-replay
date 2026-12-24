@@ -67,10 +67,12 @@ In `docs/compare.md`: iPhone apps, yes, SwiftUI and UIKit, everything masked unl
 3. `endpoint` is where the server mounts the core's `handler`, `routes` or `middleware`: chunks go to `<endpoint>/replay/:id/:seq`.
 4. `.replayShown()` on the app's own labels, headings and buttons, never on a whole screen. `.replayShown(when:)` for a part
    that draws whatever words it is given. In UIKit, `view.replay = .shown`, or a class in `shown:` (its tab bar).
-5. `.replayHidden()`, or a class in `hidden:`, on a number pad of the app's own: where taps land would say what was typed. The
-   system's keyboard is known.
+   `.replayUnmarked()` on what `ImageRenderer` or `drawingGroup` draws: a mark would come out in the picture.
+5. `.replayHidden()`, or a class in `hidden:`, on a number pad of the app's own: where taps land would say what was typed, so
+   nothing is said of a finger that came down there. The system's keyboard is known, and of a field only which one was tapped.
 6. `screen`, `step`, `request` (told by the app's own client; kept when it failed or took 3 s) and `problem`, from any thread.
-7. An opt-out calls `ReplayRecorder.stop(forgotten: true)`: the visit so far is deleted from the server too.
+7. An opt-out calls `ReplayRecorder.stop(forgotten: true)`: the visit so far is deleted from the server too. With no line to the
+   server it is asked again, for over an hour while the app runs; after that the visit goes when the server's own days are over.
 8. `tags` holds no id that follows a person across visits. The recorder makes none: a visit's id lives in memory and is gone with it.
 
 Proved with `node scripts/app-trial.mjs --sim <udid>`, measured with `--measure`; `--serve` plays any app's visits on this Mac.
@@ -98,8 +100,9 @@ Proved with `node scripts/app-trial.mjs --sim <udid>`, measured with `--measure`
 >
 > **It fails closed.** SwiftUI says nobody which layer is which view, so the recorder does not guess what is private. Every layer
 > with something painted in it is a bar or a box, unless it lies between the two ends of a mark `replayShown()` laid round it, and
-> inside their frame. A field, a web view, a player, a camera, a drawing layer whose class is not known: never, marked or not. The
-> trial app holds 23 words of somebody's, typed, drawn, in pictures, in UIKit and in SwiftUI. The proof looks for each in every
+> inside their frame. A field, a web view, a player, a camera, a drawing layer whose class is not known: never, marked or not. A finger that comes down on a part kept back,
+> or where the recorder does not know what is there now, is left out whole, to its lift: a pad's middle key is still a key. The
+> trial app holds 24 words of somebody's, typed, drawn, in pictures, in UIKit and in SwiftUI. The proof looks for each in every
 > byte that was sent and, by eye (Vision), in every picture. It then runs the same app with all of its screen marked shown, and
 > must find them.
 >
@@ -109,7 +112,8 @@ Proved with `node scripts/app-trial.mjs --sim <udid>`, measured with `--measure`
 > **It works when the app rests.** A look follows the app's own changes, as the main thread is about to sleep: ten a second at the
 > most while a finger is down, four otherwise, slower each time nothing changed, and never more than a fiftieth of the main
 > thread. A still screen wakes nobody. What changed is worked out, packed and sent by an actor off the main thread. Low Power
-> Mode and a hot phone make it look less; a server that is away costs 2 MB of memory at the most, then the oldest goes.
+> Mode and a hot phone make it look less; a server that is away costs 2 MB of memory at the most, then what waited goes and the next look is a whole page. So does what
+> waits behind a chunk the server refused; refused three times on end, the visit is given up.
 >
 > **iOS 26's glass** is known by its views' class names (`Look.ofBars`). One Apple renames is drawn plainer, and hides as much.
 >

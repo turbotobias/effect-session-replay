@@ -55,19 +55,19 @@ struct Head: Sendable, Equatable {
   }
 
   /// As its header says it: ASCII, and never past what the server takes. Too heavy, it lets go of what the phone
-  /// said of itself first, then of the tags, last first.
+  /// said of itself first, then of the tags, last first, then of the screens' names: they are counted all the same.
   var header: String {
-    var text = json(details: true, tags: tags).text(ascii: true)
-    var left = tags
-    if text.count > Self.most { text = json(details: false, tags: left).text(ascii: true) }
-    while text.count > Self.most, !left.isEmpty {
-      left.removeLast()
-      text = json(details: false, tags: left).text(ascii: true)
+    var text = json(details: true, tags: tags, pages: pages).text(ascii: true)
+    var (left, named) = (tags, pages)
+    if text.utf8.count > Self.most { text = json(details: false, tags: left, pages: named).text(ascii: true) }
+    while text.utf8.count > Self.most, !left.isEmpty || !named.isEmpty {
+      if left.isEmpty { named.removeLast() } else { left.removeLast() }
+      text = json(details: false, tags: left, pages: named).text(ascii: true)
     }
     return text
   }
 
-  private func json(details: Bool, tags: [Tag]) -> Json {
+  private func json(details: Bool, tags: [Tag], pages: [String]) -> Json {
     var fields: [Json.Field] = [
       .init("started", .int(started)), .init("last", .int(last)), .init("pages", .array(pages.map(Json.string))),
       .init("opened", .int(opened)), .init("events", .int(events)), .init("bytes", .int(bytes)), .init("width", .int(width)),

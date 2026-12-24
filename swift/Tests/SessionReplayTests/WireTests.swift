@@ -62,6 +62,35 @@ import Testing
     #expect(read["started"] as? Int == 1_766_534_400_000)
   }
 
+  @Test func `a head too heavy with names alone lets go of the last of them`() throws {
+    var heavy = head()
+    for page in 0..<12 { heavy.open("/" + String(repeating: "ก", count: 60) + "\(page)") }
+    let read = try #require(try JSONSerialization.jsonObject(with: Data(heavy.header.utf8)) as? [String: Any])
+    #expect(heavy.header.count <= Head.most)
+    #expect(read["opened"] as? Int == 13)
+    #expect((read["pages"] as? [String])?.first == "/screen/0")
+  }
+
+  @Test func `however long, what went wrong is read once`() {
+    let long = String(repeating: "a", count: 200_000)
+    let clock = ContinuousClock()
+    let took = clock.measure {
+      for said in [long + "@", long + "@" + long, String(repeating: "1.", count: 100_000), String(repeating: "@", count: 200_000)] {
+        #expect(Words.kept(said, most: 300).count <= 300)
+      }
+    }
+    #expect(took < .seconds(1))
+  }
+
+  @Test func `a number or an email is masked wherever it was cut, in any digits`() {
+    #expect(Words.kept("call +66 (0)81-234-5678 now", most: 300) == "call *** ************** now")
+    #expect(Words.kept("๐๘๑-๒๓๔-๕๖๗๘", most: 300) == "************")
+    #expect(Words.kept("order 12345678 of 3.5", most: 300) == "order 12345678 of 3.5")
+    #expect(Words.kept("@MainActor failed", most: 300) == "@MainActor failed")
+    // Cut through the email, by what stood before it.
+    #expect(Words.kept(String(repeating: " \n", count: 595) + "from annabel@example.com", most: 300) == "from")
+  }
+
   @Test func `a mark says nobody's own details`() {
     #expect(Words.kept("Could not\n save ann@example.com, 081-234-5678", most: 300) == "Could not save **************** ************")
     #expect(Words.cutPath("/jobs/12/photos/3f2504e04f8911d39a0c?name=Ann#x") == "/jobs/12/photos/:key")

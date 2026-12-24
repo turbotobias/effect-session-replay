@@ -8,7 +8,7 @@ import WebKit
 /// The recorder's trial app (`node scripts/app-trial.mjs`): one screen full of what must never be sent, beside
 /// what may be; and two to measure on, one that never rests and one that never moves.
 ///
-///   -screen names|busy|still   -record YES|NO   -to <endpoint>   -seconds <n>
+///   -screen names|pad|busy|still   -record YES|NO   -to <endpoint>   -seconds <n>
 ///   -leaky YES   the whole of `names` marked shown, as no app should: what the proof must catch
 @main struct TrialApp: App {
   init() {
@@ -27,6 +27,7 @@ import WebKit
       switch screen {
       case "busy": Busy()
       case "still": Still()
+      case "pad": Pad()
       default: Names()
       }
     }
@@ -61,6 +62,10 @@ private struct Names: View {
             Text("Delivery address")
             Text("Takenback Rowan").replayHidden()
             TextField("Name", text: $typed).textFieldStyle(.roundedBorder)
+            HStack {
+              Boxes().frame(width: 150, height: 26)
+              if let printed = Self.printed { Image(uiImage: printed) }
+            }
           }
           .replayShown()
           SecureField("Password", text: $secret).textFieldStyle(.roundedBorder)
@@ -100,10 +105,59 @@ private struct Names: View {
     }
   }
 
+  /// Drawn into a picture while the recorder runs: a mark in it would be drawn as a sign that says it cannot be.
+  @MainActor static var printed: UIImage? {
+    let paper = ImageRenderer(content: Text("Printed slip").font(.title3).replayShown().padding(4).background(.white).replayUnmarked())
+    paper.scale = 3
+    return paper.uiImage
+  }
+
   static let photo = UIGraphicsImageRenderer(size: CGSize(width: 440, height: 72)).image { pen in
     UIColor.systemYellow.setFill()
     pen.fill(CGRect(x: 0, y: 0, width: 440, height: 72))
     ("Pictured Clover" as NSString).draw(at: CGPoint(x: 10, y: 10), withAttributes: [.font: UIFont.boldSystemFont(ofSize: 40)])
+  }
+}
+
+/// A one-time code's boxes: it takes keys, and is no field that UIKit knows of.
+private struct Boxes: UIViewRepresentable {
+  final class Code: UIView, UIKeyInput {
+    var hasText: Bool { true }
+    func insertText(_ text: String) {}
+    func deleteBackward() {}
+  }
+  func makeUIView(context: Context) -> Code {
+    let view = Code()
+    let label = UILabel(frame: CGRect(x: 0, y: 0, width: 150, height: 26))
+    label.text = "Codebox Cypress"
+    view.addSubview(label)
+    return view
+  }
+  func updateUIView(_ view: Code, context: Context) {}
+}
+
+/// A pad a number is typed on, a field and a button: where a finger was may be known of the last alone, which was
+/// tapped of the second, and nothing of the first, even when it goes as it is touched.
+private struct Pad: View {
+  @State private var open = true
+  @State private var typed = ""
+
+  var body: some View {
+    VStack(spacing: 24) {
+      if open {
+        HStack(spacing: 24) {
+          ForEach(1..<4) { key in
+            Text("\(key)").font(.largeTitle).frame(width: 80, height: 80).background(.quaternary, in: .circle).replayHidden()
+              .onLongPressGesture(minimumDuration: 0) { if key == 3 { open = false } }
+          }
+        }
+      }
+      TextField("Name", text: $typed).textFieldStyle(.roundedBorder)
+      Button("Open again") { open = true }.buttonStyle(.borderedProminent)
+      Spacer()
+    }
+    .padding()
+    .task { ReplayRecorder.screen("/pad") }
   }
 }
 

@@ -55,6 +55,8 @@
   /// Nothing runs until `start`: no observer, no timer, no view of its own, no request.
   public enum ReplayRecorder {
     @MainActor private static var watch: Watch?
+    /// The visit that was stopped last, while the app runs: it can still be forgotten.
+    @MainActor private static var before: Reel?
     /// The line to the reel, for what is said from any thread. None, and what is said is dropped where it is said.
     private static let line = OSAllocatedUnfairLock<AsyncStream<News>.Continuation?>(initialState: nil)
     private static let log = Logger(subsystem: "effect-session-replay", category: "recorder")
@@ -68,42 +70,48 @@
       ReplayMarks.wanted = true
       let made = Watch(options)
       watch = made
+      before = nil
       line.withLock { $0 = made.news }
       made.begin()
     }
 
     /// Records no more, and drops what was not sent. With `forgotten`, the visit so far is deleted from the server too:
-    /// what an opt-out calls.
+    /// what an opt-out calls. A server nobody reaches is asked again while the app runs; after that the visit goes when
+    /// the server's own days are over.
     @MainActor public static func stop(forgotten: Bool = false) {
       line.withLock { $0 = nil }
-      watch?.end(forgotten: forgotten)
+      ReplayMarks.wanted = false
+      if let watch {
+        before = watch.reel
+        watch.end(forgotten: forgotten)
+      } else if forgotten, let before {
+        Task { await before.take(.stop(forgotten: true)) }
+      }
       watch = nil
     }
 
     /// A screen opened: its name as a path (`/jobs/12`), any part of it that looks like a key cut.
-    public static func screen(_ path: String) { say(.screen(path, at: Moment.now())) }
+    public static func screen(_ path: String) { say { .screen(path, at: $0) } }
 
     /// A step of the app's own reached: a lowercase name with dashes, never a person's words.
     public static func step(_ name: String) {
       guard name.wholeMatch(of: #/[a-z][a-z0-9-]{0,39}/#) != nil else {
         return log.fault("not a step's name: \(name, privacy: .public)")
       }
-      let at = Moment.now()
-      say(.event(WireEvent(at: at, what: .mark(.step(at: at, name: name)))))
+      say { .event(WireEvent(at: $0, what: .mark(.step(at: $0, name: name)))) }
     }
 
     /// A request the app's own client made: kept when it failed (`status` 0 when nobody answered) or took three
     /// seconds or more. Its path alone, keys cut; never its query or its body.
     public static func request(_ method: String, _ path: String, status: Int, ms: Int) {
-      let at = Moment.now()
-      guard let mark = StoryMark.asked(at: at, method: method, path: path, status: status, ms: ms) else { return }
-      say(.event(WireEvent(at: at, what: .mark(mark))))
+      say { at in
+        StoryMark.asked(at: at, method: method, path: path, status: status, ms: ms).map { .event(WireEvent(at: at, what: .mark($0))) }
+      }
     }
 
     /// Something the app caught going wrong, in the app's own words: emails and long numbers in it are masked.
     public static func problem(_ what: String, in place: String = "") {
-      let at = Moment.now()
-      say(.event(WireEvent(at: at, what: .mark(.error(at: at, what: Words.kept(what, most: 300), where: Words.kept(place, most: 200))))))
+      say { .event(WireEvent(at: $0, what: .mark(.error(at: $0, what: Words.kept(what, most: 300), where: Words.kept(place, most: 200))))) }
     }
 
     /// What this recording has cost, or none while nothing is recorded.
@@ -114,6 +122,10 @@
       return costs
     }
 
-    private static func say(_ news: News) { line.withLock { $0 }?.yield(news) }
+    /// Said to the reel, and not so much as made while nothing is recorded.
+    private static func say(_ news: (Int) -> News?) {
+      guard let line = line.withLock({ $0 }), let one = news(Moment.now()) else { return }
+      line.yield(one)
+    }
   }
 #endif

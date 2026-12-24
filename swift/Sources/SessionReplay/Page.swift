@@ -24,21 +24,38 @@ struct Page: Sendable {
   /// Which class shows which of the pictures taken, by its number, and by what is in it.
   private var classes: [Int: Int] = [:]
   private var known: [Int: Int] = [:]
-  private var sheets: [(id: Int, css: String)] = []
+  /// The rule of each class, and the classes whose rule is on the page: it goes there with the first part that shows it.
+  private var rules: [Int: String] = [:]
+  private var there: Set<Int> = []
+  private var weight = 0
+
+  /// All the pictures of a visit, in characters. Past it a new one stays kept back: the memory is the app's.
+  static let picturesMost = 12_000_000
 
   /// The pixels of a picture made ready: a rule for each new one, and the same class for one seen before.
-  mutating func learn(number: Int, hash: Int, css address: @autoclosure () -> String?) -> Change.Add? {
+  mutating func learn(number: Int, hash: Int, css address: @autoclosure () -> String?) {
     if let same = known[hash] {
       classes[number] = same
-      return nil
+      return
     }
-    guard let address = address() else { return nil }
+    guard weight < Self.picturesMost, let address = address() else { return }
     let made = known.count + 1
     known[hash] = made
     classes[number] = made
-    let rule = (id: nextId(), css: ".p\(made){background-image:url(\(address))}")
-    sheets.append(rule)
-    return Change.Add(parent: Change.headId, next: nil, node: Page.style(rule))
+    let rule = ".p\(made){background-image:url(\(address))}"
+    rules[made] = rule
+    weight += rule.utf8.count
+  }
+
+  /// The rules `sheet` needs and the page has not.
+  private mutating func missing(for sheet: Sheet) -> [(id: Int, css: String)] {
+    var made: [(id: Int, css: String)] = []
+    for part in sheet.parts {
+      guard case .picture(let number) = part.what, let name = classes[number], let css = rules[name] else { continue }
+      guard there.insert(name).inserted else { continue }
+      made.append((id: nextId(), css: css))
+    }
+    return made
   }
 
   private mutating func nextId() -> Int {
@@ -53,6 +70,9 @@ struct Page: Sendable {
     nodes = [:]
     roots = []
     dark = nil
+    // Only the pictures on this screen: another's go again when it is back.
+    there = []
+    let sheets = missing(for: sheet)
     let change = changed(to: sheet)
     var inside: [Int: [Json]] = [:]
     // Each part's own were said before it was: from the last to the first, each has all it holds.
@@ -98,6 +118,7 @@ struct Page: Sendable {
       children[part.parent.map { sheet.parts[$0].key }, default: []].append(at)
     }
     var change = Change()
+    change.adds = missing(for: sheet).map { Change.Add(parent: Change.headId, next: nil, node: Page.style($0)) }
     var next: [UInt: Node] = [:]
     next.reserveCapacity(sheet.parts.count)
 
