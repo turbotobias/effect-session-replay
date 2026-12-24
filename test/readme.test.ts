@@ -12,7 +12,17 @@ const ROOT = join(import.meta.dirname, '..')
 const read = (path: string) => readFileSync(join(ROOT, path), 'utf8')
 
 /** The README's snippets in its order, by the file in examples/readme that holds each. */
-const SNIPPETS = ['effect-record.ts', 'effect-keep.ts', 'watch.ts', 'record.ts', 'node.ts', 'worker.ts', 'vite.config.ts']
+const SNIPPETS = [
+  'effect-record.ts',
+  'effect-keep.ts',
+  'watch.ts',
+  'views.ts',
+  'step.ts',
+  'record.ts',
+  'node.ts',
+  'worker.ts',
+  'vite.config.ts',
+]
 
 const Package = Schema.fromJsonString(Schema.Struct({ version: Schema.String }))
 
