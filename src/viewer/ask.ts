@@ -10,11 +10,13 @@ import * as Arr from 'effect/Array'
 import * as Data from 'effect/Data'
 import * as Effect from 'effect/Effect'
 import * as Predicate from 'effect/Predicate'
+import * as Record from 'effect/Record'
 
 import type { TReplayProblem } from '../domain/drawn'
 import type { TReplayList, TReplayOpened } from '../domain/shape'
 import { chunk_events, visit_events } from '../player-dom'
 import type { DEFAULT_ENDPOINT } from '../seams'
+import type { TSourcesAnswer } from '../sources/shape'
 
 /** Where the viewer asks, and how. */
 export type TAskOptions = {
@@ -49,6 +51,10 @@ export class ErrorReplayViewer extends Data.TaggedError('ErrorReplayViewer')<{
   readonly cause?: unknown
 }> {}
 
+/** Why there is no list, as the page says it. */
+export const denied = ({ status }: ErrorReplayViewer): string =>
+  status === 403 ? 'Not signed in: the server’s watch said no.' : 'The replays could not be read.'
+
 /** Why an ask got nothing, said in the page's console. */
 const told = <A>(effect: Effect.Effect<A, ErrorReplayViewer>) =>
   Effect.tapError(effect, (error) => Effect.logWarning('The viewer asked, and got nothing', error))
@@ -58,6 +64,8 @@ const told = <A>(effect: Effect.Effect<A, ErrorReplayViewer>) =>
 const is_list = (value: unknown): value is TReplayList => Predicate.hasProperty(value, 'replays') && Arr.isArray(value.replays)
 // effect-allow(no-unknown): as above
 const is_opened = (value: unknown): value is TReplayOpened => Predicate.hasProperty(value, 'chunks') && Arr.isArray(value.chunks)
+// effect-allow(no-unknown): as above
+const is_sources = (value: unknown): value is TSourcesAnswer => Predicate.hasProperty(value, 'channels') && Predicate.hasProperty(value, 'covers')
 
 /** The seams' own, by its type: the value would bring every seam into the viewer, 0.6 kB gzipped (scripts/cost.mjs, viewer.all). */
 const ENDPOINT: typeof DEFAULT_ENDPOINT = '/api'
@@ -73,6 +81,10 @@ const AT_ONCE = 4
 
 /** What a request says beside its address; the options' headers are added to its own. */
 type TInit = Readonly<Pick<RequestInit, 'method' | 'body'>> & Pick<TAskOptions, 'headers'>
+
+/** What an address asks for past its path. */
+type TQuery = Readonly<Record<string, string>>
+const query_said = (query: TQuery): string => (Record.isEmptyRecord(query) ? '' : `?${new URLSearchParams(query)}`)
 
 export const asking = (options: TAskOptions) => {
   const base = `${options.endpoint ?? ENDPOINT}/admin/replays`
@@ -118,9 +130,14 @@ export const asking = (options: TAskOptions) => {
   }
 
   return {
-    list: Effect.fn('replay.viewer.ask_list')(function* (problems: boolean) {
-      yield* Effect.annotateCurrentSpan({ problems })
-      return yield* json(`${base}${problems ? '?story=problem' : ''}`, is_list)
+    /** The visits, newest first: those `query` names, as the list's route takes it (`story`, `from`, `cursor` …). */
+    list: Effect.fn('replay.viewer.ask_list')(function* (query: TQuery) {
+      yield* Effect.annotateCurrentSpan({ asked: Arr.join(Record.keys(query), ' ') })
+      return yield* json(`${base}${query_said(query)}`, is_list)
+    }, told),
+    /** Where the visits come from (`../sources`). */
+    sources: Effect.fn('replay.viewer.ask_sources')(function* (query: TQuery) {
+      return yield* json(`${base}/sources${query_said(query)}`, is_sources)
     }, told),
     /**
      * A visit, by those of its chunks not yet `have`: their events in time's order, the `chunks` there is

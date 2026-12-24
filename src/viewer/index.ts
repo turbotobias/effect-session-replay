@@ -30,16 +30,18 @@ import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Option from 'effect/Option'
 import * as Predicate from 'effect/Predicate'
+import * as Record from 'effect/Record'
 import * as Ref from 'effect/Ref'
 import * as Result from 'effect/Result'
 import * as Scope from 'effect/Scope'
 import * as Str from 'effect/String'
 
-import { asking, type ErrorReplayViewer, type TAskOptions } from './ask'
-import { edge, heard_on, place } from './edge'
+import { SOURCES_STYLE, sources_board, type TFrom } from '../sources/draw'
+import { asking, denied, type ErrorReplayViewer, type TAskOptions } from './ask'
+import { busy_while, edge, heard_on, place } from './edge'
 import { blank, el, row_of } from './parts'
 import { FOLLOW_MS, staging } from './stage'
-import { STYLE } from './style'
+import { NARROW, STYLE } from './style'
 
 export { ErrorReplayViewer, type TAskProblem } from './ask'
 export { clock } from './parts'
@@ -54,6 +56,11 @@ export type TViewerOptions = TAskOptions & {
   readonly link?: boolean
   /** The list of visits beside the player: on by default; off for a small embed that shows one visit (`follow`). */
   readonly list?: boolean
+  /**
+   * The steps your product calls its goal, any of them (`say_step`'s names): what the sources are measured by
+   * (v0.14.0). Without them, whoever reads the table picks one your visits have reached.
+   */
+  readonly goals?: ReadonlyArray<string>
 }
 
 /** The visit a link names, from the address's hash. */
@@ -77,17 +84,6 @@ export type TViewer = {
 
 const WAITING = 'Waiting for a visit…'
 
-/** Why there is no list, as the page says it. */
-const denied = ({ status }: ErrorReplayViewer): string =>
-  status === 403 ? 'Not signed in: the server’s watch said no.' : 'The replays could not be read.'
-
-/** An element said busy for as long as an effect runs, however it ends. */
-const busy_while =
-  (element: Element) =>
-  <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> => {
-    const say = (is: boolean) => Effect.sync(() => element.setAttribute('aria-busy', String(is)))
-    return Effect.andThen(say(true), Effect.ensuring(effect, say(false)))
-  }
 /** As {@link busy_while}, a button with `meanwhile` on it, and its own words after. */
 const pending =
   (button: HTMLElement, meanwhile: string, own: string) =>
@@ -108,13 +104,22 @@ const working = Effect.fnUntraced(function* (root: HTMLElement, options: TViewer
   const count = el('span', { class: 'muted' })
   const list = el('div', { class: 'list', role: 'list' })
   const top = el('div', { class: 'top' }, el('b', {}, 'Replays'), count, el('label', { class: 'muted' }, problems_only, ' problems'), again)
+  const sources = el('button', { class: 'small', type: 'button', 'aria-pressed': 'false' }, 'Sources')
+  const views = el('nav', { class: 'views', 'aria-label': 'What the visits say' }, sources)
+  /** Which visits the list has, when not all of them. */
+  const which = el('div', { class: 'which', role: 'status', hidden: '' })
   const forget = el('button', { class: 'small', type: 'button', title: 'Delete this visit for good' }, 'Forget')
   const stage = yield* staging(ask, listening, forget)
   const shadow = root.shadowRoot ?? root.attachShadow({ mode: 'open' })
-  shadow.replaceChildren(
-    el('style', {}, STYLE),
-    el('div', { class: options.list === false ? 'app solo' : 'app' }, el('div', { class: 'side' }, top, find, list), stage.element),
+  const board = yield* sources_board(ask, listening, options.goals ?? [], (from) => show_from(from))
+  const app = el(
+    'div',
+    { class: options.list === false ? 'app solo' : 'app' },
+    el('div', { class: 'side' }, top, views, which, find, list),
+    stage.element,
+    board.element,
   )
+  shadow.replaceChildren(el('style', {}, STYLE + SOURCES_STYLE), app)
   yield* Effect.addFinalizer(() => Effect.sync(() => shadow.replaceChildren()))
 
   /** The visit open, by its name. */
@@ -133,21 +138,73 @@ const working = Effect.fnUntraced(function* (root: HTMLElement, options: TViewer
     })
   })
 
+  /** The source whose visits the list has, once one is tapped. */
+  const listed_from = yield* Ref.make(Option.none<TFrom>())
+  /** How the list goes on past the visits it has. */
+  const further = yield* Ref.make<Effect.Effect<void>>(Effect.void)
+
+  /**
+   * The list asked for, from `cursor` on, and drawn after those it has. A source's visits are looked for among all of
+   * its time's, so a page that found none asks for the next.
+   */
+  const more_rows: (query: Readonly<Record<string, string>>, had: number) => Effect.Effect<void, ErrorReplayViewer> = Effect.fnUntraced(
+    function* (query, had) {
+      const { replays, cursor } = yield* ask.list(query)
+      const has = had + replays.length
+      const now = yield* Clock.currentTimeMillis
+      if (had === 0) list.replaceChildren()
+      list.querySelector('.more')?.remove()
+      Arr.forEach(replays, (replay) => list.appendChild(row_of(replay, now)))
+      yield* settle_rows
+      const next = Option.map(Option.fromNullOr(cursor), (at) => more_rows({ ...query, cursor: at }, has))
+      count.textContent = `${has}${Option.isSome(next) ? '+' : ''}`
+      if (Option.isNone(next)) return has === 0 ? blank(list, 'No visits yet. Open a recorded page and click around.') : undefined
+      if (replays.length === 0 && Record.has(query, 'from')) return yield* next.value
+      yield* Ref.set(further, Effect.catch(next.value, (error) => Effect.sync(() => window.alert(denied(error)))))
+      list.appendChild(el('button', { class: 'more', type: 'button' }, 'More'))
+    },
+  )
+
   /** The list asked for again, and drawn. */
   const relist = Effect.fn('replay.viewer.refresh')(function* () {
-    const listed = yield* ask.list(problems_only.checked).pipe(pending(again, 'Loading…', 'Refresh'), Effect.result)
-    if (Result.isFailure(listed)) return blank(list, denied(listed.failure))
-    const { replays } = listed.success
-    count.textContent = String(replays.length)
-    if (replays.length === 0) return blank(list, 'No visits yet. Open a recorded page and click around.')
-    const now = yield* Clock.currentTimeMillis
-    list.replaceChildren(...Arr.map(replays, (replay) => row_of(replay, now)))
-    yield* settle_rows
+    const from = yield* Ref.get(listed_from)
+    const query = {
+      ...(problems_only.checked ? { story: 'problem' } : {}),
+      ...Option.match(from, { onNone: () => ({}), onSome: (one) => one.query }),
+    }
+    yield* more_rows(query, 0).pipe(
+      pending(again, 'Loading…', 'Refresh'),
+      Effect.catch((error) => Effect.sync(() => blank(list, denied(error)))),
+    )
   })
   const refresh = listing(relist())
 
+  /** The sources in the stage's place, counted afresh each time they are shown. */
+  const show_sources = (is: boolean) => {
+    app.classList.toggle('from-where', is)
+    sources.setAttribute('aria-pressed', String(is))
+    return is ? board.recount : Effect.void
+  }
+  /** The visits of one source in the list, or all of them again. */
+  const show_from = (from: TFrom): Effect.Effect<void> =>
+    Effect.gen(function* () {
+      yield* Ref.set(listed_from, Option.some(from))
+      which.replaceChildren(el('span', {}, from.said), el('button', { class: 'small', type: 'button' }, 'All visits'))
+      which.hidden = false
+      // Beside the list where there is room; in its place where there is not.
+      if (window.matchMedia(NARROW).matches) yield* show_sources(false)
+      yield* refresh
+    })
+  const show_all = Effect.gen(function* () {
+    yield* Ref.set(listed_from, Option.none())
+    which.hidden = true
+    board.element.querySelector('[aria-current]')?.removeAttribute('aria-current')
+    yield* refresh
+  })
+
   /** A visit drawn on the stage, in the stage's Scope: its row said open, and its name kept in the address. */
   const drawn = Effect.fnUntraced(function* (name: string, follows: boolean) {
+    yield* show_sources(false)
     yield* Ref.set(opened, Option.some(name))
     yield* settle_rows
     if (links && (location.hash === '' || Option.isSome(linked()))) history.replaceState(history.state, '', `#replay=${encodeURIComponent(name)}`)
@@ -163,7 +220,7 @@ const working = Effect.fnUntraced(function* (root: HTMLElement, options: TViewer
 
   /** The newest visit, once there is one: asked for every {@link FOLLOW_MS} until then, the stage saying why there is none (not `Effect.retry`, 0.3 kB gzipped more: scripts/cost.mjs). */
   const newest: Effect.Effect<string> = Effect.gen(function* () {
-    const listed = yield* Effect.result(ask.list(false))
+    const listed = yield* Effect.result(ask.list({}))
     const first = Result.isSuccess(listed) ? listed.success.replays[0] : undefined
     if (Predicate.isNotUndefined(first)) return first.name
     stage.say(Result.isFailure(listed) ? denied(listed.failure) : WAITING)
@@ -201,6 +258,14 @@ const working = Effect.fnUntraced(function* (root: HTMLElement, options: TViewer
       Option.match({ onNone: () => Effect.void, onSome: open }),
     ),
   )
+  yield* listening(list, 'click', (event) =>
+    Option.match(heard_on(event, '.more'), {
+      onNone: () => Effect.void,
+      onSome: (more) => further.pipe(Ref.get, Effect.flatMap(pending(more, 'Loading…', 'More'))),
+    }),
+  )
+  yield* listening(sources, 'click', () => show_sources(!app.classList.contains('from-where')))
+  yield* listening(which, 'click', (event) => (Option.isSome(heard_on(event, 'button')) ? show_all : Effect.void))
   yield* listening(problems_only, 'change', () => refresh)
   yield* listening(again, 'click', () => refresh)
   yield* listening(find, 'input', () => settle_rows)

@@ -49,6 +49,8 @@ import {
   type TReplayWhere,
 } from '../domain/shape'
 import { ReplayEvents, ReplayGate, ReplayVisits, type TChunkComing, type TReplayVisits } from '../seams'
+import { STEP_NAME } from '../say'
+import { source_filter_of } from '../sources/source'
 import { story_filter_of } from '../story/model'
 import {
   admitted,
@@ -354,7 +356,14 @@ export const drawn_endpoint = /* @__PURE__ */ HttpApiBuilder.endpoint(
   }),
 )
 
-/** A page of the replays, newest first; `cursor` from the page before; `story` a filter, one that is not none. */
+/** What is there of a query's optional key. */
+const said = <K extends string, A>(key: K, value: Option.Option<A>): { readonly [P in K]?: A } =>
+  Option.match(value, { onNone: () => ({}), onSome: (one) => Record.singleton(key, one) })
+
+/**
+ * A page of the replays, newest first; `cursor` from the page before; `story` a filter, one that is not none; `from`,
+ * `device` and `days` as the table of sources was asked for.
+ */
 export const list_endpoint = /* @__PURE__ */ HttpApiBuilder.endpoint(
   ReplayApi,
   'watch',
@@ -362,7 +371,28 @@ export const list_endpoint = /* @__PURE__ */ HttpApiBuilder.endpoint(
   /* @__PURE__ */ Effect.fn('replay.watch.list', { kind: 'server' })(function* ({ query }) {
     const replays = yield* Replays
     return yield* replays
-      .list(query.cursor ?? null, undefined, story_filter_of(query.story))
+      .list(query.cursor ?? null, undefined, story_filter_of(query.story), {
+        ...said('from', source_filter_of(query.from)),
+        ...said('device', Option.fromUndefinedOr(query.device)),
+        ...said('days', Option.fromUndefinedOr(query.days)),
+      })
+      .pipe(Effect.catchTag('ErrorReplays', unavailable))
+  }),
+)
+
+/** Where the visits kept come from, and how they went: what `Replays.sources` sums. */
+export const sources_endpoint = /* @__PURE__ */ HttpApiBuilder.endpoint(
+  ReplayApi,
+  'watch',
+  'sources',
+  /* @__PURE__ */ Effect.fn('replay.watch.sources', { kind: 'server' })(function* ({ query }) {
+    const replays = yield* Replays
+    return yield* replays
+      .sources({
+        ...said('days', Option.fromUndefinedOr(query.days)),
+        ...said('device', Option.fromUndefinedOr(query.device)),
+        goals: Arr.filter(Str.split(query.goal ?? '', ','), (step) => STEP_NAME.test(step)),
+      })
       .pipe(Effect.catchTag('ErrorReplays', unavailable))
   }),
 )
@@ -429,6 +459,9 @@ export const forget_route = /* @__PURE__ */ as_route(forget_endpoint)
 
 /** `GET <watch>/replays?cursor=`. */
 export const list_route = /* @__PURE__ */ as_route(list_endpoint)
+
+/** `GET <watch>/replays/sources?days=&device=&goal=`: mounted before `/replays/:name`, or on a router that prefers a name. */
+export const sources_route = /* @__PURE__ */ as_route(sources_endpoint)
 
 /** `GET <watch>/replays/:name`. */
 export const open_route = /* @__PURE__ */ as_route(open_endpoint)
