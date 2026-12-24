@@ -107,4 +107,15 @@ import Testing
     }
     #expect(story.failed == 2 && story.slow == 1)
   }
+
+  @Test func `a summary says when each step was first reached, and nothing of it where there is none`() {
+    var story = StorySummary()
+    #expect(!story.json.text().contains("when"))
+    for (at, name) in [(1_766_534_400_400, "opened"), (1_766_534_407_600, "paid"), (1_766_534_409_000, "opened"), (1_766_534_409_000, "sent")] {
+      story.count(.step(at: at, name: name))
+    }
+    #expect(story.steps == ["opened", "paid", "sent"])
+    #expect(story.when == [1_766_534_400, 8, 1])
+    #expect(story.json.text().contains(#""when":[1766534400,8,1]"#))
+  }
 }

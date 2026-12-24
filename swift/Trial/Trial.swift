@@ -82,7 +82,12 @@ private struct Names: View {
       .navigationTitle("Titled Bramble")
       .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Bar Foxglove") {} } }
     }
-    .overlay(alignment: .bottom) { Tabs().frame(height: 83) }
+    .overlay(alignment: .bottom) {
+      VStack {
+        Glassed()
+        Tabs().frame(height: 83)
+      }
+    }
     .sheet(isPresented: $sheet) {
       VStack {
         Text("Sheeted Larkspur").font(.title)
@@ -159,6 +164,14 @@ private struct Pad: View {
     }
     .padding()
     .task { ReplayRecorder.screen("/pad") }
+  }
+}
+
+/// Words on glass, as SwiftUI lays it: under what it is said of, wherever its layer hangs.
+private struct Glassed: View {
+  var body: some View {
+    let words = Text("Glassed Alder").replayShown().padding(8)
+    if #available(iOS 26, *) { words.glassEffect(.regular.interactive(), in: .capsule) } else { words.background(.thinMaterial, in: .capsule) }
   }
 }
 
