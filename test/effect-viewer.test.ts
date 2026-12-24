@@ -509,7 +509,7 @@ describe('an ask that got nothing', () => {
 
   it.effect('says why: no answer, a refusal, or an answer that is not the routes’', () =>
     Effect.gen(function* () {
-      const list = (answer: () => Promise<Response>) => Effect.flip(asking({ fetch: answer }).list(false))
+      const list = (answer: () => Promise<Response>) => Effect.flip(asking({ fetch: answer }).list({}))
       const offline = new TypeError('Failed to fetch')
       const none = yield* list(() => Promise.reject(offline))
       assert.deepStrictEqual([none.reason, none.asked, none.status, none.cause], ['no-answer', LIST, 0, offline])

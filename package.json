@@ -52,6 +52,7 @@
     "./player-dom": "./src/player-dom/index.ts",
     "./story": "./src/story/index.ts",
     "./say": "./src/say/index.ts",
+    "./sources": "./src/sources/index.ts",
     "./health": "./src/health/index.ts"
   },
   "scripts": {

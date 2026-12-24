@@ -8,7 +8,8 @@
  *   A chunk passes `ReplayDoor` first, which reads what costs nothing before
  *   the body is read.
  * - **`watch`**, behind `ReplayWatcher`, the product's console sign-in: a page
- *   of the list, one replay opened, one chunk, a replay deleted.
+ *   of the list, where visits come from, one replay opened, one chunk, a replay
+ *   deleted.
  *
  * A product mounts each group under its own base (Pace: `/api` and
  * `/api/admin`), with `replay_api` saying the same to a client. The handlers
@@ -29,6 +30,7 @@ import {
   ReplayOpened,
 } from '../domain/shape'
 import { PLAYER_NAME, REPLAY_PROBLEMS } from '../domain/drawn'
+import { Device, NAME_MOST, SourcesAnswer } from '../sources/shape'
 
 /* ── Errors ──────────────────────────────────────────────────────────────── */
 
@@ -142,6 +144,15 @@ export const ProbeTaken = Schema.Struct({
   chunks: Schema.Array(Schema.String.check(Schema.isBase64())),
 })
 
+/** A source's filter as an address says it (`../sources`' `source_filter_said`): `search`, `search:Google`, `direct`. */
+const FromParam = Schema.String.check(
+  Schema.isPattern(/^(?:(?:ads|search|social|ai|messaging|email|site)(?::\s*\S.*)?|direct)$/),
+  Schema.isMaxLength(NAME_MOST + 20),
+)
+
+/** How many days back a list or a table goes. */
+const DaysParam = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 366 }))
+
 /** How many replays a console's players found wanting since `since` (ms since 1970). */
 export const ReplayHealth = Schema.Struct({ undrawn: Schema.Int, since: Schema.Int })
 
@@ -179,8 +190,25 @@ export class WatchApi extends HttpApiGroup.make('watch')
   .add(
     HttpApiEndpoint.get('list', '/replays', {
       // `story`: only visits whose story says it — `problem`, `error`, `rage`, `reached:<step>`… (`story_filter_of`).
-      query: { cursor: Schema.optional(Schema.String), story: Schema.optional(Schema.String.check(Schema.isMaxLength(60))) },
+      // `from`, `device`, `days`: only those of a source, on a device, of the last days, as a table counted them.
+      query: {
+        cursor: Schema.optional(Schema.String),
+        story: Schema.optional(Schema.String.check(Schema.isMaxLength(60))),
+        from: Schema.optional(FromParam),
+        device: Schema.optional(Device),
+        days: Schema.optional(DaysParam),
+      },
       success: ReplayList,
+      error: ReplayUnavailable,
+    }),
+    // Where visits come from and how they went (`../sources`). `goal`: the steps that are the product's goal, by commas.
+    HttpApiEndpoint.get('sources', '/replays/sources', {
+      query: {
+        days: Schema.optional(DaysParam),
+        device: Schema.optional(Device),
+        goal: Schema.optional(Schema.String.check(Schema.isMaxLength(500))),
+      },
+      success: SourcesAnswer,
       error: ReplayUnavailable,
     }),
     HttpApiEndpoint.get('open', '/replays/:name', {

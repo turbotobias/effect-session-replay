@@ -2,6 +2,9 @@
  * How the viewer looks: one stylesheet, in its shadow root, so your page's styles and its own never
  * meet. Light and dark by the reader's own setting.
  */
+/** A page too narrow for the list and the visit side by side. */
+export const NARROW = '(max-width: 760px)'
+
 export const STYLE = `
 :host { all: initial; display: block; height: 100%; min-height: 480px; color-scheme: light dark;
   --bg: #fff; --fg: #111; --muted: #6b7280; --line: #e5e7eb; --soft: #f5f5f4; --accent: #2563eb; --bad: #dc2626;
@@ -14,11 +17,18 @@ export const STYLE = `
 .live { display: none; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); cursor: pointer; font-size: 12px; font-weight: 600; }
 .live.on { display: inline-block; }
 .live[aria-pressed=true] { color: var(--bad); border-color: var(--bad); }
-@media (max-width: 760px) { .app { grid-template-columns: 1fr; grid-template-rows: 40% 60%; } }
+@media ${NARROW} { .app { grid-template-columns: 1fr; grid-template-rows: 40% 60%; } }
 .side { display: flex; flex-direction: column; border-right: 1px solid var(--line); min-height: 0; }
 .top { display: flex; gap: 8px; align-items: center; padding: 10px 12px; border-bottom: 1px solid var(--line); }
 .top b { flex: 1; font-size: 15px; }
-.list { overflow: auto; flex: 1; }
+.views { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px 12px 0; }
+.views .small[aria-pressed=true] { background: var(--fg); border-color: var(--fg); color: var(--bg); }
+.which { display: flex; gap: 8px; align-items: center; justify-content: space-between; margin: 8px 12px 0; padding: 6px 6px 6px 10px; border-radius: 6px; background: var(--soft); }
+.which[hidden] { display: none; }
+.which span { overflow-wrap: anywhere; font-weight: 600; }
+.more { display: block; width: 100%; padding: 12px; border: 0; background: none; color: var(--accent); cursor: pointer; }
+.more[aria-busy=true] { opacity: .5; cursor: progress; }
+.list { position: relative; overflow: auto; flex: 1; }
 .find { margin: 8px 12px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); font: inherit; }
 .row[hidden] { display: none; }
 button, select { font: inherit; color: inherit; }

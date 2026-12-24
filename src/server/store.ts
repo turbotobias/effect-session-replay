@@ -36,6 +36,7 @@ import {
   type TReplayOpened,
 } from '../domain/shape'
 import { ReplayStorage, type TReplayBucket } from '../seams'
+import type { TSourcesAnswer } from '../sources/shape'
 import { story_filter_said, story_matches, type TStoryFilter } from '../story/model'
 import { memory_bucket } from '../testing/bucket'
 import {
@@ -52,6 +53,7 @@ import {
   type TReplayObjects,
 } from './bucket'
 import { count_drawn, keep_drawn, PROBES, sweep_drawn } from './health'
+import { among_said, is_among, oldest_key, sources_in, type TAmong, type TSourcesAsked } from './sources'
 
 export type { TReplayBucket } from '../seams'
 /** The bucket `layerTest` keeps in memory, paged two at a time: a product's tests build on it. */
@@ -128,12 +130,16 @@ export class Replays extends Context.Service<
      * A page of the list, newest first, from where the last page stopped: `size` rows at most —
      * with a filter, only visits whose story says it, read through at most
      * {@link SCAN_MOST} heads a page, so a page may hold fewer with a cursor to go on from.
+     * `among`: only those of a source, on a device, of the last days (`./sources.ts`).
      */
     readonly list: (
       cursor: string | null,
       size?: number,
       filter?: TStoryFilter,
+      among?: TAmong,
     ) => Effect.Effect<TReplayList, ErrorReplays>
+    /** Where the visits kept come from, and how they went (`../sources`): heads only, and at most `SOURCES_MOST`. */
+    readonly sources: (asked?: TSourcesAsked) => Effect.Effect<TSourcesAnswer, ErrorReplays>
     /** One replay's row and the numbers of its chunks, in order. */
     readonly open: (name: string) => Effect.Effect<TReplayOpened, ErrorReplays>
     /** One chunk's bytes, gzipped as the tab sent them. */
@@ -205,6 +211,7 @@ const heads_from = Effect.fnUntraced(function* (
   read: number,
   size: number,
   keeps: (row: TReplay) => boolean,
+  oldest: Option.Option<string>,
 ): Effect.fn.Return<TReplayList, ErrorBucket> {
   const page = yield* objects.list({
     prefix: HEADS,
@@ -212,11 +219,13 @@ const heads_from = Effect.fnUntraced(function* (
     include: ['customMetadata'],
     ...from_cursor(at),
   })
-  const rows = [...kept, ...Arr.filter(rows_of(page.objects), keeps)]
-  const next = page.truncated ? Option.fromUndefinedOr(page.cursor) : Option.none()
+  const recent = Arr.filter(page.objects, ({ key }) => Option.match(oldest, { onNone: () => true, onSome: (last) => key <= last }))
+  const rows = [...kept, ...Arr.filter(rows_of(recent), keeps)]
+  // Newest first, so one too old ends the list.
+  const next = page.truncated && recent.length === page.objects.length ? Option.fromUndefinedOr(page.cursor) : Option.none()
   const now_read = read + page.objects.length
   return Option.isSome(next) && rows.length < size && now_read < SCAN_MOST
-    ? yield* heads_from(objects, next, rows, now_read, size, keeps)
+    ? yield* heads_from(objects, next, rows, now_read, size, keeps, oldest)
     : { replays: rows, cursor: Option.getOrNull(next) }
 })
 
@@ -242,13 +251,20 @@ const plain = (objects: TReplayObjects): Omit<Replays['Service'], 'probe' | 'dra
     yield* stored(objects.put(head_key(name), null, { head: said }))
   }),
 
-  list: Effect.fn('replay.store.list')(function* (cursor, size = LIST_PAGE, filter) {
+  list: Effect.fn('replay.store.list')(function* (cursor, size = LIST_PAGE, filter, among = {}) {
     const asked = Option.fromUndefinedOr(filter)
     if (Option.isSome(asked)) yield* Effect.annotateCurrentSpan({ 'replay.filter': story_filter_said(asked.value) })
-    const keeps = (row: TReplay) => Option.match(asked, { onNone: () => true, onSome: (said) => story_matches(row.story, said) })
-    const page = yield* stored(heads_from(objects, Option.fromNullOr(cursor), [], 0, size, keeps))
+    yield* Effect.annotateCurrentSpan(among_said(among))
+    const keeps = (row: TReplay) =>
+      is_among(row, among) && Option.match(asked, { onNone: () => true, onSome: (said) => story_matches(row.story, said) })
+    const oldest = yield* Option.fromUndefinedOr(among.days).pipe(Option.map(oldest_key), Effect.transposeOption)
+    const page = yield* stored(heads_from(objects, Option.fromNullOr(cursor), [], 0, size, keeps, oldest))
     yield* Effect.annotateCurrentSpan({ 'replay.rows': page.replays.length })
     return page
+  }),
+
+  sources: Effect.fn('replay.store.sources')(function* (asked = {}) {
+    return yield* stored(sources_in(objects, (head) => row_of(head.key, head.customMetadata), asked))
   }),
 
   open: Effect.fn('replay.store.open')(function* (name) {

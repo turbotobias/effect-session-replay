@@ -41,6 +41,14 @@ export const edge = Effect.gen(function* () {
 })
 export type TEdge = Effect.Success<typeof edge>
 
+/** An element said busy for as long as an effect runs, however it ends. */
+export const busy_while =
+  (element: Element) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> => {
+    const say = (is: boolean) => Effect.sync(() => element.setAttribute('aria-busy', String(is)))
+    return Effect.andThen(say(true), Effect.ensuring(effect, say(false)))
+  }
+
 /** The element an event was heard on, or the nearest around it, that `selector` names. */
 export const heard_on = (event: Event, selector: string): Option.Option<HTMLElement> =>
   Option.flatMap(

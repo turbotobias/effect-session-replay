@@ -14,7 +14,7 @@
  * Under the endpoint (`/api` by default):
  * - `POST /replay/:id/:seq`, `POST /replay/:id/forget`: what a tab sends. Open to anyone, as a
  *   page's own requests are.
- * - `GET /admin/replays`, `GET /admin/replays/:name`, `GET /admin/replays/:name/:seq`,
+ * - `GET /admin/replays`, `GET /admin/replays/sources`, `GET /admin/replays/:name`, `GET /admin/replays/:name/:seq`,
  *   `POST /admin/replays/:name/drawn`, `POST /admin/replays/:name/forget`: what a viewer reads.
  *   Only for a request `watch` lets in; with no `watch`, for nobody.
  *
@@ -38,6 +38,7 @@ import {
   list_endpoint,
   open_endpoint,
   ReplayDoorLive,
+  sources_endpoint,
   watch_chunk_endpoint,
   watch_forget_endpoint,
 } from '../server/ingest'
@@ -136,6 +137,7 @@ export const routes = (options: THandlerOptions) => {
         mounted('POST', `${base}/replay/:id/forget`, forget_endpoint),
         mounted('POST', `${base}/replay/:id/:seq([0-9]+)`, chunk_endpoint),
         mounted('GET', `${base}/admin/replays`, list_endpoint),
+        mounted('GET', `${base}/admin/replays/sources`, sources_endpoint),
         mounted('GET', `${base}/admin/replays/:name`, open_endpoint),
         mounted('GET', `${base}/admin/replays/:name/:seq([0-9]+)`, watch_chunk_endpoint),
         mounted('POST', `${base}/admin/replays/:name/drawn`, drawn_endpoint),
