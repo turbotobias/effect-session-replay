@@ -9,6 +9,9 @@
  *   those it counted.
  *
  * Its own group beside `WatchApi`, so a product that mounts that one has nothing to change.
+ *
+ * With the Schemas it is made of, this is `effect-session-replay/funnel-api`: what a console written
+ * with Effect decodes the answer by, and none of the server.
  */
 import * as Schema from 'effect/Schema'
 import { HttpApi, HttpApiEndpoint, HttpApiGroup } from 'effect/http-api'
@@ -17,6 +20,8 @@ import { ReplayUnavailable, ReplayWatcher } from '../api'
 import { ReplayList } from '../domain/shape'
 import { FunnelAnswer, FunnelDevice, FunnelPeriod, FunnelStepsSaid } from './shape'
 import { FUNNEL_STEPS_MOST } from './steps'
+
+export * from './shape'
 
 const PERIOD = { steps: FunnelStepsSaid, ...FunnelPeriod.fields }
 

@@ -67,7 +67,8 @@ Nothing, to stay as it is. For a funnel:
 
 - With `routes()` or `handler()`: nothing. The viewer has the button.
 - Mounting the routes one by one: `funnel_route` at `GET <watch>/replays/funnel` and `funnel_visits_route` at
-  `GET <watch>/replays/funnel/visits`, before `GET <watch>/replays/:name`, behind the same sign-in.
+  `GET <watch>/replays/funnel/visits`, before `GET <watch>/replays/:name`, behind the same sign-in. A console written with Effect
+  decodes the answer by `FunnelAnswer` from `effect-session-replay/funnel-api`.
 - With visits in its own rows (the marks format): `funnels_of(rows, steps)` over its own query, and `left_at(row, steps, far)` for a drop.
 - Say the steps on the way to its goal, where it says none yet (`say_step`).
 - Say in the view that these are recorded visits, not all visitors.

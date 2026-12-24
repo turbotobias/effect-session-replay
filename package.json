@@ -53,7 +53,8 @@
     "./story": "./src/story/index.ts",
     "./say": "./src/say/index.ts",
     "./health": "./src/health/index.ts",
-    "./funnel": "./src/funnel/index.ts"
+    "./funnel": "./src/funnel/index.ts",
+    "./funnel-api": "./src/funnel/wire.ts"
   },
   "scripts": {
     "check": "node scripts/together.mjs \"node scripts/effect-check.mjs\" \"tsrs --noEmit -p tsconfig.worker.json\" \"tsrs --noEmit -p tsconfig.product.json\" \"pnpm lint\" \"node scripts/effect-lint.mjs\"",

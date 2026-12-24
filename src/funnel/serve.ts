@@ -25,7 +25,6 @@ import { funnels_of, left_at } from './count'
 import type { FunnelPeriod } from './shape'
 import { ReplayFunnelApi } from './wire'
 
-export * from './shape'
 export * from './wire'
 
 /** How many heads one request reads at most: the newest. */

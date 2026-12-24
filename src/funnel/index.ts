@@ -3,8 +3,8 @@
  * there. A step is one the product says (`effect-session-replay/say`) or a page opened.
  *
  * Plain, no Schema and no DOM: a product's Worker counts its own rows with it, and its console draws
- * what came of it. The Schemas and a period's funnel over the core's store are the server's
- * (`effect-session-replay/server`).
+ * what came of it. The Schemas are `effect-session-replay/funnel-api`'s, and a period's funnel over the
+ * core's store is the server's (`effect-session-replay/server`).
  */
 export * from './count'
 export * from './steps'
