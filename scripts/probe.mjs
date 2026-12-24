@@ -244,15 +244,16 @@ const probe_one = async (product) => {
     await page.goto(`${probe.origin}${visit_path}`, { waitUntil: 'load', timeout: 30_000 })
     await wait(1_500)
     for (const [x, y] of [[60, 120], [180, 260], [240, 420], [120, 360]]) await page.mouse.move(x, y, { steps: 4 })
-    // Clicks a person might make on nothing in particular: a heading or a paragraph, never a link or a control.
+    // Clicks a person might make on nothing in particular: a heading or a paragraph, never a link or a control. A
+    // card with a link in it may open wherever it is pressed (Pace's race cards), so a card's words are tried last.
     const spots = await page.evaluate(() =>
       [...document.querySelectorAll('h1, h2, p')].flatMap((element) => {
         if (element.closest('a, button, label, input, select, textarea, summary, [role="button"], [onclick]') !== null) return []
         const box = element.getBoundingClientRect()
         if (box.width <= 20 || box.height <= 8 || box.top < 0 || box.bottom > innerHeight) return []
         const spot = { x: box.left + Math.min(10, box.width / 2), y: box.top + box.height / 2 }
-        return element.contains(document.elementFromPoint(spot.x, spot.y)) ? [spot] : []
-      }),
+        return element.contains(document.elementFromPoint(spot.x, spot.y)) ? [{ ...spot, card: element.closest('article, li')?.querySelector('a[href]') != null }] : []
+      }).toSorted((one, other) => Number(one.card) - Number(other.card)),
     )
     // Three on the same spot within a second: the story's rage (v0.4.0), on something that does nothing. A page that
     // changed as it was tapped answered, and is no rage (v0.8.3), so the next spot is tried, further than a burst away.

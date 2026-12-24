@@ -66,7 +66,7 @@
       "checkout": "~/code/setyang",
       "branch": "main",
       "package": ".",
-      "test": "pnpm check && pnpm exec vp test --run --testTimeout=30000 test/effect-session-replay.test.ts test/platform-ops.test.ts test/visit-sources.test.ts test/visit-funnel.test.ts",
+      "test": "pnpm check && pnpm exec vp test --run --testTimeout=30000 test/effect-session-replay.test.ts test/platform-ops.test.ts test/visit-sources.test.ts test/visit-funnel.test.ts test/app-replays.test.ts",
       "probe": {
         "origin": "https://setyang.com",
         "format": "marks",

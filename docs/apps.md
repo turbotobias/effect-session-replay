@@ -21,12 +21,13 @@ Text(customer.name) // said nothing of: a grey bar
 
 **Before you ship it.** Apple's Guideline 2.5.14 asks for explicit consent, and a clear visual or audible sign, while a user's activity is
 recorded. Whether a replay of grey bars counts as that is Apple's to say. Ask first, start only on a yes, and say in your privacy policy
-and in App Privacy what is recorded.
+and in App Privacy what is recorded. `ReplayRecorder.isRecording` is what the sign should show, not the setting: a yes may only
+count from the next start.
 
 ## Steps
 
 1. Xcode → Add Package Dependencies → this repository, at an exact version; or in `Package.swift`,
-   `.package(url: "https://github.com/turbotobias/effect-session-replay", exact: "0.14.0")`.
+   `.package(url: "https://github.com/turbotobias/effect-session-replay", exact: "0.14.1")`.
 2. `ReplayRecorder.start(…)` as the app starts, before its first view is made: marks are only put in views made after it.
    `allowed` is asked before every look and every chunk. False, and what was not sent is dropped.
 3. `endpoint` is where the server mounts the core's `handler`, `routes` or `middleware`: chunks go to `<endpoint>/replay/:id/:seq`.
@@ -38,6 +39,7 @@ and in App Privacy what is recorded.
 6. `screen`, `step`, `request` (told by the app's own client; kept when it failed or took 3 s) and `problem`, from any thread.
 7. An opt-out calls `ReplayRecorder.stop(forgotten: true)`: the visit so far is deleted from the server too. With no line to the
    server it is asked again, for over an hour while the app runs; after that the visit goes when the server's own days are over.
+   A yes is its giver's alone: call it when they sign out too, or the next person on a shared phone is recorded unasked.
 8. `tags` holds no id that follows a person across visits. The recorder makes none: a visit's id lives in memory and is gone with it.
 
 Proved with `node scripts/app-trial.mjs --sim <udid>`, measured with `--measure`; `--serve` plays any app's visits on this Mac.
