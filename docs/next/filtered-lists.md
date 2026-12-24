@@ -4,7 +4,8 @@
 
 **A filtered list of visits asks the bucket far less often.** A page the filter left one row short went on a visit at a time, up to
 951 listings one after another for one page of 50. It now asks for twice as many each time the filter leaves something out: five
-listings at the most through 1,000 visits, and one more where a listing held more than the page had room for.
+listings go through 1,000 visits, where the bucket gives what it is asked for, and one more where a listing held more than the page had
+room for.
 
 | A page of 50, by how many visits the filter keeps | Listings before | now |
 | --- | --- | --- |
