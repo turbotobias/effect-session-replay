@@ -371,6 +371,8 @@ export const start_heat_layer = /* @__PURE__ */ Effect.fn('replay.heat.layer')(f
     box.replaceChildren()
     now.frame = Option.fromUndefinedOr(options.beneath?.(box, window))
     Option.map(now.frame, (frame) => {
+      // Its window is the visitors' own, whatever the console's own rules say of a frame (`iframe { max-width: 100% }`).
+      Object.assign(frame.style, { maxWidth: 'none', maxHeight: 'none' })
       sheet.setAttribute('aria-busy', String(frame.hasAttribute('src')))
       // On the frame itself: it goes with it.
       frame.onload = () => {

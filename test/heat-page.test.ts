@@ -52,7 +52,7 @@ ${Arr.join(Arr.makeBy(12, (at) => `<p>Paragraph ${at}: the race of many hills st
 </script>
 ${record ? '<script src="/page.js"></script><script>heat_way.record()</script>' : ''}
 </body></html>`
-const CONSOLE = '<!doctype html><html lang="en"><meta charset="utf-8"><title>Console</title><style>html,body{margin:0;height:100%}</style><body><script src="/page.js"></script></body></html>'
+const CONSOLE = '<!doctype html><html lang="en"><meta charset="utf-8"><title>Console</title><style>html,body{margin:0;height:100%}iframe,canvas{max-width:100%}</style><body><script src="/page.js"></script></body></html>'
 
 /** The shop and its console, on a server, and a browser to open them in. */
 class Site extends Context.Service<Site, { readonly origin: string; readonly browser: Browser }>()('test/heat/Site') {
@@ -218,6 +218,10 @@ describe('a heatmap end to end', () => {
             yield* shot(today, 'today-vain')
             yield* strong(today, [50, 524], [255, 255])
             yield* strong(today, [46, 24], NONE)
+            // In a console narrower than the visitors' window the page is drawn smaller, never laid out narrower.
+            yield* ask(() => today.setViewportSize({ width: 300, height: 800 }))
+            yield* Effect.sleep(100)
+            assert.strictEqual(yield* ask(() => today.evaluate(() => document.querySelector('iframe')?.offsetWidth)), 390)
             yield* ask(() => today.evaluate(() => void Reflect.get(globalThis, 'heat_map').destroy()))
             const left = yield* ask(() => today.evaluate(() => document.querySelectorAll('[role=region], iframe, canvas').length))
             assert.strictEqual(left, 0)
