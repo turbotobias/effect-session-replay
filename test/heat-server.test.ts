@@ -233,12 +233,15 @@ it.effect('a visit forgotten since it was listed has no parts, and one with a lo
     const replays = yield* Replays
     const name = replay_name(NOW - 2 * DAY, id_of(2))
     const did: ReadonlyArray<TDid> = Arr.map(visit(2), (one) => (one.did === 'open' ? { ...one, path: long } : one))
-    yield* replays.put({ name, seq: 0, body: yield* zipped(as_dom(did)), head: head(2, 'rrweb', [long.slice(0, PATH_KEPT)], 1000) })
+    const body = yield* zipped(as_dom(did))
+    yield* replays.put({ name, seq: 0, body, head: head(2, 'rrweb', [long.slice(0, PATH_KEPT)], 1000) })
     const heat = yield* HeatVisits
     const read = (id: string) => heat.read({ id, bytes: 1, chunks: 1, cursor: '' })
-    assert.deepStrictEqual(Arr.map(yield* read(name), (part) => part.path), [long.slice(0, PATH_KEPT)])
+    const parts = yield* read(name)
+    assert.deepStrictEqual(Arr.map(parts, (part) => part.path), [long.slice(0, PATH_KEPT)])
     yield* replays.forget(name)
-    assert.deepStrictEqual(yield* read(name), [])
+    const after = yield* read(name)
+    assert.deepStrictEqual(after, [])
   }).pipe(Effect.provide(HeatVisits.of_replays.pipe(Layer.provideMerge(Replays.layerFrom(memory_bucket()))))),
 )
 

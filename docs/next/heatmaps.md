@@ -120,7 +120,7 @@ What a visitor's page downloads (`scripts/cost.mjs --payload`), kB gzipped:
 | `record()`, once recorded | 16.6 | 16.7 |
 | The log's recorder, once recorded | 15.8 | 15.9 |
 | Marks, and every page's first load | 1.2 · 10.9 | 1.2 · 10.9 |
-| `viewer()`, an owner's page | 43.2 | 50.8 |
+| `viewer()`, an owner's page | 43.2 | 50.9 |
 
 No recorder is slower (`scripts/formats.mjs --base`, `scripts/stress.mjs --base`), ms of the main thread, the median of the runs:
 

@@ -468,7 +468,8 @@ describe('a chunk', () => {
       tapped('position: fixed; top: 60px', 60)
       tapped('position: static', 0)
       yield* recording.flush(false)
-      const read = yield* decode_chunk(yield* gunzip(worker.chunks()[0]?.body ?? new Uint8Array(0)))
+      const text = yield* gunzip(worker.chunks()[0]?.body ?? new Uint8Array(0))
+      const read = yield* decode_chunk(text)
       assert.deepStrictEqual(
         Arr.flatMap(read.side, (item) => (item._tag === 'Tap' ? [item.fixed] : [])),
         [false, true, true, true, false],
