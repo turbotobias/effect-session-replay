@@ -102,7 +102,7 @@ describe('where visits come from, in the viewer', () => {
       assert.strictEqual(find('thead').textContent, 'SourceVisitsReached the goalReached a stepStayedWent deepMet a problemTapped in vain')
       const said = find('.sources').textContent
       assert.include(said, 'Recorded visits, not all visitors')
-      assert.include(said, 'Counted from all 5 visits recorded in this time. 1 from robots left out.')
+      assert.include(said, 'Counted from all 5 visits recorded in this time, on every device. 1 from robots left out.')
       assert.strictEqual(find('.sources').getAttribute('aria-busy'), 'false')
       assert.strictEqual(find('.views button').getAttribute('aria-pressed'), 'true')
     }),
@@ -159,7 +159,7 @@ describe('where visits come from, in the viewer', () => {
       const none = yield* shown({ fetch: routes({}, () => Response.json({ ...sources_of([]), covers: { read: 0, whole: true, since: null } })).fetch })
       assert.strictEqual(none.find('.sources .empty').textContent, 'No recorded visits in this time.')
       const newest = yield* shown({ fetch: routes({}, () => Response.json(answer([], { covers: { read: 5_000, whole: false, since: T }, rest: { sources: 3, visits: 4 } }))).fetch })
-      assert.include(newest.find('.sources').textContent, 'Counted from the newest 5000 visits recorded in this time: there are more.')
+      assert.include(newest.find('.sources').textContent, 'Counted from the newest 5000 visits recorded in this time, on every device: there are more.')
       assert.include(newest.find('tbody').textContent, '3 other sources4')
       const refused = yield* shown({ fetch: routes({}, () => new Response('no', { status: 403 })).fetch })
       assert.include(refused.find('.sources .empty').textContent, 'Not signed in')

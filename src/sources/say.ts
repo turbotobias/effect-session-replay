@@ -68,8 +68,8 @@ export const SOURCE_WORDS_EN: TSourceWords = {
   visits: 'Visits',
   all: 'All visits',
   rest: '{n} other sources',
-  whole: 'Counted from all {n} visits recorded in this time.',
-  newest: 'Counted from the newest {n} visits recorded in this time: there are more.',
+  whole: 'Counted from all {n} visits recorded in this time, on every device.',
+  newest: 'Counted from the newest {n} visits recorded in this time, on every device: there are more.',
   robots: '{n} from robots left out.',
   none: 'No recorded visits in this time.',
 }
