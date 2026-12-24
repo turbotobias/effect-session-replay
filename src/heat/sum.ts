@@ -198,3 +198,23 @@ export const heat_seen = (depths: ReadonlyArray<number>, y: number): number =>
 /** The lowest line that share of the visits saw: none when there were no visits. */
 export const heat_fold = (depths: ReadonlyArray<number>, share: number): Option.Option<number> =>
   Arr.get(depths, depths.length - Math.max(1, Math.ceil(share * depths.length)))
+
+/** What a scroll map names: the lines this share of the visits got to. */
+export const HEAT_SHARES = [0.75, 0.5, 0.25] as const
+
+/** How far down the page each of those lines is, 0 to 1: what a console says beside the map. */
+export const heat_far = (sum: THeatSum): ReadonlyArray<{ readonly share: number; readonly down: number }> =>
+  Arr.flatMap(Option.toArray(heat_window(sum)), (window) => {
+    const page = Option.getOrElse(window.page, () => window.height)
+    const depths = heat_depths(sum, { ...window, page })
+    return Arr.flatMap(HEAT_SHARES, (share) =>
+      heat_fold(depths, share).pipe(
+        Option.map((y) => ({ share, down: y / page })),
+        Option.toArray,
+      ),
+    )
+  })
+
+/** The kind of device most visits had: what a console shows first. */
+export const heat_device_most = (heat: THeat): THeatDevice =>
+  Arr.reduce(HEAT_DEVICES, 'phone', (most: THeatDevice, one) => (heat[one].reach.length > heat[most].reach.length ? one : most))

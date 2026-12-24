@@ -54,6 +54,7 @@
     "./say": "./src/say/index.ts",
     "./health": "./src/health/index.ts",
     "./heat": "./src/heat/index.ts",
+    "./heat-api": "./src/heat/api.ts",
     "./server-heat": "./src/heat/server.ts"
   },
   "scripts": {

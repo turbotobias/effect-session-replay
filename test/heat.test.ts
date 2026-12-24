@@ -1,15 +1,22 @@
 /** The heatmap's sums: made-up visits whose answer is known, in all three formats, at two page heights. */
 import { describe, expect, it } from '@effect/vitest'
 import * as Arr from 'effect/Array'
+import * as Effect from 'effect/Effect'
+import * as Num from 'effect/Number'
 import * as Option from 'effect/Option'
+import * as Record from 'effect/Record'
+import * as Ref from 'effect/Ref'
 
 import type { TSide } from '../src/domain/log'
 import {
+  HEAT_ANSWERS,
   HEAT_NONE,
   TAPS_MOST,
   heat_counts,
   heat_depths,
   heat_device,
+  heat_device_most,
+  heat_far,
   heat_fold,
   heat_named,
   heat_of,
@@ -18,6 +25,7 @@ import {
   heat_of_marks,
   heat_path,
   heat_place,
+  heat_read,
   heat_seen,
   heat_shown_at,
   heat_sum,
@@ -25,6 +33,7 @@ import {
   type THeatPart,
   type THeatTap,
 } from '../src/heat'
+import type { THeatAnswer } from '../src/heat/api'
 import { heat_parts } from '../src/heat/follow'
 import { heat_grid, type THeatGrid } from '../src/heat/grid'
 import { heat_snapped } from '../src/heat/page'
@@ -168,6 +177,46 @@ describe('what a sum says', () => {
     expect(Arr.map([390, 599, 600, 1023, 1024], heat_device)).toEqual(['phone', 'phone', 'tablet', 'tablet', 'desktop'])
     expect(Arr.map(['https://a.test/x?y=1#z', 'https://a.test', '/x#top', '/x/'], heat_path)).toEqual(['/x', '/', '/x', '/x/'])
   })
+})
+
+describe('a map read whole', () => {
+  const heat = (did: ReadonlyArray<TDid>) => heat_of(heat_of_marks(as_marks(did)), '/pricing')
+  const ANSWERS: Readonly<Record<string, THeatAnswer>> = {
+    first: { heat: heat(PHONE), visits: 1, unread: 1, cursor: 'second' },
+    second: { heat: heat(LATER), visits: 1, unread: 0, cursor: 'third' },
+    third: { heat: heat(DESK), visits: 1, unread: 0, cursor: null },
+  }
+  const ask = (cursor: string | null) => Effect.fromOption(Record.get(ANSWERS, cursor ?? 'first'))
+
+  it.effect('adds each answer to the last, and says so as it lands', () =>
+    Effect.gen(function* () {
+      const heard = yield* Ref.make<ReadonlyArray<string>>([])
+      const read = yield* heat_read(ask, (now) => Ref.update(heard, Arr.append(`${now.visits}${now.more ? '…' : ''}`)))
+      const said = yield* Ref.get(heard)
+      expect(said).toEqual(['1…', '2…', '3'])
+      expect(read.unread).toBe(1)
+      expect(heat_counts(read.heat.phone)).toMatchObject({ visits: 2, taps: 7 })
+      expect(heat_device_most(read.heat)).toBe('phone')
+      // Drawn on the page 3,000 high: one got 1,800 down it, and the other 3,300 down a longer one, so past its end.
+      expect(Arr.map(heat_far(read.heat.phone), ({ share, down }) => [share, Num.round(down, 2)])).toEqual([
+        [0.75, 0.6],
+        [0.5, 1],
+        [0.25, 1],
+      ])
+    }),
+  )
+
+  it.effect('stops at the most one map asks for, and ends as an answer does not come', () =>
+    Effect.gen(function* () {
+      const asked = yield* Ref.make(0)
+      const again = asked.pipe(Ref.update(Num.increment), Effect.as({ heat: HEAT_NONE, visits: 1, unread: 0, cursor: 'on' }))
+      const read = yield* heat_read(() => again, () => Effect.void)
+      const times = yield* Ref.get(asked)
+      expect([times, read.visits, read.more]).toEqual([HEAT_ANSWERS, HEAT_ANSWERS, false])
+      const failed = yield* Effect.flip(heat_read(() => Effect.fail('gone'), () => Effect.void))
+      expect(failed).toBe('gone')
+    }),
+  )
 })
 
 describe('what each format holds of its own', () => {

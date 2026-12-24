@@ -11,28 +11,25 @@ import * as Arr from 'effect/Array'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
-import * as Predicate from 'effect/Predicate'
 import * as Ref from 'effect/Ref'
 import * as Result from 'effect/Result'
-import type * as Scope from 'effect/Scope'
 
 import {
   HEAT_DEVICES,
   HEAT_KINDS,
-  HEAT_NONE,
+  HEAT_UNREAD,
   heat_counts,
-  heat_depths,
   heat_device,
-  heat_fold,
+  heat_device_most,
+  heat_far,
   heat_named,
+  heat_read,
   heat_shown_at,
-  heat_sum,
-  heat_window,
   start_heat_layer,
-  type THeat,
   type THeatDevice,
   type THeatKind,
   type THeatLayer,
+  type THeatRead,
   type THeatSpot,
 } from '../heat'
 import { censor_rules, censorer, dom_player } from '../player-dom'
@@ -43,8 +40,6 @@ import { blank, el } from './parts'
 const DAY_MS = 86_400_000
 /** The periods to choose from, in days: a visit is kept thirty. */
 const DAYS = [1, 7, 30] as const
-/** The answers one map asks for, at most: some forty visits each. */
-const ANSWERS_MOST = 25
 
 const DEVICES: Readonly<Record<THeatDevice, string>> = { phone: 'Phone', tablet: 'Tablet', desktop: 'Desktop' }
 const KINDS: Readonly<Record<THeatKind, string>> = { taps: 'Taps', scroll: 'Scroll', vain: 'In vain' }
@@ -52,9 +47,6 @@ const KINDS: Readonly<Record<THeatKind, string>> = { taps: 'Taps', scroll: 'Scro
 const counted = (count: number, one: string): string => `${count} ${one}${count === 1 ? '' : 's'}`
 
 const device_named = (said: string | undefined): Option.Option<THeatDevice> => Arr.findFirst(HEAT_DEVICES, (one) => one === said)
-/** The kind of device most visits had. */
-const device_most = (heat: THeat): THeatDevice =>
-  Arr.reduce(HEAT_DEVICES, 'phone', (most: THeatDevice, one) => (heat[one].reach.length > heat[most].reach.length ? one : most))
 
 /** What is under the pointer, in words. */
 const spot_said = ({ kind, taps, rage, dead, name, seen }: THeatSpot): string => {
@@ -80,7 +72,7 @@ export const heating = Effect.fnUntraced(function* (ask: TAsk, listening: TEdge[
   /** `picked`: by hand, and kept from then on; until then, the kind of device most of a page's visits had. */
   const chosen = yield* Ref.make<{ readonly device: THeatDevice; readonly picked: boolean; readonly kind: THeatKind }>({ device: 'phone', picked: false, kind: 'taps' })
   /** What the map is of so far, and whether there is more to come. */
-  const read = yield* Ref.make<{ readonly heat: THeat; readonly unread: number; readonly more: boolean }>({ heat: HEAT_NONE, unread: 0, more: false })
+  const read = yield* Ref.make<THeatRead>({ ...HEAT_UNREAD, more: false })
   const layer = yield* Ref.make(Option.none<THeatLayer>())
   /** Where a page's sum is asked for, and where the page under it is drawn: another one ends what was there. */
   const summing = yield* place
@@ -103,19 +95,9 @@ export const heating = Effect.fnUntraced(function* (ask: TAsk, listening: TEdge[
     element.setAttribute('aria-busy', String(more))
     const map = yield* Ref.get(layer)
     Option.map(map, (one) => one.draw(sum, kind))
-    const depths = Option.map(heat_window(sum), (window) => {
-      const page = Option.getOrElse(window.page, () => window.height)
-      return { page, depths: heat_depths(sum, { ...window, page }) }
-    })
-    const far = Arr.flatMap(kind === 'scroll' ? [0.75, 0.5, 0.25] : [], (share) =>
-      depths.pipe(
-        Option.flatMap(({ page, depths: got }) => Option.map(heat_fold(got, share), (y) => ({ share, down: Math.round((y / page) * 100) }))),
-        Option.toArray,
-      ),
-    )
     named.replaceChildren(
-      ...Arr.map(far, ({ share, down }) =>
-        el('div', { class: 'moment' }, el('span', { class: 'at' }, `${share * 100}%`), el('span', { class: 'what' }, `got ${down}% of the way down`)),
+      ...Arr.map(kind === 'scroll' ? heat_far(sum) : [], ({ share, down }) =>
+        el('div', { class: 'moment' }, el('span', { class: 'at' }, `${share * 100}%`), el('span', { class: 'what' }, `got ${Math.round(down * 100)}% of the way down`)),
       ),
       ...Arr.map(kind === 'scroll' ? [] : heat_named(sum, kind), (one) =>
         el(
@@ -178,27 +160,21 @@ export const heating = Effect.fnUntraced(function* (ask: TAsk, listening: TEdge[
   const summed = Effect.fn('replay.viewer.heat')(function* (path: string) {
     const until = yield* Clock.currentTimeMillis
     const since = until - Number(days.value) * DAY_MS
-    yield* Ref.set(read, { heat: HEAT_NONE, unread: 0, more: true })
+    yield* Ref.set(read, HEAT_UNREAD)
     yield* shown
-    const on = Effect.fnUntraced(function* (cursor: string | null, asked: number): Effect.fn.Return<void, never, Scope.Scope> {
-      const got = yield* Effect.result(ask.heat(path, since, until, cursor))
-      if (Result.isFailure(got)) {
-        yield* Ref.update(read, (was) => ({ ...was, more: false }))
-        yield* shown
-        covers.textContent = 'The heatmap could not be read.'
-        return
-      }
-      const { heat, unread, cursor: next } = got.success
-      const more = Predicate.isNotNull(next) && asked < ANSWERS_MOST
-      yield* Ref.update(read, (was) => ({ heat: heat_sum([was.heat, heat]), unread: was.unread + unread, more }))
-      if (asked === 1) {
-        yield* Ref.update(chosen, (was) => (was.picked ? was : { ...was, device: device_most(heat) }))
+    const told = Effect.fnUntraced(function* (now: THeatRead) {
+      const first = (yield* Ref.getAndSet(read, now)) === HEAT_UNREAD
+      if (first) {
+        yield* Ref.update(chosen, (was) => (was.picked ? was : { ...was, device: heat_device_most(now.heat) }))
         yield* Effect.forkScoped(drawn(path))
       }
       yield* shown
-      if (more) yield* on(next, asked + 1)
     })
-    yield* on(null, 1)
+    const got = yield* Effect.result(heat_read((cursor) => ask.heat(path, since, until, cursor), told))
+    if (Result.isSuccess(got)) return
+    yield* Ref.update(read, (was) => ({ ...was, more: false }))
+    yield* shown
+    covers.textContent = 'The heatmap could not be read.'
   })
 
   /** The chosen page's map, from nothing. */

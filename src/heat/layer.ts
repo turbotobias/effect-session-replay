@@ -30,7 +30,7 @@ import * as Scope from 'effect/Scope'
 import { heat_grid, type THeatGrid } from './grid'
 import { heat_controls, heat_snapped, type THeatControl } from './page'
 import type { THeatSum, THeatTap } from './shape'
-import { SAME_PX, SUM_NONE, heat_depths, heat_fold, heat_seen, heat_window, type THeatOn, type THeatPlace, type THeatWindow } from './sum'
+import { HEAT_SHARES, SAME_PX, SUM_NONE, heat_depths, heat_fold, heat_seen, heat_window, type THeatOn, type THeatPlace, type THeatWindow } from './sum'
 
 /** What a map shows: every tap; how far down they got; or the taps in vain, rage filled and dead a ring. */
 export const HEAT_KINDS = ['taps', 'scroll', 'vain'] as const
@@ -80,8 +80,6 @@ export type THeatLayer = {
 const BLOT_PX = 22
 /** A tap this near the pointer is told of. */
 const NEAR_PX = 24
-/** The lines a scroll map names: what this share of the visits saw. */
-const SHARES = [0.75, 0.5, 0.25] as const
 /** Lines this close are named together. */
 const TOGETHER_PX = 18
 const INK = '#191919'
@@ -188,7 +186,7 @@ export const start_heat_layer = /* @__PURE__ */ Effect.fn('replay.heat.layer')(f
 
   /** What each share of the visits saw, lines that fall together as one. */
   const lines_of = ({ depths }: TReady): ReadonlyArray<{ readonly y: number; readonly shares: ReadonlyArray<number> }> =>
-    Arr.reduce(SHARES, Arr.empty<{ readonly y: number; readonly shares: ReadonlyArray<number> }>(), (lines, share) =>
+    Arr.reduce(HEAT_SHARES, Arr.empty<{ readonly y: number; readonly shares: ReadonlyArray<number> }>(), (lines, share) =>
       Option.match(heat_fold(depths, share), {
         onNone: () => lines,
         onSome: (y) => {
