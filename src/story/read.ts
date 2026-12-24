@@ -51,6 +51,11 @@ const READ: { readonly [K in TStoryKind]: (value: object, at: number) => Option.
       Option.filter((name) => STEP.test(name)),
       Option.map((name) => ({ k: 'step', at, name })),
     ),
+  away: (value, at) =>
+    number_in(value, 'ms').pipe(
+      whole,
+      Option.map((ms) => ({ k: 'away', at, ms })),
+    ),
 }
 
 export const STORY_KINDS: ReadonlyArray<TStoryKind> = /* @__PURE__ */ Record.keys(READ)

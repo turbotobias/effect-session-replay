@@ -200,6 +200,7 @@ const BROWSER_OF: ReadonlyArray<readonly [string, TBrowser]> = [
   ['Mozilla/5.0 (iPhone) CriOS/120', 'Chrome'],
   ['Mozilla/5.0 (iPhone) FxiOS/1', 'Firefox'],
   ['Mozilla/5.0 (X11; CrOS x86_64 14541.0.0)', 'Other'],
+  ['Trial/1.0 (iPhone; CPU iPhone OS 26_5 like Mac OS X) SessionReplayApp/1', 'App'],
   ['curl/8', 'Other'],
   ['', 'Other'],
   ['Mozilla/5.0 (Linux; Android 13; SM-X700) AppleWebKit Safari', 'Other'],

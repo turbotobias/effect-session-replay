@@ -33,6 +33,7 @@ export const StoryMark = Schema.Union([
   Schema.Struct({ k: Schema.Literal('dead'), at: At, x: Px, y: Px, tag: Text(20), text: Text(60) }),
   Schema.Struct({ k: Schema.Literal('load'), at: At, path: Text(200), ms: Ms }),
   Schema.Struct({ k: Schema.Literal('step'), at: At, name: StepName }),
+  Schema.Struct({ k: Schema.Literal('away'), at: At, ms: Ms }),
 ])
 
 const Count = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: COUNT_MOST }))

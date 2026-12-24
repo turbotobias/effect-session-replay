@@ -92,6 +92,8 @@ export type TStoryTold = {
   readonly rage: string
   readonly dead: string
   readonly load: string
+  /** An app left and come back to: no problem, and said on the line in these words too. */
+  readonly away: string
 }
 
 /** The core's English for {@link TStoryTold}. */
@@ -104,6 +106,7 @@ export const STORY_TOLD_EN: TStoryTold = {
   rage: 'Three taps or more on one spot within a second, and the page did not change: they expected something to happen.',
   dead: 'They tapped what looks tappable, and for a second nothing changed: no new page, nothing on it, nothing sent.',
   load: 'From opening the page to its first words or picture on the screen took {s}.',
+  away: 'Left the app, back after {s}',
 }
 
 /** The core's English. */
@@ -137,6 +140,9 @@ const fill = (said: string, values: Readonly<Record<string, string>>) =>
 
 /** Seconds, as a mark says them: `1.4 s`, `12 s`. */
 export const seconds_said = (ms: number): string => (ms < 10_000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.round(ms / 1000)} s`)
+
+/** How long somebody was away: seconds, and minutes from the second one. */
+const away_said = (ms: number): string => (ms < 120_000 ? seconds_said(ms) : `${Math.round(ms / 60_000)} min`)
 
 /** What a product calls its steps, by their names. */
 type TStepWords = Readonly<Record<string, string>>
@@ -172,10 +178,12 @@ export const story_said = (
       return fill(words.load, { s: seconds_said(mark.ms) })
     case 'step':
       return fill(words.step, { step: step_said(mark.name, steps) })
+    case 'away':
+      return fill(words.told?.away ?? STORY_TOLD_EN.away, { s: away_said(mark.ms) })
   }
 }
 
-/** What a mark means, said whole (v0.8.3): a player shows it under a problem picked. A step says nothing more. */
+/** What a mark means, said whole (v0.8.3): a player shows it under a problem picked. A step and a time away say nothing more. */
 export const story_told = (mark: TStoryMark, words: TStoryWords = STORY_WORDS_EN): string => {
   const told = { ...STORY_TOLD_EN, ...words.told }
   switch (mark.k) {
@@ -190,6 +198,7 @@ export const story_told = (mark: TStoryMark, words: TStoryWords = STORY_WORDS_EN
     case 'load':
       return fill(told.load, { s: seconds_said(mark.ms) })
     case 'step':
+    case 'away':
       return ''
   }
 }

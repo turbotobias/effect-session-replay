@@ -73,7 +73,8 @@ export const NO_ANSWER = 0
  *   which nothing changed for {@link DEAD_MS}: no change to the page, no new page, no request,
  *   no scroll, no focus moved. `tag` and a few words (`text`) of what was tapped;
  * - `load` — the page loaded, `ms` from the start of its navigation to its load event;
- * - `step` — the product's own step reached (`say_step`): its `name`, never a guest's words.
+ * - `step` — the product's own step reached (`say_step`): its `name`, never a guest's words;
+ * - `away` — a native app was left, and come back to at `at` after `ms` (`swift/`): never counted.
  */
 export type TStoryMark = typeof StoryMark.Type
 export type TStoryKind = TStoryMark['k']
@@ -97,6 +98,7 @@ export const is_problem = (mark: TStoryMark): boolean => {
     case 'load':
       return mark.ms >= SLOW_LOAD_MS
     case 'step':
+    case 'away':
       return false
   }
 }
@@ -180,6 +182,8 @@ export const story_counted = (summary: TStorySummary, mark: TStoryMark): TStoryS
       return summary.steps.includes(mark.name) || summary.steps.length >= STEPS_KEPT
         ? summary
         : { ...summary, steps: [...summary.steps, mark.name], ...when_said(summary, mark.at) }
+    case 'away':
+      return summary
   }
 }
 
