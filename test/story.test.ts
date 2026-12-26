@@ -393,23 +393,20 @@ describe('the collector', () => {
       document.body.innerHTML = '<button>Pay</button>'
       const watching = new Set<MutationObserver>()
       const { observe, disconnect } = MutationObserver.prototype
-      const spies = [
-        vi.spyOn(MutationObserver.prototype, 'observe').mockImplementation(function (this: MutationObserver, ...how) {
-          watching.add(this)
-          observe.apply(this, how)
-        }),
-        vi.spyOn(MutationObserver.prototype, 'disconnect').mockImplementation(function (this: MutationObserver) {
-          watching.delete(this)
-          disconnect.apply(this)
-        }),
-      ]
+      vi.spyOn(MutationObserver.prototype, 'observe').mockImplementation(function (this: MutationObserver, ...how) {
+        watching.add(this)
+        observe.apply(this, how)
+      })
+      vi.spyOn(MutationObserver.prototype, 'disconnect').mockImplementation(function (this: MutationObserver) {
+        watching.delete(this)
+        disconnect.apply(this)
+      })
       const { stop } = yield* collecting(fine)
       tap(document.querySelector('button') ?? assert.fail('no button'), 100, 100)
       assert.strictEqual(watching.size, 2, 'the burst, and the tap')
       yield* stop
       assert.strictEqual(watching.size, 0)
-      Arr.forEach(spies, (spy) => spy.mockRestore())
-    }),
+    }).pipe(Effect.ensuring(Effect.sync(() => vi.restoreAllMocks()))),
   )
 
   it('reads a tapped control’s words apart, as they read, and no further than its first ones', () => {
