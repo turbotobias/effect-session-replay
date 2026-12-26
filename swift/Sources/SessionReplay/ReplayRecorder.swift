@@ -60,12 +60,21 @@
   ///
   /// Nothing runs until `start`: no observer, no timer, no view of its own, no request.
   public enum ReplayRecorder {
-    @MainActor private static var watch: Watch?
-    /// The visit that was stopped last, while the app runs: it can still be forgotten.
-    @MainActor private static var before: Reel?
+    private enum Life {
+      case off
+      case recording(Watch)
+      /// The visit that was stopped last, while the app runs: it can still be forgotten.
+      case stopped(Reel)
+    }
+
+    @MainActor private static var life = Life.off
     /// The line to the reel, for what is said from any thread. None, and what is said is dropped where it is said.
     private static let line = OSAllocatedUnfairLock<AsyncStream<News>.Continuation?>(initialState: nil)
     private static let log = Logger(subsystem: "effect-session-replay", category: "recorder")
+
+    @MainActor private static var watch: Watch? {
+      if case .recording(let watch) = life { watch } else { nil }
+    }
 
     @MainActor public static var isRecording: Bool { watch != nil }
 
@@ -75,8 +84,7 @@
       guard watch == nil, options.allowed() else { return }
       ReplayMarks.wanted = true
       let made = Watch(options)
-      watch = made
-      before = nil
+      life = .recording(made)
       line.withLock { $0 = made.news }
       made.begin()
     }
@@ -87,13 +95,13 @@
     @MainActor public static func stop(forgotten: Bool = false) {
       line.withLock { $0 = nil }
       ReplayMarks.wanted = false
-      if let watch {
-        before = watch.reel
+      switch life {
+      case .recording(let watch):
+        life = .stopped(watch.reel)
         watch.end(forgotten: forgotten)
-      } else if forgotten, let before {
-        Task { await before.take(.stop(forgotten: true)) }
+      case .stopped(let reel) where forgotten: Task { await reel.take(.stop(forgotten: true)) }
+      case .stopped, .off: break
       }
-      watch = nil
     }
 
     /// A screen opened: its name as a path (`/jobs/12`), any part of it that looks like a key cut.
