@@ -613,7 +613,7 @@ const recorder = (more: TDomOptions = {}, answer: () => number = () => 204, bloc
     sent.push({ url, init })
     return Promise.resolve(new Response(null, { status: answer() }))
   }
-  return { sent, start: start_dom_recording({ person: () => true, fetch, now: () => 2_000, ...more }).pipe(Effect.provide(seams)) }
+  return { sent, start: start_dom_recording({ person: () => true, fetch, ...more }).pipe(Effect.provide(seams)) }
 }
 
 /** Until `count` sends: a gzip is off the test's clock. */

@@ -46,6 +46,7 @@
  * are one replay — and starts again after half an hour away, or where the
  * tab kept a visit recorded in another format.
  *
+ * @see ./sends.machine.ts — when a chunk goes, and when recording ends
  * @see ../domain/log.ts — a chunk's shape
  * @see ../domain/shape.ts — the head
  * @see ../server/ingest.ts — where the chunks go
@@ -54,6 +55,7 @@ import { MessageLog } from '@effect/ui'
 import * as Arr from 'effect/Array'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
+import * as Fiber from 'effect/Fiber'
 import * as Option from 'effect/Option'
 import * as Predicate from 'effect/Predicate'
 import * as Result from 'effect/Result'
@@ -77,6 +79,7 @@ import {
   type TBrowserSaid,
 } from '../domain/shape'
 import { choice_cookie, choice_in } from '../gate'
+import { start } from '../host'
 import {
   browser_tab,
   every,
@@ -108,6 +111,7 @@ import { collecting_story } from '../story/collect'
 import { STORY_NONE, story_counted, type TStoryMark } from '../story/mark'
 import { canvases } from './canvases'
 import { framing } from './frames'
+import { Sends } from './sends.written'
 
 /** How often what the tab has gathered is sent. */
 export const FLUSH_MS = 10_000
@@ -117,9 +121,6 @@ const CANVAS_FLUSH_MS = 2_500
 
 /** Frames and samples gathered and not sent past which the tab gives up recording. */
 export const MAX_PENDING = 20_000
-
-/** Failed sends in a row past which the tab gives up recording. */
-const MAX_FAILURES = 3
 
 /** A body the browser will still send while the page is going away. */
 const KEEPALIVE_BYTES = 60 * 1024
@@ -267,7 +268,7 @@ const answered = Effect.fnUntraced(function* (
     return yield* ErrorReplaySend.make({ reason: `status ${status}`, visit: id, seq })
 })
 
-/** Send one chunk, the visit's next. */
+/** Send one chunk, under the number `visit` has. */
 const send = Effect.fn('replay.log.send')(function* (base: string, visit: TVisit, body: ArrayBuffer, leaving: boolean) {
   const { id, seq } = visit
   yield* Effect.annotateCurrentSpan({ 'replay.seq': seq, 'replay.bytes': body.byteLength })
@@ -367,15 +368,10 @@ export const start_recording = Effect.fn('replay.log.start')(function* (options:
     visit: begun,
     frames: Arr.empty<MessageLog.WireEntry>(),
     side: Arr.empty<TSide>(),
-    failures: 0,
-    sending: false,
-    /** Nothing more is gathered: the page is going, or recording gave up. */
-    done: false,
-    /** Nothing more is sent, what was gathered included: the owner's tab, or sending gave up. */
-    dropped: false,
-    forget_after: false,
-    /** The page is going, and what it gathered last waits for the send in flight. */
-    last_waits: false,
+    /** The number of the chunk last sent: one that did not land goes again under it. */
+    number: begun.seq,
+    /** That chunk landed, or not: for who waits for it. */
+    ended: Effect.void,
     /** The page last named beside the log. */
     path: Option.none<string>(),
     /** The entries the runtime gave, not yet encoded: they are, in the browser's moments to spare. */
@@ -390,7 +386,7 @@ export const start_recording = Effect.fn('replay.log.start')(function* (options:
   const clear = Option.liftThrowable(() => win.sessionStorage.removeItem(key))
 
   // As the Scope closes, last: what is gathered is sent (its listeners and its waits are gone by then).
-  yield* Effect.addFinalizer(() => Effect.sync(finish))
+  yield* Effect.addFinalizer(() => Effect.sync(left))
   const { run, during, later } = yield* from_page<HttpClient.HttpClient>()
 
   // What failed to encode, by component and field, once each: said with the next chunk.
@@ -401,14 +397,14 @@ export const start_recording = Effect.fn('replay.log.start')(function* (options:
   /** Encode while the turn lasts, one entry at least; what is left waits for the next moment. */
   const encode_while = (left: () => number) => {
     state.asked_idle = false
-    const waiting = state.dropped ? [] : state.waiting
+    const { waiting } = state
     // The first entry whose turn is up: each before it is encoded as it is passed.
     const stopped = Arr.findFirstIndex(waiting, (entry, at) => {
       if (at > 0 && left() <= 1) return true
       encode_one(entry)
       return false
     })
-    state.waiting = state.dropped ? [] : waiting.slice(Option.getOrElse(stopped, () => waiting.length))
+    state.waiting = waiting.slice(Option.getOrElse(stopped, () => waiting.length))
     if (state.waiting.length > 0) encode_later()
     // What was mounted and drawn by now: a canvas come, or gone.
     else filmed.look()
@@ -425,18 +421,23 @@ export const start_recording = Effect.fn('replay.log.start')(function* (options:
   const encode_all = () => {
     const all = state.waiting
     state.waiting = []
-    if (!state.dropped) Arr.forEach(all, encode_one)
+    Arr.forEach(all, encode_one)
   }
 
+  /** Does the tab still gather: is its page here, and its visit one to send? */
+  const gathers = () => sends.state._tag === 'Open' || sends.state._tag === 'Sending'
+  /** Is there anything gathered to send? */
+  const gathered = () => state.frames.length + state.side.length > 0
+
   const sample = (item: TSide) => {
-    if (!state.done && !is_private(tab.path())) state.side.push(item)
+    if (gathers() && !is_private(tab.path())) state.side.push(item)
   }
 
   /** The page's canvases, those the product asked for. */
   const filmed = canvases({
     select: options.canvas ?? '',
     tab,
-    private: () => state.done || is_private(tab.path()),
+    private: () => !gathers() || is_private(tab.path()),
     unnamed: selectors([mask.personal, mask.blocked]),
     later,
     load: (then) =>
@@ -453,7 +454,7 @@ export const start_recording = Effect.fn('replay.log.start')(function* (options:
       state.canvas_soon = true
       later(CANVAS_FLUSH_MS, () => {
         state.canvas_soon = false
-        during(flush_all(false))
+        flush(false)
       })
     },
   })
@@ -472,44 +473,29 @@ export const start_recording = Effect.fn('replay.log.start')(function* (options:
     enabled: true,
     record: (entry) => {
       const here = tab.path()
-      if (state.done || is_private(here)) return
+      if (!gathers() || is_private(here)) return
       at_page(here)
       state.waiting.push(entry)
       encode_later()
     },
   }
 
-  /** Stop for good, and send nothing more: what is gathered is dropped. */
-  const drop = () => {
-    state.dropped = true
-    state.frames = []
-    state.side = []
-    state.waiting = []
-    state.done = true
-  }
-
-  /** Stop for good as the Scope closes: what is gathered goes, on its own. */
-  const finish = () => {
-    if (state.done) return
-    state.done = true
-    encode_all()
-    run(flush(true))
-  }
-
-  const flush = Effect.fn('replay.log.flush')(function* (leaving: boolean) {
-    if (state.sending) {
-      state.last_waits ||= leaving
-      return
-    }
-    if (state.dropped || (state.frames.length === 0 && state.side.length === 0)) return
-    state.sending = true
-    const sent_frames = state.frames
-    const sent_side = state.side
+  /**
+   * What is gathered, sent as one chunk, and the machine told how that ended. Its number is spent as it goes, not as
+   * it lands: the next page of the tab, or this one deleting the visit, must know of a chunk nothing was heard of.
+   */
+  const send_chunk = Effect.fn('replay.log.flush')(function* (leaving: boolean, retry: boolean) {
+    const { frames, side } = state
     state.frames = []
     state.side = []
     next_chunk()
-    const count = sent_frames.length + sent_side.length
-    const { id, seq } = state.visit
+    const count = frames.length + side.length
+    if (!retry) {
+      state.number = state.visit.seq
+      state.visit = { ...state.visit, seq: state.visit.seq + 1 }
+    }
+    const { id } = state.visit
+    const seq = state.number
     state.visit = {
       ...state.visit,
       head: {
@@ -520,8 +506,9 @@ export const start_recording = Effect.fn('replay.log.start')(function* (options:
         height: win.innerHeight,
       },
     }
+    keep()
     const sent = yield* Effect.try({
-      try: () => as_json({ format: LOG_FORMAT, wire: MessageLog.wireVersion, build, frames: sent_frames, side: sent_side }),
+      try: () => as_json({ format: LOG_FORMAT, wire: MessageLog.wireVersion, build, frames, side }),
       catch: (cause) => ErrorReplaySend.make({ reason: 'encode', visit: id, seq, cause }),
     }).pipe(
       Effect.flatMap((text) =>
@@ -530,55 +517,72 @@ export const start_recording = Effect.fn('replay.log.start')(function* (options:
           catch: (cause) => ErrorReplaySend.make({ reason: 'gzip', visit: id, seq, cause }),
         }),
       ),
-      Effect.tap((body) => send(base, state.visit, body, leaving)),
+      Effect.tap((body) => send(base, { ...state.visit, seq }, body, leaving)),
       Effect.result,
     )
-    state.sending = false
-    if (Result.isSuccess(sent)) {
-      state.failures = 0
-      state.visit = {
-        ...state.visit,
-        seq: state.visit.seq + 1,
-        head: { ...state.visit.head, bytes: state.visit.head.bytes + sent.success.byteLength },
-      }
-      if (!state.dropped) keep()
-    } else if (!state.dropped) {
-      // Kept for the next send, unless sending has failed too often or too much is waiting.
-      state.failures += 1
-      state.frames = [...sent_frames, ...state.frames]
-      state.side = [...sent_side, ...state.side]
-      state.visit = { ...state.visit, head: { ...state.visit.head, events: state.visit.head.events - count } }
-      yield* Effect.logWarning('replay: a chunk was not sent', sent.failure)
-      if (state.failures >= MAX_FAILURES || state.frames.length + state.side.length > MAX_PENDING) drop()
-    }
     // A value whose Schema could not encode it is a placeholder in the frame; said, never thrown.
     if (warnings.length > 0) yield* Effect.logDebug('replay: values sent as placeholders', warnings.splice(0))
-    if (state.forget_after) {
-      state.forget_after = false
-      if (state.visit.seq > 0) yield* forget(base, state.visit)
-    }
-    if (state.last_waits) {
-      state.last_waits = false
-      run(flush(true))
-    }
-  })
-
-  const told = (owner: boolean) => {
-    if (state.done) return
-    if (owner && choice_in(doc.cookie, gate.cookie) !== 'on') {
-      // The owner, in a browser not yet marked: marked first, so the Worker keeps nothing more
-      // of it; then what this tab sent of the visit is deleted, once a send in flight has landed.
-      doc.cookie = choice_cookie(gate.cookie, 'off', win.location.protocol === 'https:')
-      drop()
-      clear()
-      if (state.sending) state.forget_after = true
-      else if (state.visit.seq > 0) run(forget(base, state.visit))
+    if (Result.isSuccess(sent)) {
+      state.visit = { ...state.visit, head: { ...state.visit.head, bytes: state.visit.head.bytes + sent.success.byteLength } }
+      sends.send({ _tag: 'Landed', gathered: gathered() })
       return
     }
-    if (!state.visit.head.signed_in) {
-      state.visit = { ...state.visit, head: { ...state.visit.head, signed_in: true } }
-      keep()
-    }
+    // Kept for the next send, unless the machine lets it go: too many failed, or too much waits.
+    state.frames = [...frames, ...state.frames]
+    state.side = [...side, ...state.side]
+    state.visit = { ...state.visit, head: { ...state.visit.head, events: state.visit.head.events - count } }
+    if (sends.state._tag !== 'Forgetting') yield* Effect.logWarning('replay: a chunk was not sent', sent.failure)
+    sends.send({ _tag: 'Failed', too_much: state.frames.length + state.side.length > MAX_PENDING })
+  })
+
+  const drop = () => {
+    state.frames = []
+    state.side = []
+    state.waiting = []
+  }
+
+  const sends = start(Sends, {
+    start: { _tag: 'Open', failures: 0 },
+    tell: (command) => {
+      switch (command._tag) {
+        case 'Send':
+          // On its own, not the Scope's: a page that goes still sends its last.
+          state.ended = send_chunk(command.leaving, command.retry).pipe(run, Fiber.await, Effect.asVoid)
+          return
+        case 'Keep':
+          return keep()
+        case 'Drop':
+          return drop()
+        case 'Disown':
+          // Marked first, so the Worker keeps nothing more of it; what it has is deleted after.
+          doc.cookie = choice_cookie(gate.cookie, 'off', win.location.protocol === 'https:')
+          drop()
+          clear()
+          return
+        case 'Forget':
+          return void run(forget(base, state.visit))
+      }
+    },
+  })
+
+  /** Send what is gathered, what waits encoded first, unless a chunk is on its way. */
+  const flush = (leaving: boolean) => {
+    encode_all()
+    sends.send({ _tag: 'Flush', leaving, gathered: gathered() })
+  }
+
+  /** The page goes for good, its Scope closed: what is gathered goes, on its own. */
+  const left = () => {
+    encode_all()
+    sends.send({ _tag: 'Left', gathered: gathered() })
+  }
+
+  const told = (owner: boolean) => {
+    // The owner, in a browser not yet marked.
+    if (owner && choice_in(doc.cookie, gate.cookie) !== 'on') return void sends.send({ _tag: 'Owner', sent: state.visit.seq > 0 })
+    if (!gathers() || state.visit.head.signed_in) return
+    state.visit = { ...state.visit, head: { ...state.visit.head, signed_in: true } }
+    keep()
   }
 
   /* ── The stream beside the log ─────────────────────────────────────────── */
@@ -629,8 +633,7 @@ export const start_recording = Effect.fn('replay.log.start')(function* (options:
     sample({ _tag: 'Visibility', at: tab.now(), visible })
     if (visible) return
     // Hidden, maybe for good: what is gathered goes now, while the page can still send.
-    encode_all()
-    run(flush(true))
+    flush(true)
   }
 
   /**
@@ -638,7 +641,7 @@ export const start_recording = Effect.fn('replay.log.start')(function* (options:
    * `Story` — on a page that records, while the tab records.
    */
   const story_mark = (mark: TStoryMark, kept: boolean) => {
-    if (state.done || is_private(tab.path())) return
+    if (!gathers() || is_private(tab.path())) return
     state.visit = {
       ...state.visit,
       head: { ...state.visit.head, story: story_counted(state.visit.head.story ?? STORY_NONE, mark) },
@@ -647,10 +650,28 @@ export const start_recording = Effect.fn('replay.log.start')(function* (options:
     if (kept) state.side.push({ _tag: 'Story', at: mark.at, mark })
   }
 
-  const first = tab.path()
-  if (!is_private(first)) at_page(first)
-  sample({ _tag: 'Viewport', at: now, width: win.innerWidth, height: win.innerHeight })
-  at_scroll()
+  /** The page as they came to it: where it is, its window, how far down. */
+  const came = (at: number) => {
+    const here = tab.path()
+    if (!is_private(here)) at_page(here)
+    sample({ _tag: 'Viewport', at, width: win.innerWidth, height: win.innerHeight })
+    at_scroll()
+  }
+  /** Back from the back-forward cache: where another page recorded in the visit meanwhile, it goes on from where that one left it. */
+  const back = (event: PageTransitionEvent) => {
+    if (!event.persisted || !gathers()) return
+    const { id, seq, head } = state.visit
+    const moved_on = kept_in(win, key).pipe(
+      Option.flatMap(decode_visit),
+      Option.filter((kept) => kept.id === id && (kept.seq !== seq || kept.head.opened !== head.opened)),
+    )
+    if (Option.isNone(moved_on)) return
+    state.visit = moved_on.value
+    state.path = Option.none()
+    came(tab.now())
+  }
+
+  came(now)
   if (story.on)
     yield* collecting_story({
       win,
@@ -669,10 +690,16 @@ export const start_recording = Effect.fn('replay.log.start')(function* (options:
     listen(win, 'click', tapped, at_once)
     listen(win, 'resize', sized, at_once)
     listen(doc, 'visibilitychange', shown, at_once)
+    listen(win, 'pageshow', back)
   })
 
-  /** Send what is gathered, what waits encoded first. */
-  const flush_all = (leaving: boolean) => Effect.andThen(Effect.sync(encode_all), flush(leaving))
+  /** The same, until the chunk it started, if it did, has landed or not. */
+  const flush_all = (leaving: boolean) =>
+    Effect.suspend(() => {
+      const before = state.ended
+      flush(leaving)
+      return state.ended === before ? Effect.void : state.ended
+    })
   // The first chunk goes once the page has had a moment.
   yield* every(FLUSH_MS, flush_all(false))
 

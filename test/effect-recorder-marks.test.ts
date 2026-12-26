@@ -67,6 +67,13 @@ const tab_of = (path = '/en/me') => {
   return { state, tab }
 }
 
+/** Time passes, on the tab's clock and on the one its waits are on. */
+const pass = (state: { now: number }, ms: number) =>
+  Effect.suspend(() => {
+    state.now += ms
+    return TestClock.adjust(ms)
+  })
+
 const wrote = { value: false }
 const seams = Layer.mergeAll(sample_seams(), Layer.succeed(ReplayMarksTags, { language: () => 'en', wrote: () => wrote.value }))
 
@@ -85,13 +92,13 @@ describe('the marks recorder, on Effect’s clock', () => {
     return Effect.gen(function* () {
       const { state, tab } = tab_of()
       const recording = yield* start_marks({ tab }).pipe(Effect.provide(seams))
-      state.now += 1_000
+      yield* pass(state, 1_000)
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k' }))
       assert.isAbove(recording.pending(), 0)
-      yield* TestClock.adjust(MARKS_FLUSH_MS - 1)
+      yield* pass(state, MARKS_FLUSH_MS - 1_001)
       yield* settle
       assert.strictEqual(fake.count(), 0, 'not before five seconds')
-      yield* TestClock.adjust(1)
+      yield* pass(state, 1)
       yield* until_sent(fake.count, 1)
       const [first] = yield* fake.chunks
       // How far down the page they got is marked as the beat comes, before the chunk goes.
@@ -102,12 +109,12 @@ describe('the marks recorder, on Effect’s clock', () => {
       const address = yield* decode_address(Record.fromEntries(first?.url.searchParams ?? []))
       assert.strictEqual(address.seq, 0)
       // The next beat five seconds on: what was done since goes then, not a beat later.
-      state.now += 1_000
+      yield* pass(state, 1_000)
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k' }))
-      yield* TestClock.adjust(MARKS_FLUSH_MS)
+      yield* pass(state, MARKS_FLUSH_MS - 1_000)
       yield* until_sent(fake.count, 2)
       assert.strictEqual(fake.count(), 2, 'at ten seconds')
-      yield* TestClock.adjust(MARKS_FLUSH_MS)
+      yield* pass(state, MARKS_FLUSH_MS)
       yield* settle
       assert.strictEqual(fake.count(), 2, 'a quiet beat sends nothing')
       recording.stop()
@@ -153,11 +160,11 @@ describe('the marks recorder, on Effect’s clock', () => {
       recording.stop()
       yield* settle
       const sent = fake.count()
-      state.now += 5_000
+      yield* pass(state, 5_000)
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k' }))
       window.dispatchEvent(new PointerEvent('pointerdown', { clientX: 1, clientY: 1 }))
       assert.strictEqual(recording.pending(), 0)
-      yield* TestClock.adjust(MARKS_FLUSH_MS * 3)
+      yield* pass(state, MARKS_FLUSH_MS * 3)
       yield* settle
       assert.strictEqual(fake.count(), sent)
       const kept = yield* decode_visit(sessionStorage.getItem(MARKS_VISIT_KEY))
@@ -176,6 +183,47 @@ describe('the marks recorder, on Effect’s clock', () => {
       document.dispatchEvent(new Event('visibilitychange'))
       Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true })
       assert.strictEqual(state.beacons, 1, 'a small last chunk goes by beacon, before the event is over')
+      recording.stop()
+    }).pipe(Effect.provide(fake.layer))
+  })
+})
+
+describe('a page back from the back-forward cache', () => {
+  it.effect('leaves alone the visit another page began meanwhile, and records no more of its own', () => {
+    const fake = worker()
+    return Effect.gen(function* () {
+      const first = tab_of()
+      const one = yield* start_marks({ tab: first.tab }).pipe(Effect.provide(seams))
+      window.dispatchEvent(new Event('pagehide'))
+      // Another page of the tab, a new visit: this one had been quiet too long.
+      const theirs = { ...(yield* decode_visit(sessionStorage.getItem(MARKS_VISIT_KEY))), id: '0190f3a2-0000-7000-8000-000000000001', seq: 4 }
+      sessionStorage.setItem(MARKS_VISIT_KEY, json(theirs))
+      window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }))
+      const kept = yield* decode_visit(sessionStorage.getItem(MARKS_VISIT_KEY))
+      assert.strictEqual(kept.id, theirs.id)
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k' }))
+      assert.strictEqual(one.pending(), 0)
+      const next = yield* start_marks({ tab: tab_of('/en/work').tab }).pipe(Effect.provide(seams))
+      assert.strictEqual(next.id(), theirs.id, 'the next page records on in it')
+      next.stop()
+    }).pipe(Effect.provide(fake.layer))
+  })
+})
+
+describe('a private page a script turned to', () => {
+  it.effect('has nothing of it marked, and the next goes on', () => {
+    const fake = worker()
+    return Effect.gen(function* () {
+      const { state, tab } = tab_of('/en/shop')
+      const recording = yield* start_marks({ tab }).pipe(Effect.provide(seams))
+      const before = recording.pending()
+      state.path = '/account'
+      window.dispatchEvent(new MouseEvent('click', { clientX: 5, clientY: 5 }))
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k' }))
+      assert.strictEqual(recording.pending(), before)
+      state.path = '/en/shoes'
+      window.dispatchEvent(new MouseEvent('click', { clientX: 5, clientY: 5 }))
+      assert.strictEqual(recording.pending(), before + 1)
       recording.stop()
     }).pipe(Effect.provide(fake.layer))
   })
