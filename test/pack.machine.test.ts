@@ -7,17 +7,22 @@ import * as Option from 'effect/Option'
 
 import { Packs } from '../src/record-dom/pack.machine'
 import { Packs as Written } from '../src/record-dom/pack.written'
+import { answered_by } from './recorders'
 
 describe('who gzips a chunk', () => {
   it.effect('is one of them for each, and the tab remembers a refusal, never a silence', () =>
     Effect.gen(function* () {
       const { problems, cases, complete } = yield* check(Packs, {
         start: { _tag: 'None', silent: 0 },
+        ends: answered_by({ worker: ['Refused'] }),
         moves: { 'a page that gzips itself asks no worker again': (before, after) => before._tag !== 'Alone' || after._tag === 'Alone' },
       })
       assert.deepStrictEqual(problems, [])
       assert.isTrue(complete)
       assert.deepStrictEqual(apart(cases, Written), [])
+      const broken = Arr.filter(cases, ({ state, event }) => state._tag === 'Resting' && Option.exists(event, ({ _tag }) => _tag === 'Refused'))
+      assert.isNotEmpty(broken)
+      for (const { after } of broken) assert.strictEqual(after._tag, 'None', 'one that broke while it rested is asked nothing more')
 
       for (const { state, event, after, told } of cases) {
         const tags = Arr.map(told, ({ _tag }) => _tag)

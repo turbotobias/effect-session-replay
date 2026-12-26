@@ -4,6 +4,7 @@ import * as Effect from 'effect/Effect'
 
 import { Screen } from '../src/canvas/screen.machine'
 import { Screen as Written, type State } from '../src/canvas/screen.written'
+import { answered_by } from './recorders'
 
 const reads = (state: State): boolean => state._tag === 'Reading' || state._tag === 'Retrying'
 
@@ -12,6 +13,7 @@ describe('a film read by a browser', () => {
     Effect.gen(function* () {
       const { problems, cases } = yield* check(Screen, {
         start: { _tag: 'Shut' },
+        ends: answered_by({ decode: ['Broke'] }),
         moves: {
           'after one that could not be read, only a picture or its owner has it said again': (before, after) =>
             before._tag !== 'Failed' || after._tag !== 'Reading',

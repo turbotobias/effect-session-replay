@@ -28,7 +28,8 @@ Every fault below was proved on the old code first, by a test that failed.
 - The next page of a tab wrote over a chunk whose answer had not come, and one back from the back-forward cache over a later page's. A number is
   spent as its chunk goes.
 - A chunk was lost when the page closed during a send. A visit the Worker had called over (410) was pictured and sent again by the DOM recorder.
-- Ten seconds without an answer from the gzip worker turned it off for the whole tab, as a refusal does.
+- Ten seconds without an answer from the gzip worker turned it off for the whole tab, as a refusal does; and one that failed while it rested was asked
+  again, and waited for.
 - A page's marks overwrote a newer visit of the same tab.
 - A visit whose number 0 never came was never told of (`ReplayEvents.begun`): it is told with the first chunk kept, whatever its number. A bucket that did
   not answer after keeping a chunk failed the chunk, though it was kept.

@@ -5,6 +5,7 @@ import * as Effect from 'effect/Effect'
 import { head_of } from '../src/player-dom/line'
 import { Line } from '../src/player-dom/line.machine'
 import { Line as Written, type State } from '../src/player-dom/line.written'
+import { answered_by } from './recorders'
 
 const moves = (state: State): boolean => state._tag === 'Playing' || state._tag === 'Live'
 
@@ -13,6 +14,7 @@ describe('what a player is doing', () => {
     Effect.gen(function* () {
       const { problems, cases } = yield* check(Line, {
         start: { _tag: 'Still', at: 0, rate: 1 },
+        ends: answered_by({ frames: ['Broke'] }),
         moves: {
           'let go is for good': (before, after) => before._tag !== 'Gone' || after === before,
           'it is let go where it was': (before, after, now) =>

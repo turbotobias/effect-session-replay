@@ -95,6 +95,9 @@ const on = (state: State, event: Event, now: number, sink: Told): State => {
           sink.tell({ _tag: 'Ask' })
           return { _tag: 'Working', silent: 0, until: now + ANSWER_MS }
         }
+        case 'Refused': {
+          return { _tag: 'None', silent: 0 }
+        }
         default:
           return state
       }

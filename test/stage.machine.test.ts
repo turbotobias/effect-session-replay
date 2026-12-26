@@ -5,6 +5,7 @@ import * as Equal from 'effect/Equal'
 
 import { Stage } from '../src/viewer/stage.machine'
 import { Stage as Written, type State } from '../src/viewer/stage.written'
+import { answered_by } from './recorders'
 
 /** The visit on the stage, which alone can be forgotten; one that is only waited for is not there yet. */
 const open = (state: State): string | false => {
@@ -27,6 +28,7 @@ describe('what the viewer’s stage holds', () => {
     Effect.gen(function* () {
       const { problems, cases } = yield* check(Stage, {
         start: { _tag: 'Empty' },
+        ends: answered_by({ seek: ['Found', 'Nobody'], relist: ['Listed'], read: ['Read', 'Unread'] }),
         always: {
           'a visit waited for is asked for again within 1.5 s': (state, now) => state._tag !== 'Waiting' || state.until <= now + 1_500,
         },

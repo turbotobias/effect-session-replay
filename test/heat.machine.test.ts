@@ -6,6 +6,7 @@ import * as Option from 'effect/Option'
 
 import { Heat } from '../src/viewer/heat.machine'
 import { Heat as Written, type State } from '../src/viewer/heat.written'
+import { answered_by } from './recorders'
 
 /** The page beneath the map, where there is one. */
 const beneath = (state: State): string | false => {
@@ -18,6 +19,7 @@ describe('the viewer’s heatmap', () => {
     Effect.gen(function* () {
       const { problems, cases } = yield* check(Heat, {
         start: { _tag: 'Bare', aim: { device: 'phone', picked: false }, why: 'unasked' },
+        ends: answered_by({ pages: ['Listed', 'NoPages', 'Broke'], sum: ['All', 'Broke'] }),
         always: {
           'a page lies beneath only where something was read of it': (state) =>
             (beneath(state) !== false) === (state._tag === 'Filling' || state._tag === 'Whole' || state._tag === 'Short'),

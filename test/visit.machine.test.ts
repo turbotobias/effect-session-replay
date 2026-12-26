@@ -5,6 +5,7 @@ import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 
 import { Visit } from '../swift/Machines/visit.machine'
+import { answered_by } from './recorders'
 
 type TState = typeof Visit.State.Type
 const FRESH = { next: 'new', made: 0, refused: 0, left: Option.none(), flush: Option.none() } as const
@@ -19,6 +20,7 @@ describe("an iPhone app's visit", () => {
     Effect.gen(function* () {
       const { problems, cases } = yield* check(Visit, {
         start: { _tag: 'Resting', far: FRESH },
+        ends: answered_by({ ask: ['Allowed', 'Denied'], send: ['Taken', 'Through', 'Gone', 'Refused', 'Unheard'], forget: ['Settled', 'Unforgotten'] }),
         also: [{ _tag: 'Resting', far: { ...FRESH, next: 'on', made: 4_999 } }],
         always: {
           'only a visit that goes on is gathered': (state) => is(state, 'on') || !Option.exists(far(state), ({ flush }) => Option.isSome(flush)),

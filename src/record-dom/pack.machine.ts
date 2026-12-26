@@ -65,6 +65,8 @@ export const Packs = Machine.make({
   },
   Resting: {
     Asked: ({ now, k, to }) => to.Working({ silent: 0, until: add(now, k.ANSWER_MS) }).tell.Ask(),
+    // Broken with nothing asked of it: the next chunk makes another.
+    Refused: ({ to }) => to.None({ silent: 0 }),
     due: ({ state, at, to }) => at(state.until, to.None({ silent: 0 })),
     run: ({ run }) => run.worker(),
     else: 'ignore',

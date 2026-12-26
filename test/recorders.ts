@@ -69,3 +69,9 @@ export const kept_log = () => {
   const said: Array<unknown> = []
   return { said, layer: Logger.layer([Logger.make(({ message }) => void said.push(...Arr.ensure(message)))]) }
 }
+
+/** Which events answer a machine's work, for `check`: a move on one that wants the very same work again is one nobody would answer. */
+export const answered_by =
+  (events: Readonly<Record<string, ReadonlyArray<string>>>) =>
+  (work: { readonly _tag: string }, event: { readonly _tag: string }): boolean =>
+    events[work._tag]?.includes(event._tag) === true
