@@ -1,6 +1,6 @@
 # Record an iPhone app
 
-A Swift package at this repository's root, `SessionReplay`: iOS 17 and later, Swift 6, SwiftUI and UIKit, no dependency. An app's visits go
+A Swift package at this repository's root, `SessionReplay`: iOS 17 and later, Swift 6.1 (Xcode 16.3) and later, SwiftUI and UIKit, no dependency. An app's visits go
 to the server you have, and are in the same list and the same viewer as a site's. Android has no recorder: [DESIGN.md](../DESIGN.md) says
 what one must send.
 
