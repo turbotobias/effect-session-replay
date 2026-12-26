@@ -21,7 +21,7 @@ export type State =
 export type Event =
   | { readonly _tag: 'Open' }
   | { readonly _tag: 'Listed'; readonly path: string }
-  | { readonly _tag: 'NoPages'; readonly why: Why }
+  | { readonly _tag: 'NoPages' }
   | { readonly _tag: 'Choose'; readonly path: string }
   | { readonly _tag: 'Some'; readonly most: Device }
   | { readonly _tag: 'All'; readonly most: Device }
@@ -118,7 +118,11 @@ const on = (state: State, event: Event, _now: number, sink: Told): State => {
         }
         case 'NoPages': {
           sink.tell({ _tag: 'Draw' })
-          return { _tag: 'Bare', aim: state.aim, why: event.why }
+          return { _tag: 'Bare', aim: state.aim, why: 'none' }
+        }
+        case 'Broke': {
+          sink.tell({ _tag: 'Draw' })
+          return { _tag: 'Bare', aim: state.aim, why: 'unread' }
         }
         case 'Pick': {
           sink.tell({ _tag: 'Draw' })

@@ -34,12 +34,14 @@ export const Heat = Machine.make({
     /** Shown, or another period chosen. */
     Open: {},
     Listed: { path: Path },
-    NoPages: { why: Why },
+    /** None were visited in this period. */
+    NoPages: {},
     Choose: { path: Path },
     /** One more answer, and the device most of the visits so far had. */
     Some: { most: Device },
     /** The last one. */
     All: { most: Device },
+    /** What was asked for, the pages or a page's visits, could not be read. */
     Broke: {},
     Pick: { device: Device },
   },
@@ -55,7 +57,8 @@ export const Heat = Machine.make({
   Listing: {
     Open: ({ state, to }) => to.Listing({ aim: state.aim, turn: not(state.turn) }).tell.Draw(),
     Listed: ({ state, event, to }) => to.Reading({ aim: state.aim, path: event.path }).tell.Draw(),
-    NoPages: ({ state, event, to }) => to.Bare({ aim: state.aim, why: event.why }).tell.Draw(),
+    NoPages: ({ state, to }) => to.Bare({ aim: state.aim, why: 'none' }).tell.Draw(),
+    Broke: ({ state, to }) => to.Bare({ aim: state.aim, why: 'unread' }).tell.Draw(),
     Pick: ({ state, event, to }) => to.Listing({ ...state, aim: { device: event.device, picked: true } }).tell.Draw(),
     run: ({ state, run }) => run.pages({ turn: state.turn }),
     else: 'ignore',

@@ -206,7 +206,7 @@ export const heating = Effect.fnUntraced(function* (ask: TAsk, listening: TEdge[
   const paged = Effect.fn('replay.viewer.heat_pages')(function* (): Effect.fn.Return<Event> {
     const { since, until } = yield* period
     const got = yield* Effect.result(ask.pages(since, until))
-    if (Result.isFailure(got)) return { _tag: 'NoPages', why: 'unread' }
+    if (Result.isFailure(got)) return { _tag: 'Broke' }
     const listed = got.success.pages
     const was = pages.value
     const path = Option.map(
@@ -217,7 +217,7 @@ export const heating = Effect.fnUntraced(function* (ask: TAsk, listening: TEdge[
       (one) => one.path,
     )
     pages.replaceChildren(...Arr.map(listed, (one) => el('option', { value: one.path }, `${one.path} (${one.visits})`)))
-    if (Option.isNone(path)) return { _tag: 'NoPages', why: 'none' }
+    if (Option.isNone(path)) return { _tag: 'NoPages' }
     pages.value = path.value
     return { _tag: 'Listed', path: path.value }
   })
