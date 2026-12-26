@@ -1676,6 +1676,20 @@ var unanswered = Effect7.fnUntraced(function* (error) {
   return yield* ErrorReplays.make({ reason: "store", key: error.key, cause: error });
 });
 var stored = (effect6) => Effect7.catchTag(effect6, "ErrorBucket", unanswered);
+var ChunkKept = Schema12.Struct({ first: Schema12.Boolean });
+var asked_after = (look) => look.pipe(
+  Effect7.retry({ times: 2 }),
+  Effect7.catchTag("ErrorBucket", (error) => unanswered(error).pipe(Effect7.ignore, Effect7.as(false)))
+);
+var known_of = Effect7.fnUntraced(function* (objects, { own, prefix, note, seq }) {
+  const forgotten2 = objects.get(note).pipe(Effect7.map(Option11.isSome), asked_after);
+  const alone2 = Effect7.map(objects.list({ prefix, limit: 2 }), (page) => Arr13.every(page.objects, ({ key }) => key === own));
+  return yield* Effect7.all({ forgotten: forgotten2, first: seq === 0 ? Effect7.succeed(true) : asked_after(alone2) }, { concurrency: 2 });
+});
+var noted = Effect7.fnUntraced(function* (objects, note) {
+  const at = yield* Clock3.currentTimeMillis;
+  yield* objects.put(note, new ArrayBuffer(1), { at: String(at) });
+});
 var Replays = class _Replays extends Context3.Service()("effect-session-replay/Replays") {
   /** Over the product's bucket (`ReplayStorage`). */
   static layer = Layer6.effect(
@@ -1713,7 +1727,6 @@ var heads_from = Effect7.fnUntraced(function* (objects, at, kept, read, ask, siz
   const wanted = found_here.length < page.objects.length ? Math.max(size2 - rows.length, ask * 2) : size2 - rows.length;
   return yield* heads_from(objects, next, rows, now_read, Math.min(wanted, SCAN_MOST - now_read), size2, keeps, oldest);
 });
-var A_BYTE = new ArrayBuffer(1);
 var gone = Effect7.fnUntraced(function* (objects, id, name) {
   const keys5 = yield* stored(keys_under(objects, chunks_prefix(id)));
   yield* stored(delete_all(objects, keys5));
@@ -1729,10 +1742,11 @@ var plain = (objects) => ({
     );
     yield* stored(objects.put(chunk_key(id, seq), body));
     yield* stored(objects.put(head_key(name), null, { head: said2 }));
-    const forgotten2 = yield* stored(objects.get(forgotten_key(name)));
-    if (Option11.isNone(forgotten2)) return;
+    const note = forgotten_key(name);
+    const { first, forgotten: forgotten2 } = yield* known_of(objects, { own: chunk_key(id, seq), prefix: chunks_prefix(id), note, seq });
+    if (!forgotten2) return { first };
     yield* gone(objects, id, name);
-    return yield* ErrorReplays.make({ reason: "forgotten", key: forgotten_key(name) });
+    return yield* ErrorReplays.make({ reason: "forgotten", key: note });
   }),
   list: Effect7.fn("replay.store.list")(function* (cursor, size2 = LIST_PAGE, filter30, among = {}) {
     const asked2 = Option11.fromUndefinedOr(filter30);
@@ -1796,8 +1810,7 @@ var plain = (objects) => ({
   }),
   forget: Effect7.fn("replay.store.forget")(function* (name) {
     const id = yield* named3(name);
-    const at = yield* Clock3.currentTimeMillis;
-    yield* stored(objects.put(forgotten_key(name), A_BYTE, { at: String(at) }));
+    yield* stored(noted(objects, forgotten_key(name)));
     const chunks = yield* gone(objects, id, name);
     yield* Effect7.annotateCurrentSpan({ "replay.id": id, "replay.chunks": chunks });
   }),
@@ -2071,7 +2084,7 @@ import * as Predicate13 from "effect/Predicate";
 import * as Record11 from "effect/Record";
 import * as Schema15 from "effect/Schema";
 import * as Str6 from "effect/String";
-import * as Struct13 from "effect/Struct";
+import * as Struct14 from "effect/Struct";
 import { HttpIncomingMessage, HttpServerRequest as HttpServerRequest2, HttpServerResponse as HttpServerResponse2 } from "effect/http";
 import { HttpApiBuilder as HttpApiBuilder2 } from "effect/http-api";
 var AHEAD_MS = 24 * 60 * 60 * 1e3;
@@ -2092,7 +2105,7 @@ var CfSaid = Schema15.Struct({
   clientTcpRtt: SaidCount(0, 6e4)
 });
 var decode_cf = Schema15.decodeUnknownOption(CfSaid);
-var CF_FIELDS = Struct13.keys(CfSaid.fields);
+var CF_FIELDS = Struct14.keys(CfSaid.fields);
 var trimmed = (value, most) => clip(Str6.trim(value ?? ""), most);
 var when = (value, make4) => Option14.match(value, { onNone: () => ({}), onSome: make4 });
 var filled = (text) => Option14.liftPredicate(text, (said2) => said2 !== "");
@@ -2193,15 +2206,19 @@ var chunk_endpoint = /* @__PURE__ */ HttpApiBuilder2.endpoint(
     const gate = yield* ReplayGate;
     if (Option14.contains(choice_of(request, gate.cookie), "probe")) {
       yield* Effect9.annotateCurrentSpan({ "replay.probe": true });
-      return yield* replays.probe.put({ name, seq, body, head: { ...head6, chunks: seq + 1, ...where } }).pipe(Effect9.catchTag("ErrorReplays", unavailable));
+      return yield* replays.probe.put({ name, seq, body, head: { ...head6, chunks: seq + 1, ...where } }).pipe(Effect9.asVoid, Effect9.catchTag("ErrorReplays", unavailable));
     }
     const visits = yield* ReplayVisits;
     const chunk = { id, name, seq, head: head6, where, agent, bytes: body.byteLength };
     const verdict = yield* visits.coming(chunk);
     if (verdict === "over") return yield* refused(ReplayOver.make(), "visit_over");
-    yield* replays.put({ name, seq, body, head: { ...stored_head(head6, visits), chunks: seq + 1, ...where } }).pipe(Effect9.catchTag("ErrorReplays", unkept));
+    const { first } = yield* replays.put({ name, seq, body, head: { ...stored_head(head6, visits), chunks: seq + 1, ...where } }).pipe(
+      // Forgotten before it came: what the product wrote down as it was coming goes too.
+      Effect9.tapError(({ reason }) => reason === "forgotten" ? visits.forgotten({ id, name }) : Effect9.void),
+      Effect9.catchTag("ErrorReplays", unkept)
+    );
     yield* visits.kept(chunk);
-    if (seq === 0) {
+    if (first) {
       yield* Effect9.logDebug("replay visit begun").pipe(Effect9.annotateLogs({ "replay.name": name }));
       const events = yield* ReplayEvents;
       yield* events.begun({ name, head: head6, where });
@@ -2845,10 +2862,25 @@ var chunks_of = (objects, id) => stored2(
   )
 );
 var not_found = (key) => ErrorReplays.make({ reason: "not_found", key });
+var gone2 = Effect11.fnUntraced(function* (objects, id) {
+  const kept = yield* chunks_of(objects, id);
+  yield* stored2(
+    delete_all(
+      objects,
+      Arr23.map(kept, (object) => object.key)
+    )
+  );
+  return kept.length;
+});
 var plain2 = (objects) => ({
   put: Effect11.fn("replay.marks_store.put")(function* ({ id, seq, body, format }) {
     yield* Effect11.annotateCurrentSpan({ "replay.id": id, "replay.seq": seq, "replay.bytes": body.byteLength });
-    yield* stored2(objects.put(marks_chunk_key(id, seq), body, Predicate16.isUndefined(format) ? void 0 : { format }));
+    const [own, note] = [marks_chunk_key(id, seq), forgotten_key(id)];
+    yield* stored2(objects.put(own, body, Predicate16.isUndefined(format) ? void 0 : { format }));
+    const { first, forgotten: forgotten2 } = yield* known_of(objects, { own, prefix: marks_prefix(id), note, seq });
+    if (!forgotten2) return { first };
+    yield* gone2(objects, id);
+    return yield* ErrorReplays.make({ reason: "forgotten", key: note });
   }),
   open: Effect11.fn("replay.marks_store.open")(function* (id) {
     const kept = yield* chunks_of(objects, id);
@@ -2867,19 +2899,15 @@ var plain2 = (objects) => ({
     return yield* Effect11.fromOption(kept, () => not_found(key));
   }),
   forget: Effect11.fn("replay.marks_store.forget")(function* (id) {
-    const kept = yield* chunks_of(objects, id);
-    yield* Effect11.annotateCurrentSpan({ "replay.id": id, "replay.chunks": kept.length });
-    yield* stored2(
-      delete_all(
-        objects,
-        Arr23.map(kept, (object) => object.key)
-      )
-    );
-    return kept.length;
+    yield* stored2(noted(objects, forgotten_key(id)));
+    const chunks = yield* gone2(objects, id);
+    yield* Effect11.annotateCurrentSpan({ "replay.id": id, "replay.chunks": chunks });
+    return chunks;
   })
 });
 var make3 = (objects) => {
-  const probes = plain2(objects_under(objects, PROBES));
+  const under_probe = objects_under(objects, PROBES);
+  const probes = plain2(under_probe);
   return {
     ...plain2(objects),
     probe: {
@@ -2889,7 +2917,7 @@ var make3 = (objects) => {
         yield* Effect11.annotateCurrentSpan({ "replay.chunks": seqs.length });
         if (seqs.length === 0) return yield* not_found(marks_prefix(id));
         const chunks = yield* Effect11.forEach(seqs, (seq) => probes.chunk(id, seq), { concurrency: AT_ONCE });
-        yield* probes.forget(id);
+        yield* gone2(under_probe, id);
         return { format, chunks };
       })
     },
@@ -2998,9 +3026,9 @@ var naming = () => {
       nodes.clear();
       return learn(data_field(event, "node"), void 0);
     }
-    Arr26.forEach(list(event.data, "removes"), (gone2) => {
-      const parent = nodes.get(gone2["parentId"]);
-      if (Predicate19.isNotUndefined(parent)) parent.kids = Arr26.filter(parent.kids, (kid) => kid !== gone2["id"]);
+    Arr26.forEach(list(event.data, "removes"), (gone3) => {
+      const parent = nodes.get(gone3["parentId"]);
+      if (Predicate19.isNotUndefined(parent)) parent.kids = Arr26.filter(parent.kids, (kid) => kid !== gone3["id"]);
     });
     Arr26.forEach(list(event.data, "adds"), placed);
     Arr26.forEach(list(event.data, "texts"), (said2) => {

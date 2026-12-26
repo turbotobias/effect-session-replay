@@ -15,10 +15,11 @@ Every fault below was proved on the old code first, by a test that failed.
 **Privacy**
 
 - **A forgotten visit stays forgotten.** A chunk on its way as its visit was deleted was kept, and the visit was back in the list. The store keeps a
-  note that it is forgotten for as long as it keeps visits, and answers 410 to what comes late.
+  note that it is forgotten for as long as it keeps visits, and answers 410 to what comes late. A marks visit the same, which answers 204.
 - **The owner's visit is deleted** also when its first chunk got no answer, or sending had been given up; and that browser is marked.
 - **A private page a script turned to is not recorded**: the DOM and the marks recorders asked only as a page loaded. They now ask at each change, and
-  begin anew once it is left.
+  begin anew once it is left. Its address is said nowhere. A router says the next address while the private page still stands, so what that page put there
+  is kept back for as long as it does (`record-dom/apart.ts`): a part goes as its size, a text as stars, until the next page changes it.
 - **iPhone: "forget" works** after more than half an hour away, with the last chunk on its way, and when the server answers 408.
 - **Forget in the console** deletes only the visit on the stage, once, and says when it is not known whether it did.
 
@@ -29,31 +30,33 @@ Every fault below was proved on the old code first, by a test that failed.
 - A chunk was lost when the page closed during a send. A visit the Worker had called over (410) was pictured and sent again by the DOM recorder.
 - Ten seconds without an answer from the gzip worker turned it off for the whole tab, as a refusal does.
 - A page's marks overwrote a newer visit of the same tab.
+- A visit whose number 0 never came was never told of (`ReplayEvents.begun`): it is told with the first chunk kept, whatever its number. A bucket that did
+  not answer after keeping a chunk failed the chunk, though it was kept.
 - **The page watched**: styles a script adopted were told late or not at all; one part that could not be read ended a big page's picture; a button
   that did nothing went unsaid after taps that had been answered.
 - **Canvases**: the last thing drawn was lost where copying took more than its share; one taken off the page and put back was not heard; an encoder that
-  failed was made again without end.
-- **iPhone**: the next visit began under the wrong screen's name, and with grey for every picture sent before; the app's background time was given back too
-  early, or never.
+  failed was made again without end; one with another site's picture on it, which nobody may read, stopped every canvas after it.
+- **iPhone**: the next visit began under the wrong screen's name, with grey for every picture sent before, and with less room for its own; the app's
+  background time was given back too early, or never; a chunk refused as the next was due counted that one refused too.
 
 **The player**: no frame loop after `destroy()`; `play()` after live no longer jumps ahead; `live(from)` with an earlier moment goes back there; a frame
 that fails stops the clock; what comes while paused is drawn; an encoder's error is said once.
 
 **The console**: a board or a map never shows another period's numbers after one that failed; More adds each page once, to the list it was asked of; the wait
-for the newest visit survives a visit forgotten.
+for the newest visit survives a visit forgotten. A visit nobody can draw, or anything else that breaks, is said and logged: it was "Loading…" for ever.
 
 What it costs, kB gzipped (`node scripts/cost.mjs --payload`). What grew is what comes once a page is idle, 0.2 to 0.7 a machine:
 
 | | v0.15.2 | Now |
 | --- | --- | --- |
-| `record()`: every page · once recorded | 1.8 · 16.8 | 2.1 · 19.4 |
+| `record()`: every page · once recorded | 1.8 · 16.8 | 2.1 · 20.4 |
 | `record_marks()` | 1.2 · 11 | 1.5 · 12.7 |
-| `recording()`, in an Effect app | 6.1 · 15.9 | 6.4 · 19.1 |
-| `viewer()`, an owner's page · in an Effect app | 58.3 · 38.3 | 63.2 · 43.2 |
-| `handler()` in a Worker | 140.9 | 141 |
+| `recording()`, in an Effect app | 6.1 · 15.9 | 6.4 · 20.1 |
+| `viewer()`, an owner's page · in an Effect app | 58.3 · 38.3 | 63.3 · 43.4 |
+| `handler()` in a Worker | 140.9 | 142.1 |
 
 - **To do in a product**: nothing. A test of its own that expects an empty bucket after a visit was forgotten finds the note, one byte under
-  `forgotten/`. Keeping a chunk reads the bucket once more.
+  `forgotten/`. Keeping a chunk reads the bucket once more, and lists it once for any chunk but number 0. `forgotten` may be told more than once of one visit.
 - **More taps are marked dead**: those a page left unanswered after ones it had answered were missed before. An app that builds the Swift package needs
   Swift 6.1 (Xcode 16.3).
 
