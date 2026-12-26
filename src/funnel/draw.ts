@@ -17,7 +17,8 @@ import * as Str from 'effect/String'
 
 import type { TReplay } from '../domain/shape'
 import type { TAsk } from '../viewer/ask'
-import { heard_on, place, type TEdge } from '../viewer/edge'
+import { counting, type TCounting } from '../viewer/board'
+import { heard_on, type TEdge } from '../viewer/edge'
 import { blank, el } from '../viewer/parts'
 import { FUNNEL_DEVICES, share_said, steps_seen, type TFunnel, type TFunnelAnswer, type TFunnelDevice } from './count'
 import { FUNNEL_STEPS_MOST, are_funnel_steps, funnel_steps_in } from './steps'
@@ -129,7 +130,7 @@ export const covers_said = (answer: TFunnelAnswer, funnel: TFunnel): ReadonlyArr
   ]
 }
 
-/** The board in this Scope: `seen` are the visits the list has, `show` draws a drop's in it. */
+/** The board in this Scope: `seen` are the visits the list has (`named` says there are some now), `show` draws a drop's in it. */
 export const funnel_board = Effect.fnUntraced(function* (
   ask: TAsk,
   listening: TEdge['listening'],
@@ -145,19 +146,38 @@ export const funnel_board = Effect.fnUntraced(function* (
 
   const days = yield* Ref.make<(typeof DAYS)[number]>(30)
   const device = yield* Ref.make(Option.none<TFunnelDevice>())
-  /** What was counted last, and of which steps. */
-  const last = yield* Ref.make(Option.none<{ readonly answer: TFunnelAnswer; readonly steps: ReadonlyArray<string> }>())
-  const counting = yield* place
 
   const pressed = (group: HTMLElement, name: string, value: string) =>
     group.querySelectorAll('button').forEach((button) => button.setAttribute('aria-pressed', String(button.getAttribute(name) === value)))
 
-  /** What was counted, drawn for the device picked. */
-  const draw = Effect.gen(function* () {
-    const kept = yield* Ref.get(last)
-    if (Option.isNone(kept)) return
-    const { answer } = kept.value
-    const on = yield* Ref.get(device)
+  /** Counted, for the steps written and the period picked: the answer, and the steps it is of. */
+  const count = Effect.fn('replay.viewer.funnel')(function* (): Effect.fn.Return<TCounting<Pick<TDrop, 'answer' | 'steps'>>> {
+    const picked = yield* Ref.get(days)
+    pressed(periods, 'data-days', String(picked))
+    // Nobody has named any: those the visits listed have said.
+    const listed = yield* seen
+    if (Str.trim(steps.value) === '') steps.value = Arr.join(Arr.take(steps_seen(listed), FUNNEL_STEPS_MOST), ', ')
+    const wanted = funnel_steps_in(steps.value)
+    if (!are_funnel_steps(wanted)) return { _tag: 'Unnamed' }
+    const since = (yield* Clock.currentTimeMillis) - picked * DAY_MS
+    const answer = yield* Effect.result(ask.funnel(wanted, since))
+    return Result.isFailure(answer) ? { _tag: 'Broke' } : { _tag: 'Came', counted: { answer: answer.success, steps: wanted } }
+  })
+  const { recount, named, standing } = yield* counting(count(), ({ _tag }) => {
+    counted.setAttribute('aria-busy', String(_tag === 'Counting'))
+    if (_tag === 'Counted') return draw()
+    if (_tag !== 'Unnamed' && _tag !== 'Failed') return
+    // The chips say how many of what was counted before.
+    devices.replaceChildren()
+    blank(counted, _tag === 'Unnamed' ? HINT : 'The funnel could not be counted.')
+  })
+
+  /** The numbers that stand, drawn for the device picked. */
+  const draw = () => {
+    const stands = standing()
+    if (Option.isNone(stands)) return
+    const { answer } = stands.value
+    const on = Ref.getUnsafe(device)
     const chip = (name: string, said: string, funnel: TFunnel) => el('button', { type: 'button', 'data-device': name }, `${said} ${funnel.visits}`)
     devices.replaceChildren(chip('', 'All', answer.all), ...Arr.map(FUNNEL_DEVICES, (one) => chip(one, DEVICE_SAID[one], answer.devices[one])))
     pressed(
@@ -170,29 +190,7 @@ export const funnel_board = Effect.fnUntraced(function* (
       funnel.visits === 0 ? el('p', {}, 'No visits recorded in this time.') : el('ol', { class: 'steps' }, ...funnel_lines(funnel)),
       ...Arr.map(covers_said(answer, funnel), (said) => el('p', { class: 'muted unsaid' }, said)),
     )
-  })
-
-  /** Counted again, for the steps written and the period picked. */
-  const count = Effect.fn('replay.viewer.funnel')(function* () {
-    const picked = yield* Ref.get(days)
-    pressed(periods, 'data-days', String(picked))
-    // Nobody has named any: those the visits listed have said.
-    const listed = yield* seen
-    if (Str.trim(steps.value) === '') steps.value = Arr.join(Arr.take(steps_seen(listed), FUNNEL_STEPS_MOST), ', ')
-    const wanted = funnel_steps_in(steps.value)
-    if (!are_funnel_steps(wanted)) {
-      yield* Ref.set(last, Option.none())
-      devices.replaceChildren()
-      return blank(counted, HINT)
-    }
-    counted.setAttribute('aria-busy', 'true')
-    const since = (yield* Clock.currentTimeMillis) - picked * DAY_MS
-    const answer = yield* ask.funnel(wanted, since).pipe(Effect.result, Effect.ensuring(Effect.sync(() => counted.setAttribute('aria-busy', 'false'))))
-    if (Result.isFailure(answer)) return blank(counted, 'The funnel could not be counted.')
-    yield* Ref.set(last, Option.some({ answer: answer.success, steps: wanted }))
-    yield* draw
-  })
-  const recount = counting(count())
+  }
 
   yield* listening(steps, 'change', () => recount)
   yield* listening(periods, 'click', (event) =>
@@ -206,7 +204,7 @@ export const funnel_board = Effect.fnUntraced(function* (
       onNone: () => Effect.void,
       onSome: (button) => {
         const picked = Arr.findFirst(FUNNEL_DEVICES, (one) => one === button.dataset['device'])
-        return Ref.set(device, picked).pipe(Effect.andThen(draw))
+        return Ref.set(device, picked).pipe(Effect.andThen(Effect.sync(draw)))
       },
     }),
   )
@@ -215,15 +213,15 @@ export const funnel_board = Effect.fnUntraced(function* (
     'click',
     Effect.fnUntraced(function* (event) {
       const button = heard_on(event, '[data-far]')
-      const kept = yield* Ref.get(last)
-      if (Option.isNone(button) || Option.isNone(kept)) return
+      const stands = standing()
+      if (Option.isNone(button) || Option.isNone(stands)) return
       const { far = '', said = '' } = button.value.dataset
       const busy = (is: boolean) => Effect.sync(() => button.value.setAttribute('aria-busy', String(is)))
       yield* busy(true)
       pressed(counted, 'data-far', far)
       const on = yield* Ref.get(device)
-      yield* show({ ...kept.value, far: Number(far), device: on, said }).pipe(Effect.ensuring(busy(false)))
+      yield* show({ ...stands.value, far: Number(far), device: on, said }).pipe(Effect.ensuring(busy(false)))
     }),
   )
-  return { element, recount }
+  return { element, recount, named }
 })
