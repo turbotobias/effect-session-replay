@@ -118,13 +118,46 @@ export const unanswered = Effect.fnUntraced(function* (error: ErrorBucket): Effe
 const stored = <A, R>(effect: Effect.Effect<A, ErrorBucket, R>): Effect.Effect<A, ErrorReplays, R> =>
   Effect.catchTag(effect, 'ErrorBucket', unanswered)
 
+/** A chunk kept: whether it is the `first` of its visit that is. Not always its number 0, which may never have come. */
+export const ChunkKept = Schema.Struct({ first: Schema.Boolean })
+export type TChunkKept = typeof ChunkKept.Type
+
 /** Keep one chunk, and write the head over with what the tab says now. */
 export type TReplayPut = (input: {
   readonly name: string
   readonly seq: number
   readonly body: ArrayBuffer
   readonly head: Omit<TReplay, 'name'>
-}) => Effect.Effect<void, ErrorReplays>
+}) => Effect.Effect<TChunkKept, ErrorReplays>
+
+/**
+ * What is asked of the bucket once a chunk is kept. Asked again when it does not answer; and when it will not, it is no,
+ * and said in the logs: failing the chunk would keep it all the same, and the product would not hear of it.
+ */
+const asked_after = (look: Effect.Effect<boolean, ErrorBucket>): Effect.Effect<boolean> =>
+  look.pipe(
+    Effect.retry({ times: 2 }),
+    Effect.catchTag('ErrorBucket', (error) => Effect.as(Effect.ignore(unanswered(error)), false)),
+  )
+
+/**
+ * A chunk just kept at `own`, under its visit's `prefix`: whether the visit was forgotten, by the note at `note`, which
+ * forgetting writes before it deletes, so whichever comes last sees the other; and whether nothing else of it is kept.
+ */
+export const known_of = Effect.fnUntraced(function* (
+  objects: TReplayObjects,
+  { own, prefix, note, seq }: { readonly own: string; readonly prefix: string; readonly note: string; readonly seq: number },
+) {
+  const forgotten = asked_after(Effect.map(objects.get(note), Option.isSome))
+  const alone = Effect.map(objects.list({ prefix, limit: 2 }), (page) => Arr.every(page.objects, ({ key }) => key === own))
+  return yield* Effect.all({ forgotten, first: seq === 0 ? Effect.succeed(true) : asked_after(alone) }, { concurrency: 2 })
+})
+
+/** That a visit was forgotten, written at `note`: a byte, as an object with no body reads as none. */
+export const noted = Effect.fnUntraced(function* (objects: TReplayObjects, note: string): Effect.fn.Return<void, ErrorBucket> {
+  const at = yield* Clock.currentTimeMillis
+  yield* objects.put(note, new ArrayBuffer(1), { at: String(at) } satisfies typeof DrawnMeta.Encoded)
+})
 
 export class Replays extends Context.Service<
   Replays,
@@ -253,9 +286,6 @@ const heads_from = Effect.fnUntraced(function* (
   return yield* heads_from(objects, next, rows, now_read, Math.min(wanted, SCAN_MOST - now_read), size, keeps, oldest)
 })
 
-/** What is kept where a replay was forgotten: an object with no body reads as none. */
-const A_BYTE = new ArrayBuffer(1)
-
 /** A visit gone: its chunks, then its head, so one cut short is still listed, to be gone again. How many chunks it had. */
 const gone = Effect.fnUntraced(function* (objects: TReplayObjects, id: typeof ReplayId.Type, name: string) {
   const keys = yield* stored(keys_under(objects, chunks_prefix(id)))
@@ -276,11 +306,11 @@ const plain = (objects: TReplayObjects): Omit<Replays['Service'], 'probe' | 'dra
     // to a gap, where a chunk without its head is only not listed yet.
     yield* stored(objects.put(chunk_key(id, seq), body))
     yield* stored(objects.put(head_key(name), null, { head: said }))
-    // Asked once it is kept, as forgetting says so before it deletes: whichever comes last sees the other.
-    const forgotten = yield* stored(objects.get(forgotten_key(name)))
-    if (Option.isNone(forgotten)) return
+    const note = forgotten_key(name)
+    const { first, forgotten } = yield* known_of(objects, { own: chunk_key(id, seq), prefix: chunks_prefix(id), note, seq })
+    if (!forgotten) return { first }
     yield* gone(objects, id, name)
-    return yield* ErrorReplays.make({ reason: 'forgotten', key: forgotten_key(name) })
+    return yield* ErrorReplays.make({ reason: 'forgotten', key: note })
   }),
 
   list: Effect.fn('replay.store.list')(function* (cursor, size = LIST_PAGE, filter, among = {}) {
@@ -351,8 +381,7 @@ const plain = (objects: TReplayObjects): Omit<Replays['Service'], 'probe' | 'dra
 
   forget: Effect.fn('replay.store.forget')(function* (name) {
     const id = yield* named(name)
-    const at = yield* Clock.currentTimeMillis
-    yield* stored(objects.put(forgotten_key(name), A_BYTE, { at: String(at) } satisfies typeof DrawnMeta.Encoded))
+    yield* stored(noted(objects, forgotten_key(name)))
     const chunks = yield* gone(objects, id, name)
     yield* Effect.annotateCurrentSpan({ 'replay.id': id, 'replay.chunks': chunks })
   }),

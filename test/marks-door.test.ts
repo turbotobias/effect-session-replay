@@ -13,6 +13,7 @@ import * as Record from 'effect/Record'
 import { conformance_marks, failures } from '../src/conformance-marks'
 import { MARKS_FORMAT, marks_chunk_key } from '../src/marks'
 import { SAMPLE_MARKS_PRODUCT, SAMPLE_WATCHER_KEY, sample_marks_door } from '../src/testing'
+import { MarksStore } from '../src/server-marks'
 import { json_of } from './serving'
 
 const ID = '0b8f9f8e-4a7c-4d2e-9f1a-2b3c4d5e6f70'
@@ -72,6 +73,20 @@ describe('a marks chunk coming in', () => {
         Arr.map(listed.objects, (object) => [object.key, object.customMetadata?.['format'] ?? null]),
         [[marks_chunk_key(ID, 0), MARKS_FORMAT], [marks_chunk_key(ID, 1), null]],
       )
+    }),
+  )
+
+  it.effect('keeps nothing of a visit that was forgotten, tells the product nothing of it, and answers as though it did', () =>
+    Effect.gen(function* () {
+      const door = sample_marks_door()
+      const sent = (seq: string) => send(door, { id: ID, seq, d: '4200', paths: '/', f: MARKS_FORMAT }, [{ k: 'key', t: 0 }])
+      yield* sent('0')
+      yield* MarksStore.use((store) => store.forget(ID)).pipe(Effect.provide(MarksStore.layerFrom(door.bucket)))
+      const before = door.rows[ID]?.chunks
+      assert.strictEqual((yield* sent('1')).status, 204)
+      assert.strictEqual(door.rows[ID]?.chunks, before)
+      const listed = yield* Effect.promise(() => door.bucket.list({ prefix: `${ID}/` }))
+      assert.lengthOf(listed.objects, 0)
     }),
   )
 

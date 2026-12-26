@@ -271,7 +271,8 @@ export type TChunkSaid = typeof ChunkSaid.Type
  * - `stored` — which of the head's tags the store keeps on the head: the rest
  *   are told to the two above and never kept (a key that opens something);
  * - `forgotten` — after a tab forgot its replay (`forget`): what the product
- *   kept of the visit itself goes too.
+ *   kept of the visit itself goes too. Told again for each chunk that comes
+ *   late, as `coming` was asked of it first.
  *
  * By default every chunk is kept, nothing more is done, and every tag is kept.
  * None fails: what a product cannot answer, it keeps.

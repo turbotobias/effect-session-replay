@@ -358,10 +358,12 @@ export const mark_page = (options: TMarksEngineOptions): TMarksRecording | TMark
 
   /** The page they are on, as it opens or comes back from the back-forward cache. */
   const opened = () => {
-    const path = here()
-    if (paths.at(-1) !== path && paths.length < PATHS_MOST) paths.push(path.slice(0, 300))
     depth.pct = 0
     depth.marked = 0
+    // A script may have turned to a private page before they left it: its path is not said either.
+    if (is_private()) return
+    const path = here()
+    if (paths.at(-1) !== path && paths.length < PATHS_MOST) paths.push(path.slice(0, 300))
     if (visit.seq === 0 && events.length === 0 && tally.duration() === 0) push({ k: 'start', t: 0, format: MARKS_FORMAT })
     push({
       k: 'page',

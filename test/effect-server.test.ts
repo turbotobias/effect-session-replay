@@ -521,6 +521,26 @@ describe('MarksStore', () => {
     }).pipe(Effect.provide(MarksStore.layerTest())),
   )
 
+  it.effect('a visit forgotten while its tab still sends stays forgotten', () =>
+    Effect.gen(function* () {
+      const store = yield* MarksStore
+      yield* store.put({ id, seq: 0, body: bytes(1), format: 'tt1' })
+      yield* store.forget(id)
+      const late = yield* Effect.exit(store.put({ id, seq: 1, body: bytes(2), format: 'tt1' }))
+      yield* gives(store.open(id), { seqs: [], format: 'rrweb' })
+      assert.isTrue(Exit.isFailure(late), 'and the door is told')
+    }).pipe(Effect.provide(MarksStore.layerTest())),
+  )
+
+  it.effect('says of a chunk whether it is the first kept of its visit', () =>
+    Effect.gen(function* () {
+      const store = yield* MarksStore
+      const kept = (seq: number) => store.put({ id, seq, body: bytes(1), format: 'tt1' })
+      yield* gives(kept(2), { first: true })
+      yield* gives(kept(3), { first: false })
+    }).pipe(Effect.provide(MarksStore.layerTest())),
+  )
+
   it.effect('over the product\'s ReplayStorage, a report at the clock\'s now', () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(100)

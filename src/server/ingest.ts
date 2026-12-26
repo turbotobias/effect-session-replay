@@ -268,19 +268,21 @@ export const chunk_endpoint = /* @__PURE__ */ HttpApiBuilder.endpoint(
       yield* Effect.annotateCurrentSpan({ 'replay.probe': true })
       return yield* replays.probe
         .put({ name, seq, body, head: { ...head, chunks: seq + 1, ...where } })
-        .pipe(Effect.catchTag('ErrorReplays', unavailable))
+        .pipe(Effect.asVoid, Effect.catchTag('ErrorReplays', unavailable))
     }
     const visits = yield* ReplayVisits
     const chunk: TChunkComing = { id, name, seq, head, where, agent, bytes: body.byteLength }
     // The product's say: a visit it calls over keeps nothing more, and its tab stops.
     const verdict = yield* visits.coming(chunk)
     if (verdict === 'over') return yield* refused(ReplayOver.make(), 'visit_over')
-    yield* replays
-      .put({ name, seq, body, head: { ...stored_head(head, visits), chunks: seq + 1, ...where } })
-      .pipe(Effect.catchTag('ErrorReplays', unkept))
+    const { first } = yield* replays.put({ name, seq, body, head: { ...stored_head(head, visits), chunks: seq + 1, ...where } }).pipe(
+      // Forgotten before it came: what the product wrote down as it was coming goes too.
+      Effect.tapError(({ reason }) => (reason === 'forgotten' ? visits.forgotten({ id, name }) : Effect.void)),
+      Effect.catchTag('ErrorReplays', unkept),
+    )
     yield* visits.kept(chunk)
     // A visit's first chunk, kept: the product hears of it once (its name is the key).
-    if (seq === 0) {
+    if (first) {
       yield* Effect.logDebug('replay visit begun').pipe(Effect.annotateLogs({ 'replay.name': name }))
       const events = yield* ReplayEvents
       yield* events.begun({ name, head, where })
