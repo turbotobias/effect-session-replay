@@ -1,5 +1,6 @@
 import { apart, check } from '@turbotobias/interlock'
 import { assert, describe, it } from '@effect/vitest'
+import * as Arr from 'effect/Array'
 import * as Effect from 'effect/Effect'
 
 import { Film } from '../src/canvas/film.machine'
@@ -18,8 +19,8 @@ describe('the film of a canvas', () => {
       assert.deepStrictEqual(problems, [])
       assert.deepStrictEqual(apart(cases, Written), [])
       for (const { state, event, now, after, told } of cases) {
-        const gives = told.filter(({ _tag }) => _tag === 'Give').length
-        const lets_go = told.some(({ _tag }) => _tag === 'LetGo')
+        const gives = Arr.countBy(told, ({ _tag }) => _tag === 'Give')
+        const lets_go = Arr.some(told, ({ _tag }) => _tag === 'LetGo')
         const waits = state._tag === 'Filming' && state.until > now
         if (waits) assert.strictEqual(gives, 0, 'a frame waits for its time')
         if ('until' in after) assert.isAtMost(after.until, Math.max(now + (after._tag === 'Resting' ? IDLE_MS : HELD_MS), 'until' in state ? state.until : 0))

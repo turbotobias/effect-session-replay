@@ -7,6 +7,8 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import { afterAll, afterEach, assert, beforeAll, beforeEach, describe, it, vi } from '@effect/vitest'
 import * as Arr from 'effect/Array'
 import * as Effect from 'effect/Effect'
+import { Base64 } from 'effect/encoding'
+import * as Result from 'effect/Result'
 
 import { take_canvases } from '../src/canvas/take'
 import { wait } from './recorders'
@@ -14,20 +16,20 @@ import { wait } from './recorders'
 /* ── A browser that draws words ──────────────────────────────────────────── */
 
 const clock = { now: 0 }
-const timers: Array<{ readonly at: number; readonly then: () => void }> = []
-const later = (ms: number, then: () => void) => void timers.push({ at: clock.now + ms, then })
+const timers: Array<{ readonly at: number; readonly ring: () => void }> = []
+const later = (ms: number, ring: () => void) => void timers.push({ at: clock.now + ms, ring })
 /** `ms` go by: each timer at its time, and what the page does after it. */
 const goes = Effect.fnUntraced(function* (ms: number) {
   const till = clock.now + ms
   yield* wait(0)
   for (;;) {
-    const next = timers.filter(({ at }) => at <= till).toSorted((a, b) => a.at - b.at)[0]
+    const next = Arr.reduce(timers, undefined, (first: (typeof timers)[number] | undefined, one) => (one.at <= till && (first === undefined || one.at < first.at) ? one : first))
     if (next === undefined) break
     timers.splice(timers.indexOf(next), 1)
     clock.now = Math.max(clock.now, next.at)
     // What WebGL drew is gone once the browser has shown it.
     for (const { canvas } of drawn_by_gl) shows.delete(canvas)
-    next.then()
+    next.ring()
     yield* wait(0)
   }
   clock.now = till
@@ -123,6 +125,7 @@ const pen_of = (canvas: HTMLCanvasElement): Pen => {
 
 beforeAll(() => {
   GlobalRegistrator.register({ url: 'https://sample.test/' })
+  // oxlint-disable-next-line typescript/unbound-method -- the browser's own: called as `getContext.call(this, …)`
   const { getContext } = HTMLCanvasElement.prototype
   Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', {
     configurable: true,
@@ -164,7 +167,7 @@ const taking = Effect.fnUntraced(function* (page: ReadonlyArray<HTMLCanvasElemen
   const { found, stop } = take_canvases({
     select: 'canvas',
     name: (canvas) => (canvas.isConnected ? 1 : undefined),
-    say: (_name, { bytes, n }) => void said.push({ at: clock.now - from, picture: new TextDecoder().decode(Uint8Array.from(atob(bytes), (letter) => letter.charCodeAt(0))), alone: n === 0 }),
+    say: (_name, { bytes, n }) => void said.push({ at: clock.now - from, picture: Result.getOrThrow(Base64.decodeString(bytes)), alone: n === 0 }),
     seen: () => true,
     later,
     missed: (cause) => void missed.push(String(cause)),
