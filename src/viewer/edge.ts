@@ -44,7 +44,7 @@ export const edge = Effect.gen(function* () {
     timing: {
       now: () => time.currentTimeMillisUnsafe(),
       later: (ms: number, then: () => void) => {
-        const fiber = start(Effect.andThen(Effect.sleep(ms), Effect.sync(then)))
+        const fiber = start(Effect.sleep(ms).pipe(Effect.andThen(Effect.sync(then))))
         return () => fiber.interruptUnsafe()
       },
     },
@@ -85,14 +85,17 @@ export const place = Effect.gen(function* () {
   return {
     begin: <A>(what: Effect.Effect<A, never, Scope.Scope>, answer: (came: A) => void): (() => void) => {
       const here = Scope.forkUnsafe(around)
-      const fiber = run(Ref.get(left).pipe(Effect.flatten, Effect.andThen(what), Scope.provide(here))).pipe(Fiber.runIn(here))
-      run(Ref.set(there, Effect.asVoid(Fiber.await(fiber))))
+      const fiber = run(left.pipe(Ref.get, Effect.flatten, Effect.andThen(what), Scope.provide(here))).pipe(Fiber.runIn(here))
+      run(there.pipe(Ref.set(fiber.pipe(Fiber.await, Effect.asVoid))))
       // In a fiber of its own: the machine may close this one's Scope as it hears.
       fiber.addObserver((exit) => {
         if (Exit.isSuccess(exit)) run(Effect.sync(() => answer(exit.value)))
       })
-      return () => void run(Ref.set(left, Effect.asVoid(Fiber.await(run(Scope.close(here, Exit.void))))))
+      return () => {
+        const closed = run(Scope.close(here, Exit.void))
+        run(left.pipe(Ref.set(closed.pipe(Fiber.await, Effect.asVoid))))
+      }
     },
-    answered: Effect.flatten(Ref.get(there)),
+    answered: there.pipe(Ref.get, Effect.flatten),
   }
 })

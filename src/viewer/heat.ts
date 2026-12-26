@@ -132,7 +132,10 @@ export const heating = Effect.fnUntraced(function* (ask: TAsk, listening: TEdge[
     // Where a page lies beneath, the sheet is its own.
     if (state._tag === 'Bare') blank(sheet, BARE[state.why])
     else if (state._tag === 'Listing' || state._tag === 'Reading' || state._tag === 'Unread') sheet.replaceChildren()
-    Option.map(Ref.getUnsafe(layer), (one) => one.draw(sum, what))
+    layer.pipe(
+      Ref.getUnsafe,
+      Option.map((one) => one.draw(sum, what)),
+    )
     named.replaceChildren(
       ...Arr.map(what === 'scroll' ? heat_far(sum) : [], ({ share, down }) =>
         el('div', { class: 'moment' }, el('span', { class: 'at' }, `${share * 100}%`), el('span', { class: 'what' }, `got ${Math.round(down * 100)}% of the way down`)),
@@ -209,12 +212,9 @@ export const heating = Effect.fnUntraced(function* (ask: TAsk, listening: TEdge[
     if (Result.isFailure(got)) return { _tag: 'Broke' }
     const listed = got.success.pages
     const was = pages.value
-    const path = Option.map(
-      Option.orElse(
-        Arr.findFirst(listed, (one) => one.path === was),
-        () => Arr.head(listed),
-      ),
-      (one) => one.path,
+    const path = Arr.findFirst(listed, (one) => one.path === was).pipe(
+      Option.orElse(() => Arr.head(listed)),
+      Option.map((one) => one.path),
     )
     pages.replaceChildren(...Arr.map(listed, (one) => el('option', { value: one.path }, `${one.path} (${one.visits})`)))
     if (Option.isNone(path)) return { _tag: 'NoPages' }
@@ -246,7 +246,7 @@ export const heating = Effect.fnUntraced(function* (ask: TAsk, listening: TEdge[
         const device = device_named(dataset['device'])
         if (Option.isSome(device)) return Effect.sync(() => map.send({ _tag: 'Pick', device: device.value }))
         const picked = Arr.findFirst(HEAT_KINDS, (one) => one === dataset['kind'])
-        return Option.isSome(picked) ? Effect.andThen(Ref.set(kind, picked.value), Effect.sync(draw)) : Effect.void
+        return Option.isSome(picked) ? kind.pipe(Ref.set(picked.value), Effect.andThen(Effect.sync(draw))) : Effect.void
       },
     }),
   )

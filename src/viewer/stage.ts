@@ -75,11 +75,11 @@ export const staging = Effect.fnUntraced(function* (ask: TAsk, { listening, timi
   /** What was read of the visit read last. */
   const read = yield* Ref.make<TRead>({ events: [], have: new Set(), censor: censorer(), lost: false })
   /** Who waits for what was asked for last. */
-  const waits = yield* Ref.make(yield* Deferred.make<void>())
+  const waits = yield* Deferred.make<void>().pipe(Effect.flatMap(Ref.make))
   const at = yield* place
 
   /** The open visit's player, when there is one, and what to do with it. */
-  const with_player = (then: (made: TDomPlayer) => void) => void Option.map(Ref.getUnsafe(player), then)
+  const with_player = (then: (made: TDomPlayer) => void) => void player.pipe(Ref.getUnsafe, Option.map(then))
 
   const fit = (box: HTMLElement, width: number, height: number) => {
     const scale = Math.min(screen.clientWidth / width, screen.clientHeight / height, 1)
@@ -147,7 +147,10 @@ export const staging = Effect.fnUntraced(function* (ask: TAsk, { listening, timi
   /** The newest visit there is; else the stage says why there is none. */
   const newest = Effect.fnUntraced(function* (): Effect.fn.Return<Event> {
     const listed = yield* Effect.result(ask.list({}))
-    const first = Option.flatMap(Result.getSuccess(listed), ({ replays }) => Arr.head(replays))
+    const first = listed.pipe(
+      Result.getSuccess,
+      Option.flatMap(({ replays }) => Arr.head(replays)),
+    )
     if (Option.isSome(first)) return { _tag: 'Found', name: first.value.name }
     blank(screen, Result.isFailure(listed) ? denied(listed.failure) : SAID.waiting)
     return { _tag: 'Nobody' }
@@ -238,7 +241,10 @@ export const staging = Effect.fnUntraced(function* (ask: TAsk, { listening, timi
   /** What is asked for next on the stage, and a wait until it is there, or something else was asked for. */
   const show = Effect.fnUntraced(function* (event: Event) {
     const here = yield* Deferred.make<void>()
-    yield* Effect.flatMap(Ref.getAndSet(waits, here), (before) => Deferred.done(before, Exit.void))
+    yield* waits.pipe(
+      Ref.getAndSet(here),
+      Effect.flatMap((before) => Deferred.done(before, Exit.void)),
+    )
     stage.send(event)
     yield* Deferred.await(here)
   })

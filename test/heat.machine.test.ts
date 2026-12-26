@@ -1,14 +1,16 @@
 import { apart, check } from '@turbotobias/interlock'
 import { assert, describe, it } from '@effect/vitest'
+import * as Arr from 'effect/Array'
 import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
 
 import { Heat } from '../src/viewer/heat.machine'
 import { Heat as Written, type State } from '../src/viewer/heat.written'
 
 /** The page beneath the map, where there is one. */
 const beneath = (state: State): string | false => {
-  const lay = Written.work(state).find((one) => one._tag === 'lay')
-  return lay === undefined ? false : `${lay.path} on a ${lay.device}`
+  const lay = Arr.findFirst(Written.work(state), (one) => one._tag === 'lay')
+  return Option.isSome(lay) && `${lay.value.path} on a ${lay.value.device}`
 }
 
 describe('the viewer’s heatmap', () => {
