@@ -97,6 +97,10 @@ export function start(
   let running: ReadonlyArray<Running> = []
   let rings = Number.POSITIVE_INFINITY
   let unset: Stop | void
+  let latest = Number.NEGATIVE_INFINITY
+
+  /** Never earlier than it was: a clock that is set back holds no deadline up. */
+  const clock = () => (latest = Math.max(latest, now()))
 
   const sink: Told<unknown, unknown> = {
     tell: (command) => void told.push(command),
@@ -112,15 +116,18 @@ export function start(
     unset?.()
     unset = undefined
     rings = at
-    if (at !== Number.POSITIVE_INFINITY)
-      unset = later(Math.min(Math.max(0, at - now()), FARTHEST), () => ring(at))
+    if (at === Number.POSITIVE_INFINITY) return
+    const wait = Math.max(0, at - clock())
+    unset = later(Math.min(wait, FARTHEST), () => ring(at, wait <= FARTHEST))
   }
 
-  const ring = (set: number) => {
+  /** `whole`: all of the wait is over, whatever the clock says. */
+  const ring = (set: number, whole: boolean) => {
     if (set !== rings) return
+    if (whole) latest = Math.max(latest, set)
     rings = Number.POSITIVE_INFINITY
     unset = undefined
-    const next = machine.wake?.(state, now(), sink) ?? state
+    const next = machine.wake?.(state, clock(), sink) ?? state
     if (next === state) arm()
     go(next)
   }
@@ -162,13 +169,13 @@ export function start(
 
   const send = (event: unknown) => {
     refused = null
-    const next = machine.step(state, event, now(), sink)
+    const next = machine.step(state, event, clock(), sink)
     const refusal = refused
     go(next)
     return refusal
   }
 
-  go(machine.wake?.(from, now(), sink) ?? from)
+  go(machine.wake?.(from, clock(), sink) ?? from)
   return {
     get state() {
       return state
