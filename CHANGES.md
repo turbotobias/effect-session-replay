@@ -3,11 +3,17 @@
 Every change to the core gets a line here (DESIGN.md, "Rules for anyone changing the core"). The log only grows: a console on a newer
 core reads a visit an older one recorded. `adopt.mjs` prints what lies between a product's pin and the new one.
 
-## v0.15.2 — 2026-12-26 · An iPhone app's visits say whose they are too
+## v0.15.2 — 2026-12-26 · An iPhone app's visits, and a script's sign-ups, say whose they are too
 
 - **`ReplayOptions(headers:)`**: an app's own headers on every request of the recorder's. It had no way to send `x-ours` and `x-app-channel`,
   so a visit recorded on the owner's phone, or in a simulator, was taken for a person's. None replaces one of the recorder's own.
-- **To do in a product**: an app that records passes the two headers it sends with its other requests. The web is as it was.
+- **A script in a phone's name is a robot everywhere, not in its visits alone.** Of one product's 69 sign-ups, about 50 were its own scripts': each
+  ran a browser that says it is somebody's phone, which only the page can see through (`navigator.webdriver`). The gate now has such a browser
+  say so to its own server, in a cookie that ends with it (`automated`), and `who_asks` and `ours_layer` read it: a sign-up, an error or a message it
+  sends is `robot`/`automated`, as its visit was. No reader is given a cookie. A mark still says more (`OURS_MARK`).
+- `claims_in(request)` (`effect-session-replay/who-mark`): what a request says of itself, for a product that has no secret to read marks with.
+- **To do in a product**: an app that records passes the two headers it sends with its other requests. The web: nothing, where it reads requests
+  with `who_asks`; one that builds the evidence itself uses `claims_in`.
 
 ## v0.15.1 — 2026-12-26 · Whose visit it is
 

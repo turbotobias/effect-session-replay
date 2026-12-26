@@ -36,7 +36,8 @@ export const who_of = (evidence: TEvidence): TSaid => {
   if (evidence.payment === true) return { who: 'test', why: 'payment' }
   if (AI_AGENT.test(evidence.agent ?? '')) return { who: 'claude', why: 'agent' }
   if (own_build(evidence.channel)) return { who: 'test', why: 'build' }
-  if (says_machine(evidence.agent ?? '') || brands_told(brands_in(evidence.brands ?? ''))) return { who: 'robot', why: 'automated' }
+  if (evidence.automated === true || says_machine(evidence.agent ?? '') || brands_told(brands_in(evidence.brands ?? '')))
+    return { who: 'robot', why: 'automated' }
   if (evidence.robot_network === true) return { who: 'robot', why: 'network' }
   return PERSON
 }

@@ -40,6 +40,13 @@ export const brands_told = (brands: ReadonlyArray<string> | undefined): boolean 
 /** The brands a `Sec-CH-UA` header names: `"Chromium";v="156", "Not:A-Brand";v="8"`. */
 export const brands_in = (header: string): ReadonlyArray<string> => Array.from(header.matchAll(/"([^"]*)";v=/g), (found) => found[1] ?? '')
 
+/**
+ * The cookie a page driven by automation sets, in its own browser: a script that takes a phone's name says nothing of
+ * itself to the server, and `navigator.webdriver` is only the page's to read. The gate writes it (`tab_now`), so all the
+ * browser asks for from then on says it, a sign-up as well as a visit. A claim, as its name is: it hides nobody else.
+ */
+export const AUTOMATED_COOKIE = 'automated'
+
 /** What scripts call themselves. A tool that says nothing is not one of them: a webhook, and an app, have names of their own. */
 const SCRIPT = /^(curl|wget|python|node|undici|go-http-client|ruby|java|axios)\b/i
 

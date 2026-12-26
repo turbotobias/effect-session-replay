@@ -31,7 +31,7 @@ export type TWho = typeof Who.Type
  *
  * - `build` — the app says it runs in a simulator, or was put on the phone by a developer;
  * - `agent` — the browser's own name says an AI agent drives it;
- * - `automated` — the browser's own name says it is a machine;
+ * - `automated` — the browser's own name says it is a machine, or its page found that a script drives it;
  * - `network` — from a known robot's network;
  * - `log` — matched afterwards with what the owner's own machine wrote down of its work;
  * - `none` — nothing did.
@@ -82,6 +82,8 @@ export const Evidence = Schema.Struct({
   agent: Schema.optional(Schema.String),
   /** The names a Chromium browser goes by, `Sec-CH-UA`. */
   brands: Schema.optional(Schema.String),
+  /** Its page found that a script drives it, and said so (`AUTOMATED_COOKIE`). */
+  automated: Schema.optional(Schema.Boolean),
   /** The network it came from, as Cloudflare numbers it, is a known robot's (`robot_network`). */
   robot_network: Schema.optional(Schema.Boolean),
 })

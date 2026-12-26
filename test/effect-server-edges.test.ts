@@ -5,11 +5,13 @@
  * TestClock.
  */
 import { assert, describe, it } from '@effect/vitest'
+import * as Arr from 'effect/Array'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
 import * as Record from 'effect/Record'
 import * as Schema from 'effect/Schema'
+import * as Str from 'effect/String'
 import { HttpRouter, HttpServerRequest } from 'effect/http'
 import { TestClock } from 'effect/testing'
 import { afterEach, vi } from 'vitest'
@@ -164,7 +166,16 @@ describe('the gate', () => {
   })
 
   it('reads the tab once, never a throw: storage refused is a tab that cannot record', () => {
-    vi.stubGlobal('document', { cookie: 'replay=on' })
+    // A jar, as a browser's is: writing one cookie leaves the others.
+    const jar = ['replay=on']
+    vi.stubGlobal('document', {
+      get cookie() {
+        return Arr.join(jar, '; ')
+      },
+      set cookie(line: string) {
+        jar.push(Arr.headNonEmpty(Str.split(line, ';')))
+      },
+    })
     vi.stubGlobal('navigator', {
       userAgent: 'agent',
       webdriver: true,
@@ -173,7 +184,7 @@ describe('the gate', () => {
     })
     vi.stubGlobal('sessionStorage', {})
     assert.deepStrictEqual(tab_now('/here'), {
-      cookie: 'replay=on',
+      cookie: 'replay=on; automated=1',
       agent: 'agent',
       brands: ['Chromium', 'Google Chrome'],
       automated: true,
@@ -188,7 +199,10 @@ describe('the gate', () => {
       },
     })
     vi.stubGlobal('navigator', { userAgent: 'agent' })
+    jar.length = 0
     const refused = tab_now('/')
+    // Nobody a script does not drive is given a cookie.
+    assert.deepStrictEqual(jar, [])
     assert.isFalse(refused.able)
     assert.isUndefined(refused.brands)
     assert.isFalse(refused.automated)

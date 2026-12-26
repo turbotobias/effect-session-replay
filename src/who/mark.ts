@@ -29,6 +29,7 @@ import { HttpServerRequest, HttpServerResponse } from 'effect/http'
 
 import { CHOICE_SECONDS } from '../gate'
 import { ReplayOurs } from '../seams'
+import { AUTOMATED_COOKIE } from './agent'
 import { channel_in, CHANNEL_HEADER, MARK_HEADER, PERSON, who_of } from './index'
 import { Who, Why, type TEvidence, type TSaid, type TWho } from './shape'
 
@@ -122,7 +123,16 @@ const cookie_in = (request: HttpServerRequest.HttpServerRequest, name: string): 
 export const mark_in = (request: HttpServerRequest.HttpServerRequest, cookie: string): Option.Option<string> =>
   Option.orElse(Option.fromUndefinedOr(request.headers[MARK_HEADER]), () => cookie_in(request, cookie))
 
-/** What a request says of itself, for `who_of`: its mark once it held, its browser and its build. The product adds what it knows. */
+/** What any request says of itself, with no mark to read: its browser, whether a script drives it, and its build. */
+export const claims_in = (request: HttpServerRequest.HttpServerRequest) =>
+  ({
+    channel: channel_in(request.headers[CHANNEL_HEADER]),
+    agent: request.headers['user-agent'],
+    brands: request.headers['sec-ch-ua'],
+    automated: Option.isSome(cookie_in(request, AUTOMATED_COOKIE)),
+  }) satisfies TEvidence
+
+/** The same with its mark, once that held: what `who_of` reads. The product adds what it knows. */
 export const evidence_in = Effect.fn('replay.who.evidence')(function* (
   request: HttpServerRequest.HttpServerRequest,
   signing: TSigning & { readonly cookie: string },
@@ -131,12 +141,7 @@ export const evidence_in = Effect.fn('replay.who.evidence')(function* (
     onNone: () => Effect.succeedNone,
     onSome: (value) => mark_read(signing, value),
   })
-  return {
-    mark: Option.getOrUndefined(mark),
-    channel: channel_in(request.headers[CHANNEL_HEADER]),
-    agent: request.headers['user-agent'],
-    brands: request.headers['sec-ch-ua'],
-  } satisfies TEvidence
+  return { ...claims_in(request), mark: Option.getOrUndefined(mark) } satisfies TEvidence
 })
 
 /** Who is asking, from the request and what the product knows besides (a session, a place made for testing). */
@@ -223,7 +228,7 @@ export const ours_layer = (given: {
     who: Effect.fn('replay.who.visit')(function* (request: HttpServerRequest.HttpServerRequest, seen: TEvidence): Effect.fn.Return<TSaid> {
       const known = { ...seen, ...(yield* knows(request)) }
       return yield* Option.match(given.signing, {
-        onNone: () => Effect.succeed(who_of({ agent: request.headers['user-agent'], brands: request.headers['sec-ch-ua'], ...known })),
+        onNone: () => Effect.succeed(who_of({ ...claims_in(request), ...known })),
         onSome: (signing) => who_asks(request, { ...signing, cookie: given.cookie }, known),
       })
     }),

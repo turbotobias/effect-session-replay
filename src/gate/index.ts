@@ -26,7 +26,7 @@
  */
 
 // @effect-diagnostics preferEffectArray:off preferEffectString:off every page's first load: effect/Array and effect/String add 459 bytes to the gate's 677, gzipped
-import { brands_told, MACHINE } from '../who/agent'
+import { AUTOMATED_COOKIE, brands_told, MACHINE } from '../who/agent'
 import type { GateRules, Tab } from './shapes'
 
 export { brands_told } from '../who/agent'
@@ -37,7 +37,7 @@ export { brands_told } from '../who/agent'
  * file too (the door's `choice_in` is here; `tsconfig.worker.json`). In a
  * browser they are the page's; on a Worker nothing reads them.
  */
-declare const document: { readonly cookie: string }
+declare const document: { cookie: string }
 declare const location: { readonly pathname: string }
 
 /**
@@ -109,16 +109,19 @@ export const not_recorded = (tab: TTab, rules: TGateRules): TNotRecorded | null 
 /**
  * This tab, read once, on the page the product says it is on (its
  * `ReplayPages.here`; the address's path by default) — never a throw: a browser's `navigator` is not always
- * what its types say, and a private window may refuse its storage.
+ * what its types say, and a private window may refuse its storage. One a script drives says so to its own server from
+ * here on, for as long as the browser is open (`AUTOMATED_COOKIE`): a sign-up it sends is no person's either.
  */
 export const tab_now = (path: string = location.pathname): TTab => {
   const nav: object = Object(navigator)
   const said = Reflect.get(Object(Reflect.get(nav, 'userAgentData')), 'brands')
+  const automated = Reflect.get(nav, 'webdriver') === true
+  if (automated) document.cookie = `${AUTOMATED_COOKIE}=1; Path=/; SameSite=Lax`
   return {
     cookie: document.cookie,
     agent: navigator.userAgent,
     brands: Array.isArray(said) ? said.map((entry) => String(Reflect.get(Object(entry), 'brand'))) : undefined,
-    automated: Reflect.get(nav, 'webdriver') === true,
+    automated,
     asked_not: Reflect.get(nav, 'globalPrivacyControl') === true || Reflect.get(nav, 'doNotTrack') === '1',
     able: Reflect.has(globalThis, 'CompressionStream') && storage_kept(),
     path,

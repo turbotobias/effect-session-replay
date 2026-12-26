@@ -53,6 +53,8 @@ const TABLE: ReadonlyArray<readonly [name: string, evidence: TEvidence, said: st
   ['the App Store’s build', { channel: 'store' }, 'person/none', false],
   ['a headless browser', { agent: HEADLESS }, 'robot/automated', false],
   ['a headless browser that hides it in its name, not in its brands', { agent: MAC, brands: '"HeadlessChrome";v="156", "Chromium";v="156"' }, 'robot/automated', false],
+  ['a script in a phone’s name, which its page gave away', { agent: LINE, automated: true }, 'robot/automated', false],
+  ['a film in a phone’s name, with its mark', { agent: LINE, automated: true, mark: 'test' }, 'test/mark', true],
   ['a crawler', { agent: CLAUDE_BOT }, 'robot/automated', false],
   ['a script', { agent: 'curl/8.7.1' }, 'robot/automated', false],
   ['a webhook, which is no robot of anybody’s', { agent: 'Stripe/1.0 (+https://stripe.com/docs/webhooks)' }, 'person/none', false],
@@ -120,6 +122,9 @@ describe('the mark', () => {
       const by_header = yield* who_asks(asked('https://shop.example/', { 'x-ours': mark, 'x-app-channel': 'store' }), COOKIE)
       const neither = yield* who_asks(asked('https://shop.example/', { 'user-agent': MAC }), COOKIE)
       assert.deepStrictEqual([by_cookie, by_header, neither], [{ who: 'owner', why: 'mark' }, { who: 'owner', why: 'mark' }, PERSON])
+      // A script that took a phone's name: only its page could tell, and the gate had it say so (test/effect-server-edges.test.ts).
+      const scripted = yield* who_asks(asked('https://shop.example/', { cookie: 'a=1; automated=1', 'user-agent': LINE }), COOKIE)
+      assert.deepStrictEqual(scripted, { who: 'robot', why: 'automated' })
       const simulated = yield* evidence_in(asked('https://shop.example/', { 'x-app-channel': 'simulator' }), COOKIE)
       assert.strictEqual(simulated.channel, 'simulator')
       const cookie = `shop_replay=${mark}`
