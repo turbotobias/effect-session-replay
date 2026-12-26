@@ -29,7 +29,7 @@ struct Page: Sendable {
   private var there: Set<Int> = []
   private var weight = 0
 
-  /// All the pictures since recording began, in characters. Past it a new one stays kept back: the memory is the app's.
+  /// All the pictures of a visit, in characters. Past it a new one stays kept back: the memory is the app's.
   static let picturesMost = 12_000_000
 
   /// The pixels of a picture made ready: a rule for each new one, and the same class for one seen before.

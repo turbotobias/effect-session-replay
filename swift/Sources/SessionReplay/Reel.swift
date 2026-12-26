@@ -148,15 +148,21 @@ actor Reel {
 
   /* ── The visit ──────────────────────────────────────────────────────────── */
 
-  /// Where the visit moves, by what happened or, with none, by the clock alone; what that tells is done in order.
+  /// Where the visit moves, by what happened or, with none, by the clock alone. What was due by now comes first, and all
+  /// it tells is done in the state that leaves: what happened only came late to it.
   private func hear(_ event: Visit.Event?) {
-    var told: [Visit.Command] = []
     let now = Int64((ContinuousClock.now - born) / .milliseconds(1))
-    if let event {
-      Visit.step(&visit, event, now: now) { told.append($0) }
-    } else {
-      Visit.wake(&visit, now: now) { told.append($0) }
-    }
+    var told: [Visit.Command] = []
+    Visit.wake(&visit, now: now) { told.append($0) }
+    run(told)
+    guard let event else { return }
+    told = []
+    Visit.step(&visit, event, now: now) { told.append($0) }
+    run(told)
+  }
+
+  /// What the visit tells, done in order.
+  private func run(_ told: [Visit.Command]) {
     for one in told {
       switch one {
       case .begin(let at): begin(Int(at))
@@ -248,10 +254,9 @@ actor Reel {
 
   private func look(_ seen: Sheet, _ pixels: [Pixels], _ at: Int) {
     guard let far = visit.far else { return }
-    // Each is told of once, and is on the screen of the visits after this one too.
-    for one in pixels { page.learn(number: one.number, hash: one.hash, css: one.address) }
     if far.next == .new { hear(.looked(at: Int64(at))) }
     guard visit.goesOn else { return }
+    for one in pixels { page.learn(number: one.number, hash: one.hash, css: one.address) }
     if whole || sheet.map({ $0.width != seen.width || $0.height != seen.height }) ?? true {
       if whole || sheet == nil { opened(seen, at) } else { add(WireEvent(at: at, what: .screen(path: path, width: seen.width, height: seen.height))) }
     }
@@ -276,6 +281,8 @@ actor Reel {
     head = Head(started: at, last: at, width: 0, height: 0, signedIn: fixed.signedIn, about: fixed.about, tags: fixed.tags)
     sheet = nil
     whole = true
+    // Its elements and pictures are numbered from the start: nothing in it says that another came before.
+    page = Page()
   }
 
   /// What waits, let go of, but for one that may be on its way: the next look is said whole.

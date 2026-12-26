@@ -84,6 +84,8 @@ struct Pace: Sendable, Equatable {
     /// The main thread worked since the last look: what is on the screen may be something else.
     private var stale = true
     private var last: Sheet?
+    /// When the app was left, while it is.
+    private var leftAt: Int?
     private var lastAt = 0.0
     private var changedAt = 0.0
     /// Where nothing may be known of a finger, and where only which field it is.
@@ -250,10 +252,12 @@ struct Pace: Sendable, Equatable {
 
     private func left() {
       hear(.left)
+      let at = Moment.now()
+      leftAt = at
       let time = Borrowed()
       time.task = UIApplication.shared.beginBackgroundTask(withName: "replay") { time.back() }
       DispatchQueue.main.asyncAfter(deadline: .now() + Watch.leaving) { time.back() }
-      news.yield(.away(at: Moment.now(), done: { Task { @MainActor in time.back() } }))
+      news.yield(.away(at: at, done: { Task { @MainActor in time.back() } }))
     }
 
     /// The time iOS lends an app that is left, handed back once.
@@ -272,7 +276,11 @@ struct Pace: Sendable, Equatable {
       stale = true
       over.withLock { $0 = false }
       last = nil
-      news.yield(.back(at: Moment.now()))
+      let at = Moment.now()
+      // Long enough for another visit, which has none of the pictures of the last: each is told of again.
+      if let leftAt, Int64(at - leftAt) > Visit.GAP_MS { eye.forget() }
+      leftAt = nil
+      news.yield(.back(at: at))
     }
 
     /* ── Fingers ──────────────────────────────────────────────────────────── */

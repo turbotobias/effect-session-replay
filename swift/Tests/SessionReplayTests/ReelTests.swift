@@ -390,21 +390,67 @@ private final class Said: Sendable {
     #expect(head.contains(#""pages":["/account"]"#))
   }
 
-  @Test func `the next visit shows the pictures that were taken in the last`() async throws {
+  /// A look at one picture, and at a box, whose pixels are told of if they are `told`.
+  private func picture(_ number: Int, told: [Pixels], at: Int) -> News {
+    let place = Place(CGRect(x: 0, y: 0, width: 1, height: 1))
+    let parts = [Part(key: 1, parent: nil, what: .picture(number), place: place), Part(key: UInt(number) + 1, parent: nil, what: .box, place: place)]
+    return .look(Sheet(width: 402, height: 874, dark: false, parts: parts), pixels: told, at: at)
+  }
+
+  @Test func `nothing in a visit says that it came after another`() async throws {
     let door = Door()
     let reel = try reel(door)
-    let place = Place(CGRect(x: 0, y: 0, width: 1, height: 1))
-    let sheet = Sheet(width: 402, height: 874, dark: false, parts: [Part(key: 1, parent: nil, what: .picture(1), place: place)])
-    // Each is told of once: whoever reads them knows which it has read.
-    await reel.take(.look(sheet, pixels: [Pixels(number: 1, width: 1, height: 1, bytes: [255, 0, 0, 255])], at: 1_000))
+    let red = Pixels(number: 1, width: 1, height: 1, bytes: [255, 0, 0, 255])
+    let blue = Pixels(number: 2, width: 1, height: 1, bytes: [0, 0, 255, 255])
+    await reel.take(picture(1, told: [red], at: 1_000))
+    await reel.take(picture(2, told: [blue], at: 1_100))
     await leave(reel, at: 2_000)
     await reel.take(.back(at: 2_000 + Self.long))
-    await reel.take(.look(sheet, pixels: [], at: 2_100 + Self.long))
+    // Whoever reads them reads them again, for another visit.
+    await reel.take(picture(3, told: [Pixels(number: 3, width: 1, height: 1, bytes: [0, 0, 255, 255])], at: 2_100 + Self.long))
     await leave(reel, at: 3_000 + Self.long)
-    for chunk in 0..<2 {
-      let said = try await door.text(chunk)
-      #expect(said.contains("background-image:url(data:image") && said.contains(#""class":"p p1""#), "visit \(chunk)")
-    }
+    let (first, next) = (try await door.text(0), try await door.text(1))
+    #expect(next.contains("background-image:url(data:image") && next.contains(#""class":"p p1""#))
+    func least(_ said: String) -> Int? { said.matches(of: #/"id":(\d+)/#).compactMap { Int($0.1) }.filter { $0 > 100 }.min() }
+    #expect(least(first) == 101 && least(next) == 101)
+  }
+
+  /// Seven million characters that no picture can be made smaller of, and most of a second to make them.
+  private func noise(_ number: Int) -> Pixels {
+    var bytes = [UInt8](repeating: 0, count: 1_200 * 1_200 * 4)
+    bytes.withUnsafeMutableBytes { all in all.baseAddress.map { arc4random_buf($0, all.count) } }
+    return Pixels(number: number, width: 1_200, height: 1_200, bytes: bytes)
+  }
+
+  @Test func `a visit has all the room for pictures there is, whatever the last one took`() async throws {
+    let door = Door()
+    let reel = try reel(door)
+    await reel.take(picture(10, told: [noise(10), noise(11)], at: 1_000))
+    await leave(reel, at: 2_000)
+    await reel.take(.back(at: 2_000 + Self.long))
+    await reel.take(picture(1, told: [Pixels(number: 1, width: 1, height: 1, bytes: [0, 0, 255, 255])], at: 2_100 + Self.long))
+    await leave(reel, at: 3_000 + Self.long)
+    let last = try await door.text(await door.asked.count - 1)
+    #expect(last.contains("background-image:url(data:image"))
+  }
+
+  @Test func `refused as more was due to go, only what was refused counts`() async throws {
+    let door = Door([.status(400), .status(400)])
+    let reel = try reel(door) { $0.every = .milliseconds(200) }
+    let first = look(0, at: 1_000)
+    let heavy = noise(1)
+    await door.shut(true)
+    await reel.take(first)
+    for _ in 0..<1_000 { if await door.asked.isEmpty { try await Task.sleep(for: .milliseconds(5)) } else { break } }
+    await reel.take(step("one", at: 1_100))
+    // Busy past the time it was due, and the refusal heard first.
+    async let busy: Void = reel.take(picture(2, told: [heavy], at: 1_200))
+    try await Task.sleep(for: .milliseconds(20))
+    await door.shut(false)
+    await busy
+    for _ in 0..<1_000 { if await door.asked.count < 3 { try await Task.sleep(for: .milliseconds(5)) } else { break } }
+    #expect(await !reel.over)
+    #expect(await door.asked.count >= 3)
   }
 
   @Test func `stopped, it holds no app's time`() async throws {

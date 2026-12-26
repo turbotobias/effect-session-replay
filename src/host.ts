@@ -84,7 +84,7 @@ const same = (left: Tagged, right: Tagged): boolean => {
 
 export function start<S, E, C, R, W>(
   machine: Written<S, E, C, R, W>,
-  host: Host<NoInfer<S>, NoInfer<E>, NoInfer<C>, NoInfer<W>>,
+  host: Host<NoInfer<S>, NoInfer<E>, NoInfer<C>, W>,
 ): Hosted<S, E, R>
 export function start(
   machine: Written<unknown, unknown, unknown, unknown, Tagged>,
@@ -168,6 +168,8 @@ export function start(
   }
 
   const send = (event: unknown) => {
+    // What was due by now first, and all it tells, in the state it left: the event only came late to it.
+    go(machine.wake?.(state, clock(), sink) ?? state)
     refused = null
     const next = machine.step(state, event, clock(), sink)
     const refusal = refused
