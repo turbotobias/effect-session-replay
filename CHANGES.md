@@ -60,6 +60,7 @@ What it costs, kB gzipped (`node scripts/cost.mjs --payload`). What grew is what
   `forgotten/`. Keeping a chunk reads the bucket once more, and lists it once for any chunk but number 0. `forgotten` may be told more than once of one visit.
 - **More taps are marked dead**: those a page left unanswered after ones it had answered were missed before. An app that builds the Swift package needs
   Swift 6.1 (Xcode 16.3).
+- A release no longer waits on a product that `stays` where it is (`products.json`): Keawloon, on v0.9.0.
 
 ## v0.15.2 — 2026-12-26 · An iPhone app's visits, and a script's sign-ups, say whose they are too
 

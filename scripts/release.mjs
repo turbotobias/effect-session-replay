@@ -14,6 +14,7 @@
  *    by accident (a product pins only tags), then for every product in products.json: a scratch
  *    worktree of its own branch, the pin moved to the candidate's commit (`adopt.mjs --ref`), its
  *    install, its tests (the conformance among them) and the untouched check;
+ *    One that `stays` on an older release is not checked: none of this reaches it.
  * 5. only when every product is green: main moves to the release's commit, the tag `v<x.y.z>`
  *    is made and pushed. A red product leaves no tag, main where it was and the release's commit
  *    on the candidate branch: fix the core, or the product's seam first, and run it again.
@@ -82,7 +83,7 @@ const said = [...changes.matchAll(/^## v(\d+\.\d+\.\d+)/gm)].map((match) => matc
 if (said[0] !== version) fail(`CHANGES.md's first section is v${said[0] ?? 'nothing'}: write v${version}'s, what a product must do, first`)
 
 const products = JSON.parse(readFileSync(join(CORE, 'products.json'), 'utf8'))
-  .products.filter((product) => only === undefined || product.name === only)
+  .products.filter((product) => (only === undefined ? product.stays === undefined : product.name === only))
   .map((product) => ({ ...product, branch: branches[product.name] ?? product.branch }))
 if (only !== undefined && products.length === 0) fail(`products.json names no "${only}"`)
 for (const name of Object.keys(branches))

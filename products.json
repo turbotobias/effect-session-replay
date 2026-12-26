@@ -1,5 +1,5 @@
 {
-  "$comment": "Every product on the core. scripts/release.mjs checks each against a candidate before a tag: a release that turns one red is not made. A product's `test` starts with its own type check, the one it holds a merge to: the core is compiled in the product's program, beside its types (v0.11.0 went out red in two). A product joins `products` in the change that moves it onto the core; `waiting` says what each other one needs first (DESIGN.md, 'Products'). A product's `probe` is what scripts/probe.mjs needs to record a visit of its own there every night, through production, and play it: its origin, its format, its gate's cookie, its ingest base, the public page it opens (or, for a product that records only a visit its guest shares, an invented page with its production recorder), its own player where one plays without a sign-in, and the edge's pass for our tooling when its zone challenges a headless browser.",
+  "$comment": "Every product on the core. scripts/release.mjs checks each against a candidate before a tag: a release that turns one red is not made. A product's `test` starts with its own type check, the one it holds a merge to: the core is compiled in the product's program, beside its types (v0.11.0 went out red in two). A product that `stays` on a release is not moved, and no release waits on it; its probe goes on. A product joins `products` in the change that moves it onto the core; `waiting` says what each other one needs first (DESIGN.md, 'Products'). A product's `probe` is what scripts/probe.mjs needs to record a visit of its own there every night, through production, and play it: its origin, its format, its gate's cookie, its ingest base, the public page it opens (or, for a product that records only a visit its guest shares, an invented page with its production recorder), its own player where one plays without a sign-in, and the edge's pass for our tooling when its zone challenges a headless browser.",
   "products": [
     {
       "name": "pace",
@@ -22,6 +22,7 @@
     },
     {
       "name": "keawloon",
+      "stays": "v0.9.0, the owner's decision (2026-12-22). To move it: four of its tests (test/visits.test.ts, test/visitors.test.ts) expect nothing at all left of a deleted visit, and find the note under `forgotten/` (v0.16.0)",
       "repo": "turbotobias/keawloon",
       "checkout": "~/code/keawloon",
       "branch": "main",
