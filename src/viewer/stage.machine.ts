@@ -3,12 +3,12 @@
  * playing, on its own time or as it happens. Only a visit on the stage has a name, so only that one can be forgotten.
  * Written out as `./stage.written.ts`.
  */
-import { add, EpochMs, eq, Machine } from '@turbotobias/interlock'
+import { add, EpochMs, eq, Machine, type Expr } from '@turbotobias/interlock'
 import * as Schema from 'effect/Schema'
 
 const Name = Schema.NonEmptyString
 
-export const Stage = Machine.make({
+const made = Machine.make({
   name: 'Stage',
   constants: {
     /** How long after there was no visit to follow it is asked for again. */
@@ -68,7 +68,13 @@ export const Stage = Machine.make({
     read: { name: Name, follows: Schema.Boolean },
     play: { name: Name, follows: Schema.Boolean },
   },
-}).handle({
+})
+
+/** The visit on the stage is the one forgotten, or another was opened there meanwhile. */
+const forgotten = ({ to, when, stay }: Machine.Scope<typeof made>, here: Expr<string>, gone: Expr<string>) =>
+  when(eq(here, gone), to.Forgotten().tell.Say({ said: 'forgotten' }).tell.Closed().tell.Rested(), stay)
+
+export const Stage = made.handle({
   '*': {
     Open: ({ event, to }) => to.Loading({ name: event.name, follows: false }).tell.Opened({ name: event.name }),
     Follow: ({ event, to }) => to.Coming({ name: event.name }).tell.Say({ said: 'waiting' }).tell.Closed(),
@@ -90,35 +96,30 @@ export const Stage = Machine.make({
   Loading: {
     Read: ({ state, to, when }) => when(state.follows, to.Live({ name: state.name }), to.Playing({ name: state.name })).tell.Rested(),
     Unread: ({ state, to }) => to.Blank({ name: state.name }).tell.Rested(),
-    Gone: ({ state, event, to, when, stay }) =>
-      when(eq(state.name, event.name), to.Forgotten().tell.Say({ said: 'forgotten' }).tell.Closed().tell.Rested(), stay),
+    Gone: (on) => forgotten(on, on.state.name, on.event.name),
     run: ({ state, run }) => run.read({ name: state.name, follows: state.follows }),
     else: 'ignore',
   },
   Playing: {
-    Gone: ({ state, event, to, when, stay }) =>
-      when(eq(state.name, event.name), to.Forgotten().tell.Say({ said: 'forgotten' }).tell.Closed().tell.Rested(), stay),
+    Gone: (on) => forgotten(on, on.state.name, on.event.name),
     run: ({ state, run }) => run.play({ name: state.name, follows: false }),
     else: 'ignore',
   },
   Live: {
     Steer: ({ state, to }) => to.Steered({ name: state.name }),
     ToEdge: ({ stay }) => stay.tell.Edge(),
-    Gone: ({ state, event, to, when, stay }) =>
-      when(eq(state.name, event.name), to.Forgotten().tell.Say({ said: 'forgotten' }).tell.Closed().tell.Rested(), stay),
+    Gone: (on) => forgotten(on, on.state.name, on.event.name),
     run: ({ state, run }) => run.play({ name: state.name, follows: true }),
     else: 'ignore',
   },
   Steered: {
     ToEdge: ({ state, to }) => to.Live({ name: state.name }).tell.Edge(),
-    Gone: ({ state, event, to, when, stay }) =>
-      when(eq(state.name, event.name), to.Forgotten().tell.Say({ said: 'forgotten' }).tell.Closed().tell.Rested(), stay),
+    Gone: (on) => forgotten(on, on.state.name, on.event.name),
     run: ({ state, run }) => run.play({ name: state.name, follows: true }),
     else: 'ignore',
   },
   Blank: {
-    Gone: ({ state, event, to, when, stay }) =>
-      when(eq(state.name, event.name), to.Forgotten().tell.Say({ said: 'forgotten' }).tell.Closed().tell.Rested(), stay),
+    Gone: (on) => forgotten(on, on.state.name, on.event.name),
     else: 'ignore',
   },
   Forgotten: { else: 'ignore' },

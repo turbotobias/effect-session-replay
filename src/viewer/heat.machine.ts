@@ -48,9 +48,11 @@ export const Heat = Machine.make({
   commands: { Draw: {} },
   work: { pages: { turn: Schema.Boolean }, sum: { path: Path }, lay: { path: Path, device: Device } },
 }).handle({
-  Bare: {
+  '*': {
     Open: ({ state, to }) => to.Listing({ aim: state.aim, turn: false }).tell.Draw(),
     Choose: ({ state, event, to }) => to.Reading({ aim: state.aim, path: event.path }).tell.Draw(),
+  },
+  Bare: {
     Pick: ({ state, event, to }) => to.Bare({ ...state, aim: { device: event.device, picked: true } }).tell.Draw(),
     else: 'ignore',
   },
@@ -59,13 +61,13 @@ export const Heat = Machine.make({
     Listed: ({ state, event, to }) => to.Reading({ aim: state.aim, path: event.path }).tell.Draw(),
     NoPages: ({ state, to }) => to.Bare({ aim: state.aim, why: 'none' }).tell.Draw(),
     Broke: ({ state, to }) => to.Bare({ aim: state.aim, why: 'unread' }).tell.Draw(),
+    // Of the period before: its pages are gone from the list as the next come.
+    Choose: ({ stay }) => stay,
     Pick: ({ state, event, to }) => to.Listing({ ...state, aim: { device: event.device, picked: true } }).tell.Draw(),
     run: ({ state, run }) => run.pages({ turn: state.turn }),
     else: 'ignore',
   },
   Reading: {
-    Open: ({ state, to }) => to.Listing({ aim: state.aim, turn: false }).tell.Draw(),
-    Choose: ({ state, event, to }) => to.Reading({ aim: state.aim, path: event.path }).tell.Draw(),
     Pick: ({ state, event, to }) => to.Reading({ ...state, aim: { device: event.device, picked: true } }).tell.Draw(),
     Some: ({ state, event, to }) =>
       to.Filling({ path: state.path, aim: { device: if_else(state.aim.picked, state.aim.device, event.most), picked: state.aim.picked } }).tell.Draw(),
@@ -76,7 +78,6 @@ export const Heat = Machine.make({
     else: 'ignore',
   },
   Filling: {
-    Open: ({ state, to }) => to.Listing({ aim: state.aim, turn: false }).tell.Draw(),
     // The same page goes on being read.
     Choose: ({ state, event, to, when, stay }) => when(eq(event.path, state.path), stay, to.Reading({ aim: state.aim, path: event.path }).tell.Draw()),
     Pick: ({ state, event, to }) => to.Filling({ ...state, aim: { device: event.device, picked: true } }).tell.Draw(),
@@ -87,22 +88,16 @@ export const Heat = Machine.make({
     else: 'ignore',
   },
   Whole: {
-    Open: ({ state, to }) => to.Listing({ aim: state.aim, turn: false }).tell.Draw(),
-    Choose: ({ state, event, to }) => to.Reading({ aim: state.aim, path: event.path }).tell.Draw(),
     Pick: ({ state, event, to }) => to.Whole({ ...state, aim: { device: event.device, picked: true } }).tell.Draw(),
     run: ({ state, run }) => run.lay({ path: state.path, device: state.aim.device }),
     else: 'ignore',
   },
   Short: {
-    Open: ({ state, to }) => to.Listing({ aim: state.aim, turn: false }).tell.Draw(),
-    Choose: ({ state, event, to }) => to.Reading({ aim: state.aim, path: event.path }).tell.Draw(),
     Pick: ({ state, event, to }) => to.Short({ ...state, aim: { device: event.device, picked: true } }).tell.Draw(),
     run: ({ state, run }) => run.lay({ path: state.path, device: state.aim.device }),
     else: 'ignore',
   },
   Unread: {
-    Open: ({ state, to }) => to.Listing({ aim: state.aim, turn: false }).tell.Draw(),
-    Choose: ({ state, event, to }) => to.Reading({ aim: state.aim, path: event.path }).tell.Draw(),
     Pick: ({ state, event, to }) => to.Unread({ ...state, aim: { device: event.device, picked: true } }).tell.Draw(),
     else: 'ignore',
   },

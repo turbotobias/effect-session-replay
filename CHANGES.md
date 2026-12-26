@@ -3,6 +3,58 @@
 Every change to the core gets a line here (DESIGN.md, "Rules for anyone changing the core"). The log only grows: a console on a newer
 core reads a visit an older one recorded. `adopt.mjs` prints what lies between a product's pin and the new one.
 
+## v0.16.0 — 2026-12-26 · What limits what is said by machines
+
+The owner: "Find every single implicit state machine In this project and implement with https://github.com/turbotobias/interlock". A flag, a timer and a request under way that
+decide what each other may be were kept apart, and the combinations nobody thought of were reached. Each such group is now one state machine
+([Interlock](https://github.com/turbotobias/interlock)), its every state searched by a test; twenty-three of them, listed in DESIGN.md. **A product
+needs no Interlock**: what ships is written from the machines and imports nothing (`pnpm machines`).
+
+Every fault below was proved on the old code first, by a test that failed.
+
+**Privacy**
+
+- **A forgotten visit stays forgotten.** A chunk on its way as its visit was deleted was kept, and the visit was back in the list. The store keeps a
+  note that it is forgotten for as long as it keeps visits, and answers 410 to what comes late.
+- **The owner's visit is deleted** also when its first chunk got no answer, or sending had been given up; and that browser is marked.
+- **A private page a script turned to is not recorded**: the DOM and the marks recorders asked only as a page loaded. They now ask at each change, and
+  begin anew once it is left.
+- **iPhone: "forget" works** after more than half an hour away, with the last chunk on its way, and when the server answers 408.
+- **Forget in the console** deletes only the visit on the stage, once, and says when it is not known whether it did.
+
+**Nothing lost, nothing twice**
+
+- The next page of a tab wrote over a chunk whose answer had not come, and one back from the back-forward cache over a later page's. A number is
+  spent as its chunk goes.
+- A chunk was lost when the page closed during a send. A visit the Worker had called over (410) was pictured and sent again by the DOM recorder.
+- Ten seconds without an answer from the gzip worker turned it off for the whole tab, as a refusal does.
+- A page's marks overwrote a newer visit of the same tab.
+- **The page watched**: styles a script adopted were told late or not at all; one part that could not be read ended a big page's picture; a button
+  that did nothing went unsaid after taps that had been answered.
+- **Canvases**: the last thing drawn was lost where copying took more than its share; one taken off the page and put back was not heard; an encoder that
+  failed was made again without end.
+- **iPhone**: the next visit began under the wrong screen's name, and with grey for every picture sent before; the app's background time was given back too
+  early, or never.
+
+**The player**: no frame loop after `destroy()`; `play()` after live no longer jumps ahead; `live(from)` with an earlier moment goes back there; a frame
+that fails stops the clock; what comes while paused is drawn; an encoder's error is said once.
+
+**The console**: a board or a map never shows another period's numbers after one that failed; More adds each page once, to the list it was asked of; the wait
+for the newest visit survives a visit forgotten.
+
+What it costs, kB gzipped (`node scripts/cost.mjs --payload`). What grew is what comes once a page is idle, 0.2 to 0.7 a machine:
+
+| | v0.15.2 | Now |
+| --- | --- | --- |
+| `record()`: every page · once recorded | 1.8 · 16.8 | 2.1 · 19.4 |
+| `record_marks()` | 1.2 · 11 | 1.5 · 12.7 |
+| `recording()`, in an Effect app | 6.1 · 15.9 | 6.4 · 19.1 |
+| `viewer()`, an owner's page · in an Effect app | 58.3 · 38.3 | 63.2 · 43.2 |
+| `handler()` in a Worker | 140.9 | 141 |
+
+- **To do in a product**: nothing. A test of its own that expects an empty bucket after a visit was forgotten finds the note, one byte under
+  `forgotten/`. Keeping a chunk reads the bucket once more.
+
 ## v0.15.2 — 2026-12-26 · An iPhone app's visits, and a script's sign-ups, say whose they are too
 
 - **`ReplayOptions(headers:)`**: an app's own headers on every request of the recorder's. It had no way to send `x-ours` and `x-app-channel`,

@@ -368,6 +368,8 @@ var decode_seq = Schema3.decodeUnknownOption(ChunkSeq);
 var id_of_name = (name) => Option.fromNullishOr(REPLAY_NAME.exec(name)?.[2]).pipe(Option.flatMap(decode_id), Option.getOrNull);
 var head_key = (name) => `heads/${name}`;
 var HEADS = "heads/";
+var forgotten_key = (name) => `${FORGOTTEN}${name}`;
+var FORGOTTEN = "forgotten/";
 var chunks_prefix = (id) => `chunks/${id}/`;
 var chunk_key = (id, seq) => `${chunks_prefix(id)}${String(seq).padStart(5, "0")}`;
 var seq_of_key = (key) => Option.fromNullishOr(/\/(\d{5})$/.exec(key)?.[1]).pipe(Option.map(Number), Option.flatMap(decode_seq), Option.getOrNull);
@@ -700,7 +702,7 @@ var ReplayApi = class extends HttpApi.make("replay").add(IngestApi).add(WatchApi
 
 // src/funnel/serve.ts
 import * as Arr16 from "effect/Array";
-import * as Clock3 from "effect/Clock";
+import * as Clock4 from "effect/Clock";
 import * as Effect8 from "effect/Effect";
 import * as Option13 from "effect/Option";
 import { HttpApiBuilder } from "effect/http-api";
@@ -1067,6 +1069,7 @@ var admitted = Effect3.gen(function* () {
   if (!admits) return yield* refused(ReplayTooMany.make(), "past_rate");
 });
 var unavailable = (error) => refused(ReplayUnavailable.make(), error.reason, { "replay.key": error.key });
+var unkept = (error) => error.reason === "forgotten" ? refused(ReplayOver.make(), error.reason, { "replay.key": error.key }) : unavailable(error);
 var missing = (error) => error.reason === "not_found" ? refused(ReplayNotFound.make(), error.reason, { "replay.key": error.key }) : unavailable(error);
 var ErrorGzip = class extends Schema7.TaggedError()("ErrorGzip", {
   bytes: Schema7.Int,
@@ -1103,6 +1106,7 @@ var over_seams = (routes2, seams) => routes2.pipe(HttpRouter.provideRequest(seam
 
 // src/server/store.ts
 import * as Arr13 from "effect/Array";
+import * as Clock3 from "effect/Clock";
 import * as Context3 from "effect/Context";
 import * as Effect7 from "effect/Effect";
 import * as Layer6 from "effect/Layer";
@@ -1239,16 +1243,16 @@ var keep_drawn = Effect5.fn("replay.drawn.keep")(function* (objects, visit, repo
   yield* Effect5.annotateCurrentSpan({ "replay.player": report.player, "replay.problem": report.problem });
   yield* objects.put(drawn_key(visit, report), null, { at: String(at) });
 });
-var drawn_kept = (objects) => listed(objects, { prefix: DRAWN, include: ["customMetadata"] });
+var timed = (objects, prefix) => listed(objects, { prefix, include: ["customMetadata"] });
 var count_drawn = Effect5.fn("replay.drawn.count")(function* (objects, since) {
-  const reports = yield* Stream2.runCollect(drawn_kept(objects));
+  const reports = yield* Stream2.runCollect(timed(objects, DRAWN));
   const times = Arr6.getSomes(Arr6.map(reports, heard_at));
   const heard = Arr6.filter(times, (at) => at >= since).length;
   yield* Effect5.annotateCurrentSpan({ "replay.undrawn": heard, "replay.unread": reports.length - times.length });
   return heard;
 });
-var sweep_drawn = Effect5.fn("replay.drawn.sweep")(function* (objects, before) {
-  const old = yield* drawn_kept(objects).pipe(
+var sweep_drawn = Effect5.fn("replay.drawn.sweep")(function* (objects, before, prefix = DRAWN) {
+  const old = yield* timed(objects, prefix).pipe(
     Stream2.filter((object) => !Option6.exists(heard_at(object), (at) => at >= before)),
     Stream2.map((object) => object.key),
     Stream2.runCollect
@@ -1648,7 +1652,7 @@ var sources_in = Effect6.fn("replay.sources.sum")(function* (objects, row_of2, a
 
 // src/server/store.ts
 var ErrorReplays = class extends Schema12.TaggedError()("ErrorReplays", {
-  reason: Schema12.Literals(["not_found", "head", "store"]),
+  reason: Schema12.Literals(["not_found", "head", "forgotten", "store"]),
   key: Schema12.String,
   cause: Schema12.optionalKey(Schema12.Defect())
 }) {
@@ -1709,6 +1713,7 @@ var heads_from = Effect7.fnUntraced(function* (objects, at, kept, read, ask, siz
   const wanted = found_here.length < page.objects.length ? Math.max(size2 - rows.length, ask * 2) : size2 - rows.length;
   return yield* heads_from(objects, next, rows, now_read, Math.min(wanted, SCAN_MOST - now_read), size2, keeps, oldest);
 });
+var A_BYTE = new ArrayBuffer(1);
 var gone = Effect7.fnUntraced(function* (objects, id, name) {
   const keys5 = yield* stored(keys_under(objects, chunks_prefix(id)));
   yield* stored(delete_all(objects, keys5));
@@ -1724,6 +1729,10 @@ var plain = (objects) => ({
     );
     yield* stored(objects.put(chunk_key(id, seq), body));
     yield* stored(objects.put(head_key(name), null, { head: said2 }));
+    const forgotten2 = yield* stored(objects.get(forgotten_key(name)));
+    if (Option11.isNone(forgotten2)) return;
+    yield* gone(objects, id, name);
+    return yield* ErrorReplays.make({ reason: "forgotten", key: forgotten_key(name) });
   }),
   list: Effect7.fn("replay.store.list")(function* (cursor, size2 = LIST_PAGE, filter30, among = {}) {
     const asked2 = Option11.fromUndefinedOr(filter30);
@@ -1787,6 +1796,8 @@ var plain = (objects) => ({
   }),
   forget: Effect7.fn("replay.store.forget")(function* (name) {
     const id = yield* named3(name);
+    const at = yield* Clock3.currentTimeMillis;
+    yield* stored(objects.put(forgotten_key(name), A_BYTE, { at: String(at) }));
     const chunks = yield* gone(objects, id, name);
     yield* Effect7.annotateCurrentSpan({ "replay.id": id, "replay.chunks": chunks });
   }),
@@ -1809,7 +1820,8 @@ var plain = (objects) => ({
 });
 var make2 = (objects) => {
   const readers = plain(objects);
-  const probes = plain(objects_under(objects, PROBES));
+  const under_probe = objects_under(objects, PROBES);
+  const probes = plain(under_probe);
   return {
     ...readers,
     // Retention covers the probe's leftovers (a probe that died before it read back) and the reports.
@@ -1817,6 +1829,7 @@ var make2 = (objects) => {
       const went = yield* readers.sweep(before);
       const probed = yield* probes.sweep(before);
       const heard = yield* stored(sweep_drawn(objects, before));
+      yield* stored(sweep_drawn(objects, before, FORGOTTEN));
       return went + probed + heard;
     }),
     probe: {
@@ -1824,7 +1837,8 @@ var make2 = (objects) => {
       take: Effect7.fn("replay.probe.take")(function* (name) {
         const opened2 = yield* probes.open(name);
         const chunks = yield* Effect7.forEach(opened2.chunks, (seq) => probes.chunk(name, seq), { concurrency: AT_ONCE });
-        yield* probes.forget(name);
+        const id = yield* named3(name);
+        yield* gone(under_probe, id, name);
         yield* Effect7.annotateCurrentSpan({ "replay.chunks": chunks.length });
         return { replay: opened2.replay, chunks };
       })
@@ -2003,7 +2017,7 @@ var heads_since = Effect8.fnUntraced(function* (replays, since, cursor, had, mos
 var visits_in = Effect8.fn("replay.funnel.read")(function* ({ since, until }) {
   const replays = yield* Replays;
   const { rows, whole: whole3 } = yield* heads_since(replays, since ?? 0, null, [], FUNNEL_MOST);
-  const now = yield* Clock3.currentTimeMillis;
+  const now = yield* Clock4.currentTimeMillis;
   const newest = Option13.match(Arr16.head(rows), { onNone: () => now, onSome: (row) => Math.max(now, row.started + 1) });
   const end = until ?? newest;
   const oldest = Option13.match(Arr16.last(rows), { onNone: () => since ?? end, onSome: (row) => row.started });
@@ -2049,7 +2063,7 @@ var funnel_visits_endpoint = /* @__PURE__ */ HttpApiBuilder.endpoint(
 // src/server/ingest.ts
 import * as Arr17 from "effect/Array";
 import * as ByteSize from "effect/ByteSize";
-import * as Clock4 from "effect/Clock";
+import * as Clock5 from "effect/Clock";
 import * as Effect9 from "effect/Effect";
 import * as Layer7 from "effect/Layer";
 import * as Option14 from "effect/Option";
@@ -2157,7 +2171,7 @@ var chunk_endpoint = /* @__PURE__ */ HttpApiBuilder2.endpoint(
     const head6 = headers[HEAD_HEADER];
     const came = payload.byteLength;
     yield* Effect9.annotateCurrentSpan({ "replay.id": id, "replay.seq": seq, "replay.bytes": came });
-    const ahead = head6.started - (yield* Clock4.currentTimeMillis);
+    const ahead = head6.started - (yield* Clock5.currentTimeMillis);
     if (ahead > AHEAD_MS)
       return yield* refused(ReplayRefused.make({ reason: "ahead" }), "started_ahead", { "replay.ahead_ms": ahead });
     if (came === 0) return yield* refused(ReplayRefused.make({ reason: "empty" }), "empty");
@@ -2185,7 +2199,7 @@ var chunk_endpoint = /* @__PURE__ */ HttpApiBuilder2.endpoint(
     const chunk = { id, name, seq, head: head6, where, agent, bytes: body.byteLength };
     const verdict = yield* visits.coming(chunk);
     if (verdict === "over") return yield* refused(ReplayOver.make(), "visit_over");
-    yield* replays.put({ name, seq, body, head: { ...stored_head(head6, visits), chunks: seq + 1, ...where } }).pipe(Effect9.catchTag("ErrorReplays", unavailable));
+    yield* replays.put({ name, seq, body, head: { ...stored_head(head6, visits), chunks: seq + 1, ...where } }).pipe(Effect9.catchTag("ErrorReplays", unkept));
     yield* visits.kept(chunk);
     if (seq === 0) {
       yield* Effect9.logDebug("replay visit begun").pipe(Effect9.annotateLogs({ "replay.name": name }));

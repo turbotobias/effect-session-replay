@@ -614,6 +614,29 @@ running on WebAssembly and it uses a canvas for display and it's just blank … 
 **Somebody who taps before the recorder has loaded is a person** (`record-dom/touch.ts`). `record()` hears a first touch from
 the page's first moment, and keeps only that there was one.
 
+## What is a state machine
+
+Values that decide what each other may be are one machine, said with [Interlock](https://github.com/turbotobias/interlock) (v0.16.0; how, and what
+stays plain: docs/effect-rules.md). Each has a test that goes through every state it can reach.
+
+| Machine | What it decides |
+| --- | --- |
+| `browser/late` | A recorder's second part: asked for, run once, stopped once, also while it is on its way |
+| `record/sends` | A log's chunks: one on its way at a time, tried again, given up, the owner's forgotten |
+| `record-dom/watched` | Which visit a page records: held until a person is seen, private, called over, closed |
+| `record-dom/pack` | Who gzips a big chunk: a worker while it answers, or the page |
+| `record-dom/parts` | A big page's picture in parts, and of which moment each is |
+| `record-dom/styles` | When the styles a script adopted are read again |
+| `record-dom/rest`, `record-dom/throttle` | What is said once, a while after; what is said at most so often |
+| `record-marks/marking` | A page's marks, from the first to the last |
+| `story/reaction` | Did the page answer a tap? |
+| `canvas/sight`, `canvas/film` | How drawing on a canvas comes to be seen; its frames, and how long its encoder is kept |
+| `canvas/screen` | A canvas's film read back: its decoder, and a second try |
+| `player-dom/line`, `player-dom/film` | The player: still, playing, live, stuck, gone; a film's picture made |
+| `viewer/stage`, `viewer/list`, `viewer/forget` | The visit on the stage, the list and its next page, a visit forgotten |
+| `viewer/board`, `viewer/heat` | Numbers counted, a page's map: only ever of what is chosen |
+| `swift/Machines`: `visit`, `vigil`, `press` | An iPhone app's visit and its chunks; when to look next; a finger |
+
 ## Rules for anyone changing the core
 
 - **Nothing of a product lives in the core.** If something is needed, add a seam.
@@ -625,6 +648,7 @@ the page's first moment, and keeps only that there was one.
   tag.
 - **Never write an Effect API from memory:** `node_modules/effect/AGENTS.md`, `ai-docs/src/`, `dist/*.d.ts`;
   `@effect/ui`'s own `AGENTS.md`.
+- **Two values that limit each other are a machine**, and a fault found in one is a law its test gets.
 - **Every change:**
   - passes the core's tests, and every product's own tests on it (`release.mjs`);
   - keeps the log and the wire additive;
