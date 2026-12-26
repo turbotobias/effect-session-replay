@@ -3,12 +3,7 @@
 Every change to the core gets a line here (DESIGN.md, "Rules for anyone changing the core"). The log only grows: a console on a newer
 core reads a visit an older one recorded. `adopt.mjs` prints what lies between a product's pin and the new one.
 
-## v0.15.1 — 2026-12-26 · Whose browser it is, said to the page
-
-- **`GET /ours` with no ticket** answers `{ who, why, mark }` (`OursAnswer`), kept in no cache. The cookie never reaches another site's script in the
-  page, such as a chat: it asks here, and sends the mark on with what it writes, for its own server to read. A mark opens nothing.
-
-## v0.15.0 — 2026-12-26 · Whose visit it is
+## v0.15.1 — 2026-12-26 · Whose visit it is
 
 The owner: "detection of me or Claude testing during development … make it distinct or hidden or definitely labeled … so that I don't
 pollute analytics … make sure that's reliable across all of these places". Of one product's 216 recorded visits, 86 were an AI agent's
@@ -29,8 +24,12 @@ browser and at least 34 the owner's; none of the agent's had been told apart.
 - **Seam `ReplayOurs`**, by default the browser's own name. `TMarksKept` carries `said`: a marks product keeps it in its row, and leaves ours
   out where it counts. Once ours, a visit stays ours: a later chunk that says less takes nothing back.
 - Nothing more is downloaded by a visitor: the gate, `record()`, `record_marks()` and `recording()` weigh what they did.
+- **`GET /ours` with no ticket** answers `{ who, why, mark }` (`OursAnswer`), kept in no cache. The cookie never reaches another site's script in the
+  page, such as a chat: it asks here, and sends the mark on with what it writes, for its own server to read. A mark opens nothing.
 - **To do in a product**: provide `ours_layer` with its secret and site; mount `ours_route`; stop dropping the owner's visits (`off` still
   works, and still records nothing); for marks, two columns, and `said()` on the conformance door.
+
+(v0.15.0 was never tagged.)
 
 ## v0.14.1 — 2026-12-24 · A console decodes without the routes
 
