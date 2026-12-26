@@ -222,13 +222,19 @@ export const heating = Effect.fnUntraced(function* (ask: TAsk, listening: TEdge[
     return { _tag: 'Listed', path: path.value }
   })
 
+  const broke = (): Event => ({ _tag: 'Broke' })
   const map = start(Heat, {
     start: { _tag: 'Bare', aim: { device: 'phone', picked: false }, why: 'unasked' },
     tell: draw,
     work: {
-      pages: (_, answer) => asked.begin(paged(), answer),
-      sum: ({ path }, answer) => asked.begin(summed(path, answer), answer),
-      lay: ({ path, device }) => laid.begin(under(path, device), () => {}),
+      pages: (_, answer) => asked.begin(paged(), answer, broke),
+      sum: ({ path }, answer) => asked.begin(summed(path, answer), answer, broke),
+      lay: ({ path, device }) =>
+        laid.begin(
+          under(path, device),
+          () => {},
+          () => blank(sheet, UNREAD),
+        ),
     },
   })
   /** The period's pages asked for afresh, until they are here or asked for once more. */

@@ -23,7 +23,7 @@ export const counting = Effect.fnUntraced(function* <A>(count: Effect.Effect<TCo
   const board = start(Board, {
     start: { _tag: 'Unasked' },
     tell: drawn,
-    work: { count: (_, answer) => at.begin(kept, ({ _tag }) => answer({ _tag })) },
+    work: { count: (_, answer) => at.begin(kept, ({ _tag }) => answer({ _tag }), (): TCounting<A> => ({ _tag: 'Broke' })) },
   })
   return {
     /** Counted again, until it is drawn or asked for once more. */

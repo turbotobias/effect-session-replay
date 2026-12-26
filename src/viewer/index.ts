@@ -45,7 +45,7 @@ import { FUNNEL_STYLE, funnel_board } from '../funnel/draw'
 import { start as run_machine } from '../host'
 import { SOURCES_STYLE, sources_board } from '../sources/draw'
 import { had_problem } from '../story'
-import { asking, denied, type ErrorReplayViewer, type TAskOptions } from './ask'
+import { asking, denied, UNREAD, type ErrorReplayViewer, type TAskOptions } from './ask'
 import { busy_while, edge, heard_on, place } from './edge'
 import { Forget, type Event as TForget } from './forget.written'
 import { heating } from './heat'
@@ -220,18 +220,23 @@ const working = Effect.fnUntraced(function* (root: HTMLElement, options: TViewer
     },
   )
 
+  /** No list, and why. */
+  const unlisted = (why: string): TListed => {
+    count.textContent = ''
+    blank(list, why)
+    return { _tag: 'Broke' }
+  }
+  /** No more of it, and why: what is listed stays. */
+  const no_more = (why: string): TListed => {
+    window.alert(why)
+    return { _tag: 'Broke' }
+  }
   /** The list asked for from its start, and drawn. */
   const listed = Effect.fn('replay.viewer.refresh')(function* () {
     const some = yield* Ref.get(narrowed)
     return yield* more_rows(some, Option.none(), 0).pipe(
       pending(again, 'Loading…', 'Refresh'),
-      Effect.catch((error) =>
-        Effect.sync((): TListed => {
-          count.textContent = ''
-          blank(list, denied(error))
-          return { _tag: 'Broke' }
-        }),
-      ),
+      Effect.catch((error) => Effect.sync(() => unlisted(denied(error)))),
     )
   })
   /** What comes after the rows it has, which stay when that cannot be read. */
@@ -240,20 +245,15 @@ const working = Effect.fnUntraced(function* (root: HTMLElement, options: TViewer
     const button = Option.fromNullishOr(list.querySelector<HTMLElement>('.more'))
     return yield* more_rows(some, Option.some(cursor), had).pipe(
       Option.match(button, { onNone: () => identity, onSome: (more) => pending(more, 'Loading…', 'More') }),
-      Effect.catch((error) =>
-        Effect.sync((): TListed => {
-          window.alert(denied(error))
-          return { _tag: 'Broke' }
-        }),
-      ),
+      Effect.catch((error) => Effect.sync(() => no_more(denied(error)))),
     )
   })
   const listing = yield* place
   const visits = run_machine(List, {
     start: { _tag: 'Unasked' },
     work: {
-      list: (_, answer) => listing.begin(listed(), answer),
-      more: ({ had, cursor }, answer) => listing.begin(listed_on(had, cursor), answer),
+      list: (_, answer) => listing.begin(listed(), answer, () => unlisted(UNREAD)),
+      more: ({ had, cursor }, answer) => listing.begin(listed_on(had, cursor), answer, () => no_more(UNREAD)),
     },
   })
   /** The list asked for again, until it is drawn or asked for once more. */
@@ -327,7 +327,7 @@ const working = Effect.fnUntraced(function* (root: HTMLElement, options: TViewer
       else window.alert(UNSURE)
       visits.send({ _tag: 'Ask' })
     },
-    work: { forget: ({ name }, answer) => forgetting.begin(forgot(name), answer) },
+    work: { forget: ({ name }, answer) => forgetting.begin(forgot(name), answer, (): TForget => ({ _tag: 'Unknown' })) },
   })
   /** The visit open forgotten, once asked; another is not, while one is being forgotten. */
   const forget_open = () => {

@@ -17,7 +17,7 @@ import { start } from '../host'
 import { censor_rules, censorer, dom_player, drawn_problem, story_of_dom, visit_events, type TDomEvent, type TDomPlayer } from '../player-dom'
 import { LEAD_MS } from '../story'
 import { denied, type TAsk } from './ask'
-import { heard_on, place, type TEdge } from './edge'
+import { broken, heard_on, place, type TEdge } from './edge'
 import { blank, clock, dot_of, el, moment_of } from './parts'
 import { Stage, type Command, type Event } from './stage.written'
 
@@ -156,15 +156,18 @@ export const staging = Effect.fnUntraced(function* (ask: TAsk, { listening, timi
     return { _tag: 'Nobody' }
   })
 
+  /** The stage says that there is nothing to play. */
+  const unplayed = (): Event => {
+    blank(screen, UNREAD)
+    return { _tag: 'Unread' }
+  }
+
   /** A visit's events read, and kept to be played; else the stage says why there is nothing to play. */
   const drawn = Effect.fn('replay.viewer.draw')(function* (name: string, follows: boolean): Effect.fn.Return<Event> {
     yield* Effect.annotateCurrentSpan({ name, follows })
     blank(screen, 'Loading…')
     const got = yield* Effect.result(ask.open(name))
-    if (Result.isFailure(got)) {
-      blank(screen, UNREAD)
-      return { _tag: 'Unread' }
-    }
+    if (Result.isFailure(got)) return unplayed()
     const { chunks, missed, unread } = got.success
     // What a followed visit missed it asks for again.
     const lost = (follows ? unread : unread + missed) > 0
@@ -203,7 +206,13 @@ export const staging = Effect.fnUntraced(function* (ask: TAsk, { listening, timi
       to_edge()
       live.classList.add('on')
       // An ask that got nothing is said by `ask`, and made again the next time.
-      yield* more(name, made).pipe(Effect.ignore, Effect.delay(FOLLOW_MS), Effect.forever, Effect.forkScoped)
+      yield* more(name, made).pipe(
+        Effect.ignore,
+        Effect.delay(FOLLOW_MS),
+        Effect.forever,
+        Effect.catchDefect(broken(() => note(PART_UNREAD))),
+        Effect.forkScoped,
+      )
     } else made.play(0)
     if (events.length > 0) yield* Effect.forkScoped(check(name, made, events))
     yield* Effect.sync(tick).pipe(Effect.delay(TICK_MS), Effect.forever, Effect.forkScoped)
@@ -231,10 +240,10 @@ export const staging = Effect.fnUntraced(function* (ask: TAsk, { listening, timi
     start: { _tag: 'Empty' },
     tell: told,
     work: {
-      seek: (_, answer) => at.begin(newest(), answer),
-      relist: (_, answer) => at.begin(Effect.as(beside.relist, { _tag: 'Listed' }), answer),
-      read: ({ name, follows }, answer) => at.begin(drawn(name, follows), answer),
-      play: ({ name, follows }) => at.begin(playing(name, follows), () => {}),
+      seek: (_, answer) => at.begin(newest(), answer, (): Event => ({ _tag: 'Nobody' })),
+      relist: (_, answer) => at.begin(Effect.as(beside.relist, { _tag: 'Listed' }), answer, () => ({ _tag: 'Listed' as const })),
+      read: ({ name, follows }, answer) => at.begin(drawn(name, follows), answer, unplayed),
+      play: ({ name, follows }) => at.begin(playing(name, follows), () => {}, unplayed),
     },
   })
 

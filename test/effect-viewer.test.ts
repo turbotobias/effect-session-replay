@@ -428,6 +428,25 @@ describe('viewing', () => {
     }),
   )
 
+  it.effect('says a visit nobody can draw as one that could not be read, waits no longer for it, and logs why', () => {
+    const said: Array<string> = []
+    // Thousands of parts, each in the one before: no browser makes such a page, and anybody can post one.
+    const deep = `${'{"type":2,"id":1,"tagName":"div","childNodes":['.repeat(20_000)}${']}'.repeat(20_000)}`
+    const page = `[{"type":4,"timestamp":${T},"data":{"href":"https://a.test/","width":390,"height":844}},{"type":2,"timestamp":${T + 1},"data":{"node":${deep}}}]`
+    return Effect.gen(function* () {
+      const { fetch } = routes({ instead: (path) => (path === `/${NAME}/0` ? Promise.resolve(new Response(page)) : undefined) })
+      const root = mounted()
+      const viewer = yield* viewing(root, { fetch, link: false })
+      yield* Effect.promise(() => viewer.refresh())
+      yield* Effect.promise(() => viewer.open(NAME))
+      const { find } = drawn_in(root)
+      assert.include(find('.screen').textContent, 'could not be read')
+      assert.notStrictEqual(find('.row').getAttribute('aria-busy'), 'true')
+      assert.lengthOf(said, 1)
+      viewer.destroy()
+    }).pipe(Effect.scoped, Effect.provide(Logger.layer([Logger.make(({ message }) => void said.push(String(message)))])))
+  })
+
   it.effect('keeps playing the chunks that read, and says one that does not as it is followed, once', () =>
     Effect.gen(function* () {
       const { fetch, chunks } = routes({

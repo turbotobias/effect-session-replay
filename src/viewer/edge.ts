@@ -67,11 +67,19 @@ export const heard_on = (event: Event, selector: string): Option.Option<HTMLElem
     (target) => Option.liftPredicate(target.closest(selector), (one) => one instanceof HTMLElement),
   )
 
+/** What threw, said in the page's console; and what is answered for it. */
+export const broken =
+  <A>(broke: () => A) =>
+  // effect-allow(no-unknown): whatever was thrown, carried to the log and never read
+  (defect: unknown): Effect.Effect<A> =>
+    Effect.logError('The viewer broke', defect).pipe(Effect.andThen(Effect.sync(broke)))
+
 /**
  * A place in this Scope for a machine's work, one at a time: an effect in a Scope of its own, which closes as the machine
  * leaves the state that asked for the work, and ends all that started in it. What the effect succeeds with is the
- * work's answer. What is ended is interrupted, so an answer nobody waits for any more is one that never comes: nothing
- * else has to ask whether it is still wanted. The next begins once the one before has ended.
+ * work's answer; one that throws is said in the page's console, and answered by its `broke`, so no state waits for ever.
+ * What is ended is interrupted, so an answer nobody waits for any more is one that never comes: nothing else has to ask
+ * whether it is still wanted. The next begins once the one before has ended.
  */
 export const place = Effect.gen(function* () {
   const services = yield* Effect.context<Scope.Scope>()
@@ -83,9 +91,9 @@ export const place = Effect.gen(function* () {
   /** Until what is there has answered, or was ended. */
   const there = yield* Ref.make<Effect.Effect<void>>(Effect.void)
   return {
-    begin: <A>(what: Effect.Effect<A, never, Scope.Scope>, answer: (came: A) => void): (() => void) => {
+    begin: <A>(what: Effect.Effect<A, never, Scope.Scope>, answer: (came: A) => void, broke: () => NoInfer<A>): (() => void) => {
       const here = Scope.forkUnsafe(around)
-      const fiber = run(left.pipe(Ref.get, Effect.flatten, Effect.andThen(what), Scope.provide(here))).pipe(Fiber.runIn(here))
+      const fiber = run(left.pipe(Ref.get, Effect.flatten, Effect.andThen(Effect.catchDefect(what, broken(broke))), Scope.provide(here))).pipe(Fiber.runIn(here))
       run(there.pipe(Ref.set(fiber.pipe(Fiber.await, Effect.asVoid))))
       // In a fiber of its own: the machine may close this one's Scope as it hears.
       fiber.addObserver((exit) => {
