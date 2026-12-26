@@ -27,8 +27,8 @@ importers:
         specifier: 21.0.1
         version: 21.0.1
       '@turbotobias/interlock':
-        specifier: github:turbotobias/interlock#v0.5.2
-        version: https://codeload.github.com/turbotobias/interlock/tar.gz/ec090bd294104feda74ef52e6a0eda17f39a008f(effect@4.1.5)
+        specifier: github:turbotobias/interlock#v0.5.5
+        version: https://codeload.github.com/turbotobias/interlock/tar.gz/2d11fbb9b886153c81d646d59f914eb272d699be(effect@4.1.5)
       '@types/node':
         specifier: 26.6.5
         version: 26.6.5
@@ -569,9 +569,9 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@turbotobias/interlock@https://codeload.github.com/turbotobias/interlock/tar.gz/ec090bd294104feda74ef52e6a0eda17f39a008f':
-    resolution: {tarball: https://codeload.github.com/turbotobias/interlock/tar.gz/ec090bd294104feda74ef52e6a0eda17f39a008f}
-    version: 0.5.2
+  '@turbotobias/interlock@https://codeload.github.com/turbotobias/interlock/tar.gz/2d11fbb9b886153c81d646d59f914eb272d699be':
+    resolution: {tarball: https://codeload.github.com/turbotobias/interlock/tar.gz/2d11fbb9b886153c81d646d59f914eb272d699be}
+    version: 0.5.5
     peerDependencies:
       effect: ~4.1.5
 
@@ -1324,7 +1324,7 @@ snapshots:
   '@tsrs/win32-x64@7.1.0-beta.tsrs5':
     optional: true
 
-  '@turbotobias/interlock@https://codeload.github.com/turbotobias/interlock/tar.gz/ec090bd294104feda74ef52e6a0eda17f39a008f(effect@4.1.5)':
+  '@turbotobias/interlock@https://codeload.github.com/turbotobias/interlock/tar.gz/2d11fbb9b886153c81d646d59f914eb272d699be(effect@4.1.5)':
     dependencies:
       effect: 4.1.5
 

@@ -652,6 +652,7 @@ const player_of = (
 
   /** Drawn as it was at the moment `target`: from what is drawn, either way, or from the last picture by then. */
   const seek = (target: number) => {
+    if (doing.state._tag === 'Gone') return
     let end = by(target)
     let picture = picture_before(end, 0)
     if (picture < 0) {
