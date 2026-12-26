@@ -37,6 +37,7 @@ import { start } from '../host'
 import { chunk_path, type TDomMask, type TShareNow, type TShareSeam, type TStorySeam } from '../seams/defaults'
 import { gather_story } from '../story/gather'
 import { STORY_NONE, story_counted, summary_of, type TStoryMark } from '../story/mark'
+import { start_apart } from './apart'
 import { packer } from './pack'
 import { kept_text, new_id, selectors, text_kept } from './page'
 import type { DomChunk, DomVisit } from './shapes'
@@ -307,12 +308,44 @@ export const record_dom = (options: TEngineOptions): TEngine => {
   let current: TCurrent | null = null
   /** Was a person here before the recorder: asked of the first visit, which is theirs. */
   let touched = options.touched
-  /** The visit this page records now, if any: none on a private page. */
+  /** The visit recorded, as was last seen: the address may have changed since ({@link standing}). */
   const recorded = (): TCurrent | null => (watched.state._tag === 'Held' || watched.state._tag === 'Proved' ? current : null)
 
-  /** The visit with what it is now: its page named, its size, its tags. */
-  const updated = (visit: TDomVisit, events: number, last: number): TDomVisit => {
-    const { tags: _, ...head } = head_opened(visit.head, options.here())
+  /** What a private page left on the page, for as long as that stands. */
+  const apart = start_apart()
+  /** The address asked of last, and whether it is a private page's: asked of the product once an address. */
+  let address = { here: '', is_private: false }
+  const is_private = (): boolean => {
+    const here = options.here()
+    if (here !== address.here) address = { here, is_private: options.private.test(here) }
+    return address.is_private
+  }
+  /** When a private page was last left: what began before then is of that page. */
+  let left = Number.NEGATIVE_INFINITY
+  /**
+   * The visit recorded on the page they are on now, if any. A script may have turned it since: to a private page, and what
+   * they did before it goes, but nothing of it does; or out of one, and the visit begins again with a picture, as what
+   * changed meanwhile was not kept.
+   */
+  const standing = (): TCurrent | null => {
+    const was = recorded()
+    if (is_private()) {
+      if (was !== null) {
+        go(was, false)
+        watched.send(TURNED)
+      }
+      return null
+    }
+    if (watched.state._tag !== 'Private') return was
+    left = now()
+    end()
+    sync()
+    return recorded()
+  }
+
+  /** The visit with what it is now: the page its events are of named, its size, its tags. Never the page they are on: that may be private. */
+  const updated = (visit: TDomVisit, on: string, events: number, last: number): TDomVisit => {
+    const { tags: _, ...head } = head_opened(visit.head, on)
     const said = tags_of(options.tags())
     return {
       ...visit,
@@ -349,7 +382,7 @@ export const record_dom = (options: TEngineOptions): TEngine => {
     const events = was.events
     was.events = []
     const seq = was.visit.seq
-    const visit = updated(was.visit, events.length, events.at(-1)?.timestamp ?? now())
+    const visit = updated(was.visit, was.on, events.length, events.at(-1)?.timestamp ?? now())
     was.visit = { ...visit, seq: seq + 1 }
     keep(was.visit)
     return { url: chunk_path(options.base, visit.id, seq), head: head_header(visit.head), body: worded(events) }
@@ -427,22 +460,9 @@ export const record_dom = (options: TEngineOptions): TEngine => {
     const { personal, blocked } = mask
     try {
       const emit = (event: TDomEvent) => {
-        const on_private = watched.state._tag === 'Private'
-        if (current !== started || (recorded() === null && !on_private)) return
+        if (current !== started || standing() !== started) return
         // As the head names it, so a list's page is found in its visits.
-        const path = options.here().slice(0, PATH_KEPT)
-        if (path === started.on) {
-          if (on_private) return
-        } else if (options.private.test(options.here())) {
-          started.on = path
-          // What they did before it goes; nothing of it does.
-          go(started, false)
-          return void watched.send(TURNED)
-        } else if (on_private) {
-          // Out of it again: what changed meanwhile was not kept, so the next page begins with a picture of its own.
-          end()
-          return sync()
-        }
+        const path = address.here.slice(0, PATH_KEPT)
         const first = started.events.length === 0
         // A page they came to, before anything of it: a script may turn the page with no new picture.
         if (path !== started.on) {
@@ -467,6 +487,11 @@ export const record_dom = (options: TEngineOptions): TEngine => {
           seen: () => watched.state._tag === 'Proved',
           now,
           missed: options.missed,
+          apart,
+          heard: (records) => {
+            const opened = apart.read(records, is_private())
+            return current === started && standing() === started ? opened : null
+          },
           // A big page's rest goes at once, as its picture did: a person who leaves soon would take it along.
           whole: () => flush(false),
         },
@@ -486,8 +511,8 @@ export const record_dom = (options: TEngineOptions): TEngine => {
     if (watched.state._tag === 'Closed') return
     const said = share.now()
     if (said._tag === 'Off' || choice_in(document.cookie, options.cookie) === 'off') return end()
-    // On a private page already: left, it begins again.
-    if (options.private.test(options.here())) return watched.state._tag === 'Private' ? undefined : end()
+    // Left, it begins again.
+    if (is_private()) return void standing()
     const was = recorded()
     if (was !== null && names(said, was.visit)) return
     const visit = visit_next(said, visit_read(kept_text(window, options.visit_key)), now(), fresh)
@@ -502,8 +527,9 @@ export const record_dom = (options: TEngineOptions): TEngine => {
    * event while this page records it. A mark on a page that records nothing is dropped.
    */
   const story_mark = (mark: TStoryMark, kept: boolean) => {
-    const was = recorded()
-    if (was === null) return
+    const was = standing()
+    // A request a private page made, answered since.
+    if (was === null || (mark.k === 'request' && mark.at - mark.ms < left)) return
     was.visit = { ...was.visit, head: { ...was.visit.head, story: story_counted(was.visit.head.story ?? STORY_NONE, mark) } }
     keep(was.visit)
     if (kept) was.page?.custom(STORY_TAG, mark)
@@ -579,6 +605,7 @@ export const record_dom = (options: TEngineOptions): TEngine => {
         path: options.here,
         own: [`${options.base}/replay/`],
         unnamed: selectors([mask.personal, mask.blocked]),
+        unsaid: apart.near,
         cut: options.story.cut,
         trusted: options.person,
         emit: story_mark,

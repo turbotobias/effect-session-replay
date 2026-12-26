@@ -113,7 +113,7 @@ describe('a bucket that will not say whether a visit was forgotten', () => {
       ...inner,
       get: (key) => {
         if (!key.startsWith('forgotten/') || MutableRef.get(failed) >= many) return inner.get(key)
-        MutableRef.update(failed, (before) => before + 1)
+        MutableRef.increment(failed)
         return Promise.reject(new Error('blip'))
       },
     }

@@ -137,7 +137,7 @@ export type TReplayPut = (input: {
 const asked_after = (look: Effect.Effect<boolean, ErrorBucket>): Effect.Effect<boolean> =>
   look.pipe(
     Effect.retry({ times: 2 }),
-    Effect.catchTag('ErrorBucket', (error) => Effect.as(Effect.ignore(unanswered(error)), false)),
+    Effect.catchTag('ErrorBucket', (error) => unanswered(error).pipe(Effect.ignore, Effect.as(false))),
   )
 
 /**
@@ -148,7 +148,7 @@ export const known_of = Effect.fnUntraced(function* (
   objects: TReplayObjects,
   { own, prefix, note, seq }: { readonly own: string; readonly prefix: string; readonly note: string; readonly seq: number },
 ) {
-  const forgotten = asked_after(Effect.map(objects.get(note), Option.isSome))
+  const forgotten = objects.get(note).pipe(Effect.map(Option.isSome), asked_after)
   const alone = Effect.map(objects.list({ prefix, limit: 2 }), (page) => Arr.every(page.objects, ({ key }) => key === own))
   return yield* Effect.all({ forgotten, first: seq === 0 ? Effect.succeed(true) : asked_after(alone) }, { concurrency: 2 })
 })

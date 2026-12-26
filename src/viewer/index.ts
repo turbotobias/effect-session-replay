@@ -32,7 +32,7 @@ import * as Arr from 'effect/Array'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
-import { identity } from 'effect/Function'
+import { identity, pipe } from 'effect/Function'
 import * as Option from 'effect/Option'
 import * as Record from 'effect/Record'
 import * as Ref from 'effect/Ref'
@@ -236,7 +236,7 @@ const working = Effect.fnUntraced(function* (root: HTMLElement, options: TViewer
     const some = yield* Ref.get(narrowed)
     return yield* more_rows(some, Option.none(), 0).pipe(
       pending(again, 'Loading…', 'Refresh'),
-      Effect.catch((error) => Effect.sync(() => unlisted(denied(error)))),
+      Effect.catch((error) => Effect.sync(() => pipe(error, denied, unlisted))),
     )
   })
   /** What comes after the rows it has, which stay when that cannot be read. */
@@ -245,7 +245,7 @@ const working = Effect.fnUntraced(function* (root: HTMLElement, options: TViewer
     const button = Option.fromNullishOr(list.querySelector<HTMLElement>('.more'))
     return yield* more_rows(some, Option.some(cursor), had).pipe(
       Option.match(button, { onNone: () => identity, onSome: (more) => pending(more, 'Loading…', 'More') }),
-      Effect.catch((error) => Effect.sync(() => no_more(denied(error)))),
+      Effect.catch((error) => Effect.sync(() => pipe(error, denied, no_more))),
     )
   })
   const listing = yield* place

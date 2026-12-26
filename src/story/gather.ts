@@ -80,6 +80,8 @@ export type TStoryCollect = {
   readonly own: ReadonlyArray<string>
   /** Where a tap's words are never read from, beside fields: the product's masked and left-out parts. */
   readonly unnamed: string
+  /** May a tapped control's words not be said, whatever it is: a private page put them there? */
+  readonly unsaid?: (control: Element) => boolean
   /** A request's path, as a mark keeps it: the core's {@link cut_path} unless the product gives its own. */
   readonly cut?: (path: string) => string
   /** Rage counted here: a format that counts it its own way (`tt1`'s tally) says no. */
@@ -294,7 +296,7 @@ export const gather_story = (options: TStoryCollect): (() => void) => {
   const tapped = new Set<ReturnType<typeof reaction>>()
   undo.push(() => [burst, ...tapped].forEach(({ stop }) => stop()))
   const tapped_words = (target: Element, control: Element): string =>
-    target.closest(unnamed) !== null ? '' : words_kept(control.getAttribute('aria-label') || spaced_text(control, unnamed), 40)
+    target.closest(unnamed) !== null || options.unsaid?.(control) === true ? '' : words_kept(control.getAttribute('aria-label') || spaced_text(control, unnamed), 40)
   const looks_tappable = (target: Element): Element | null =>
     target.closest(TAPPABLE) ?? (win.getComputedStyle(target).cursor === 'pointer' ? target : null)
 

@@ -32,6 +32,8 @@ import {
 } from '../domain/dom'
 import { contacts_masked, stars } from '../domain/mask'
 import { start } from '../host'
+import type { TApart } from './apart'
+import { attribute_kind } from './attributes'
 import { Parts } from './parts.written'
 import { gathered, rested } from './rest'
 import type { DomAdd, DomCustom, DomDeclaration, DomIncremental, DomMoves, DomPosition, DomRemove, DomSheetRule } from './shapes'
@@ -54,6 +56,13 @@ export type TCaptureOptions = {
   /** A change of the page that could not be read, with what was thrown: the page goes on, and so does the recording. */
   // effect-allow(no-unknown): whatever the browser threw, carried to the log and never read
   readonly missed?: (cause: unknown) => void
+  /** What a private page left on this one: marked, and never sent as it is. */
+  readonly apart?: Pick<TApart, 'holds' | 'keeps'>
+  /**
+   * A batch of changes, before anything of it is read: the parts left out until now that go from now on, or null where
+   * nothing of it may be sent, the page being private now, or watched anew since it was.
+   */
+  readonly heard?: (records: ReadonlyArray<MutationRecord>) => ReadonlySet<Element> | null
   /** A big page's rest, read in slices after its first picture, is all said now. */
   readonly whole?: () => void
 }
@@ -101,46 +110,10 @@ const DROPPED = new Set(['script', 'noscript', 'base'])
 const LINK_KEPT = /(^|\s)stylesheet(\s|$)/i
 /** A `<meta>` sent only when it shapes the page. */
 const META_KEPT = new Set(['viewport', 'color-scheme', 'theme-color'])
-/** Attributes whose value is an address, made whole so the visit's page needs none of the page's own. */
-const ADDRESS = new Set(['src', 'href', 'action', 'poster', 'background', 'formaction', 'cite', 'data', 'xlink:href'])
-/** Attributes that hold words a person may read: masked as the page's words are. */
-const WORDY = new Set([
-  'alt',
-  'title',
-  'placeholder',
-  'label',
-  'summary',
-  'abbr',
-  'content',
-  'aria-label',
-  'aria-description',
-  'aria-valuetext',
-  'aria-placeholder',
-  'aria-roledescription',
-])
 /** Input types whose value is the page's own words (a button's), not what a reader typed. */
 const PAGE_VALUE = new Set(['button', 'submit', 'reset', 'image'])
 /** Input types whose state is ticked or not. */
 const TICKED = new Set(['checkbox', 'radio'])
-
-/** What is done with an attribute, by its name: asked once a name. */
-type TKind = 'plain' | 'words' | 'address' | 'style' | 'srcset' | 'value' | 'selected' | 'dropped'
-const kind_said = (name: string): TKind => {
-  if (name.startsWith('on')) return 'dropped'
-  if (name === 'srcset' || name === 'style' || name === 'value' || name === 'selected') return name
-  if (ADDRESS.has(name)) return 'address'
-  return WORDY.has(name) || name.startsWith('data-') || name.startsWith('aria-') ? 'words' : 'plain'
-}
-const kinds = new Map<string, TKind>()
-const kind_of = (name: string): TKind => {
-  const had = kinds.get(name)
-  if (had !== undefined) return had
-  const kind = kind_said(name)
-  // A page that makes names up: the list starts again.
-  if (kinds.size > 1_000) kinds.clear()
-  kinds.set(name, kind)
-  return kind
-}
 
 /* ── Addresses made whole ────────────────────────────────────────────────── */
 
@@ -228,7 +201,7 @@ const accessor = (from: object, name: string) => {
   return undefined
 }
 
-const NO_ELEMENTS: ReadonlySet<Node> = new Set()
+const NO_ELEMENTS: ReadonlySet<Element> = new Set()
 
 /**
  * The page watched: its picture now, and its changes as the DOM tells them (a `MutationObserver`, the
@@ -236,7 +209,7 @@ const NO_ELEMENTS: ReadonlySet<Node> = new Set()
  * and changed nothing, on a selector the browser cannot read: never a page sent unmasked.
  */
 export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
-  const { now } = options
+  const { now, apart } = options
   const personal = any_of(options.personal, '[contenteditable]:not([contenteditable="false"])')
   const blocked = any_of('iframe, frame, object, embed', options.blocked)
   // What nothing inside is ever sent of: a part left out, and a field's own text.
@@ -371,7 +344,8 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
   /* ── An attribute, as it may be sent ──────────────────────────────────── */
 
   const attribute = (element: Element, name: string, value: string, own: boolean): string | undefined => {
-    switch (kind_of(name)) {
+    if (apart?.keeps(element, name) === true) return undefined
+    switch (attribute_kind(name)) {
       case 'plain':
         return value
       // Words a person may read, or a state that may hold them: every letter in a personal part, a contact anywhere.
@@ -468,7 +442,7 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
   }
 
   const element_node = (element: Element, tag: string, inside_own: boolean): TDomNode => {
-    if (left_out.size > 0 && left_out.has(element)) return panel(element)
+    if ((left_out.size > 0 && left_out.has(element)) || apart?.holds(element) === true) return panel(element)
     // Left out when it was last sent, and shown to the recorder since, off the page: a part like any other.
     if (any_panel && panels.delete(element)) panel_sizes?.unobserve(element)
     const own = inside_own || (own_parts.size > 0 && own_parts.has(element))
@@ -564,7 +538,7 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
         if (tag === 'style' && is_style(node.parentNode))
           // A style's rules came whole in `_cssText`: its text goes empty, kept so a later change to it lands.
           return { type: DOM_NODE.Text, id: id_for(node), textContent: styled ? '' : css_whole(text, document.baseURI), isStyle: true }
-        return { type: DOM_NODE.Text, id: id_for(node), textContent: masked(text, own) }
+        return { type: DOM_NODE.Text, id: id_for(node), textContent: masked(text, own || apart?.holds(node) === true) }
       }
       case 10:
         return is_doctype(node)
@@ -576,11 +550,11 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
   }
 
   /** The elements under `root`, and itself, that `selector` picks. */
-  const picked = (root: Document | Element, selector: string): ReadonlySet<Node> => {
+  const picked = (root: Document | Element, selector: string): ReadonlySet<Element> => {
     const found = root.querySelectorAll(selector)
     const itself = !is_document(root) && root.matches(selector)
     if (found.length === 0 && !itself) return NO_ELEMENTS
-    const set = new Set<Node>(found)
+    const set = new Set(found)
     if (itself) set.add(root)
     return set
   }
@@ -764,6 +738,8 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
   }
 
   const changed = (records: ReadonlyArray<MutationRecord>) => {
+    const opened = options.heard === undefined ? NO_ELEMENTS : options.heard(records)
+    if (opened === null) return
     const added = new Set<Node>()
     const removes: Array<typeof DomRemove.Type> = []
     /** Said gone already: a node moved twice in one change goes once. */
@@ -805,8 +781,8 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
     const hides_in = asked_once(hides)
     const masks_in = asked_once(masks)
     // A part that is left out now and was not, or the other way: sent again whole as what it is now.
-    for (const element of set.keys()) {
-      if (element.matches(blocked) === (any_panel && panels.has(element))) continue
+    for (const element of opened.size === 0 ? set.keys() : new Set([...set.keys(), ...opened])) {
+      if ((element.matches(blocked) || apart?.holds(element) === true) === (any_panel && panels.has(element))) continue
       const parent = element.parentNode
       const id = ids.get(element)
       const parent_id = parent === null ? undefined : ids.get(parent)

@@ -4,6 +4,9 @@
  */
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import { afterAll, afterEach, assert, beforeAll, beforeEach, describe, it, vi } from '@effect/vitest'
+import * as Arr from 'effect/Array'
+import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
 
 import { take_canvases } from '../src/canvas/take'
 
@@ -106,48 +109,48 @@ class Encoder {
 }
 
 /** Everything a task leaves to be done at its end. */
-const settled = () => new Promise<void>((done) => setImmediate(done))
+const settled = Effect.callback<void>((done) => void setImmediate(() => done(Effect.void)))
 /** `ms` go by: the timers due ring, each after the browser has shown what was drawn. */
-const goes = async (ms: number) => {
+const goes = Effect.fnUntraced(function* (ms: number) {
   const till = clock + ms
-  await settled()
+  yield* settled
   for (;;) {
-    const [next] = timers.filter(({ at }) => at <= till).sort((a, b) => a.at - b.at)
-    if (next === undefined) break
-    timers = timers.filter((timer) => timer !== next)
+    const next = Arr.reduce(timers, timers[0], (first, one) => (first === undefined || one.at < first.at ? one : first))
+    if (next === undefined || next.at > till) break
+    timers = Arr.filter(timers, (timer) => timer !== next)
     clock = Math.max(clock, next.at)
     for (const drawing of drawings) drawing.shown()
     next.ring()
-    await settled()
+    yield* settled
   }
   clock = Math.max(clock, till)
   for (const drawing of drawings) drawing.shown()
-}
+})
 
 /** The pictures recorded of what stands on the page, each once, by which canvas; and how often one could not be taken. */
-const recording = async (page: ReadonlyArray<Drawing>) => {
+const recording = Effect.fnUntraced(function* (page: ReadonlyArray<Drawing>) {
   const pictures = new Map<number, Set<string>>()
   const failed: Array<string> = []
   vi.spyOn(document, 'querySelectorAll').mockReturnValue(Object.assign([...page], { item: () => null }) as never)
   take_canvases({
     select: 'canvas',
-    name: (canvas) => page.findIndex((one) => Object.is(one, canvas)),
+    name: (canvas) => Option.getOrUndefined(Arr.findFirstIndex(page, (one) => Object.is(one, canvas))),
     say: (name, { bytes }) => pictures.set(name, (pictures.get(name) ?? new Set()).add(atob(bytes))),
     seen: () => true,
     later: (ms, ring) => void timers.push({ at: clock + ms, ring }),
     missed: (cause) => failed.push(String(cause)),
   })
-  await settled()
+  yield* settled
   return { of: (name: number) => [...(pictures.get(name) ?? [])], failed }
-}
+})
 
 /** Ten seconds of it, drawn on ten times each, another scene every two. */
-const scenes = async ({ context }: Drawing) => {
+const scenes = Effect.fnUntraced(function* ({ context }: Drawing) {
   for (let at = 0; at < 100; at += 1) {
     context.clear(`scene ${Math.floor(at / 20)}`)
-    await goes(100)
+    yield* goes(100)
   }
-}
+})
 const ALL = ['scene 0', 'scene 1', 'scene 2', 'scene 3', 'scene 4']
 
 beforeAll(() => {
@@ -174,45 +177,53 @@ afterEach(() => {
 })
 
 describe('a WebGL canvas', () => {
-  it('is recorded for as long as it is drawn on', async () => {
-    const game = new Drawing({ alpha: false })
-    const { of } = await recording([game])
-    await scenes(game)
-    assert.includeMembers(of(0), ALL)
-  })
+  it.effect('is recorded for as long as it is drawn on', () =>
+    Effect.gen(function* () {
+      const game = new Drawing({ alpha: false })
+      const { of } = yield* recording([game])
+      yield* scenes(game)
+      assert.includeMembers(of(0), ALL)
+    }),
+  )
 
-  it('is recorded on, after a first copy that took all of its share', async () => {
-    const game = new Drawing({ alpha: false })
-    copy_ms = 30
-    const { of } = await recording([game])
-    copy_ms = 1
-    await scenes(game)
-    // It rests through the first of them.
-    assert.includeMembers(of(0), ALL.slice(1))
-  })
+  it.effect('is recorded on, after a first copy that took all of its share', () =>
+    Effect.gen(function* () {
+      const game = new Drawing({ alpha: false })
+      copy_ms = 30
+      const { of } = yield* recording([game])
+      copy_ms = 1
+      yield* scenes(game)
+      // It rests through the first of them.
+      assert.includeMembers(of(0), ALL.slice(1))
+    }),
+  )
 
-  it('is recorded on, when its first drawing ends a task longer than the next look', async () => {
-    const game = new Drawing({ alpha: true })
-    const { of } = await recording([game])
-    await goes(300)
-    // The game starts: no timer rings for as long as that takes.
-    clock += 1_200
-    game.context.clear('scene 0')
-    await goes(100)
-    await scenes(game)
-    assert.includeMembers(of(0), ALL)
-  })
+  it.effect('is recorded on, when its first drawing ends a task longer than the next look', () =>
+    Effect.gen(function* () {
+      const game = new Drawing({ alpha: true })
+      const { of } = yield* recording([game])
+      yield* goes(300)
+      // The game starts: no timer rings for as long as that takes.
+      clock += 1_200
+      game.context.clear('scene 0')
+      yield* goes(100)
+      yield* scenes(game)
+      assert.includeMembers(of(0), ALL)
+    }),
+  )
 })
 
 describe('a canvas with a picture of another site’s', () => {
-  it('is not read, is said once, and leaves the next to be', async () => {
-    const [photo, chart] = [new Drawing(null), new Drawing(null)]
-    shows.set(photo, 'photo').set(chart, 'chart')
-    tainted.add(photo)
-    const { of, failed } = await recording([photo, chart])
-    await goes(60_000)
-    assert.deepStrictEqual(of(0), [])
-    assert.deepStrictEqual(of(1), ['chart'])
-    assert.lengthOf(failed, 1)
-  })
+  it.effect('is not read, is said once, and leaves the next to be', () =>
+    Effect.gen(function* () {
+      const [photo, chart] = [new Drawing(null), new Drawing(null)]
+      shows.set(photo, 'photo').set(chart, 'chart')
+      tainted.add(photo)
+      const { of, failed } = yield* recording([photo, chart])
+      yield* goes(60_000)
+      assert.deepStrictEqual(of(0), [])
+      assert.deepStrictEqual(of(1), ['chart'])
+      assert.lengthOf(failed, 1)
+    }),
+  )
 })
