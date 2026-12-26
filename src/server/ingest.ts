@@ -256,7 +256,7 @@ export const chunk_endpoint = /* @__PURE__ */ HttpApiBuilder.endpoint(
     if (unread.length > 0) yield* Effect.annotateCurrentSpan({ 'replay.cf_unread': Arr.join(unread, ',') })
     const ours = yield* ReplayOurs
     const said = yield* ours.who(request, { robot_network: robot_network(cloudflare.asn) })
-    yield* Effect.annotateCurrentSpan({ 'replay.who': said.who, 'replay.why': said.why })
+    yield* Effect.annotateCurrentSpan({ 'replay.who': `${said.who}/${said.why}` })
     const where = { ...where_said(cloudflare, agent), ...said }
     const name = replay_name(head.started, id)
     const body = yield* gzipped(payload)

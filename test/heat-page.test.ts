@@ -78,7 +78,12 @@ class Site extends Context.Service<Site, { readonly origin: string; readonly bro
       }
       const origin = yield* serving((request, response) =>
         Option.match(Record.get(pages, (request.url ?? '/').replace(/\?.*/, '')), {
-          onNone: () => replay(request, response),
+          onNone: () => {
+            // What is sent as a page closes goes past the emulation below, and says it is headless: its visit would be a robot's.
+            request.headers['user-agent'] = CHROME
+            request.headers['sec-ch-ua'] = '"Google Chrome";v="153", "Chromium";v="153", "Not_A Brand";v="24"'
+            return replay(request, response)
+          },
           onSome: ([type, body]) =>
             void response
               .writeHead(200, { 'content-type': `${type}; charset=utf-8`, ...(request.url === UNFRAMED ? { 'x-frame-options': 'DENY' } : {}) })

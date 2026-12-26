@@ -129,7 +129,7 @@ describe('a check that fails says what it asked, what it expected and what came 
         }),
       }
       const checks = yield* conformance(broken)
-      assert.lengthOf(checks, 25, 'every check is still made')
+      assert.lengthOf(checks, 28, 'every check is still made')
       const forgets = failed(failures(checks), 'ingest: a tab forgets')
       assert.match(forgets, /asked POST \/\S+\/forget\?started=\d+; expected \{"status":204,"kept":0\}; came back \{"status":500,/)
       assert.include(forgets, 'no table')
@@ -141,7 +141,7 @@ describe('a check that fails says what it asked, what it expected and what came 
     Effect.gen(function* () {
       const threw = () => Promise.reject(new TypeError('no such binding: DB'))
       const log = yield* conformance({ ...SAMPLE_PRODUCT, door: (admits) => ({ ...SAMPLE_PRODUCT.door(admits), fetch: threw }) })
-      assert.lengthOf(log, 25)
+      assert.lengthOf(log, 28)
       assert.include(failed(failures(log), 'ingest: two chunks sent'), 'no such binding: DB')
       assert.include(failed(failures(log), 'health:'), 'no such binding: DB')
       const marks = yield* conformance_marks({
@@ -151,7 +151,7 @@ describe('a check that fails says what it asked, what it expected and what came 
           return { ...door, bucket: { ...door.bucket, get: threw, list: threw } }
         },
       })
-      assert.lengthOf(marks, 30)
+      assert.lengthOf(marks, 33)
       assert.include(failed(failures(marks), 'ingest: a gzipped chunk is kept'), 'no such binding: DB')
       assert.include(failed(failures(marks), 'ingest: an empty chunk'), 'no such binding: DB')
     }),

@@ -196,7 +196,7 @@ export const marks_chunk_route = Effect.gen(function* () {
   yield* store.put(chunk).pipe(Effect.catchTag('ErrorReplays', unavailable))
   const ours = yield* ReplayOurs
   const said = yield* ours.who(request, { robot_network: robot_network(cf_of(request).asn) })
-  yield* Effect.annotateCurrentSpan({ 'replay.who': said.who, 'replay.why': said.why })
+  yield* Effect.annotateCurrentSpan({ 'replay.who': `${said.who}/${said.why}` })
   const kept: TMarksKept = { address, bytes: body.byteLength, request, said }
   const visits = yield* ReplayMarksVisits
   yield* visits.kept(kept).pipe(Effect.catchTag('ErrorMarksVisits', visits_down))

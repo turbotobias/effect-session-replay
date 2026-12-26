@@ -8,6 +8,7 @@
  *
  * Plain and total, with no Effect and no Schema: a page may ask it too. The mark, and its signature, is `./mark.ts`.
  */
+// effect-allow-file(no-nullish-compare): a page may ask it too, with no Effect in it (docs/effect-rules.md, hot paths)
 import { AI_AGENT, brands_in, brands_told, says_machine } from './agent'
 import type { TChannel, TEvidence, TSaid, TWho, TWhy } from './shape'
 
@@ -27,8 +28,8 @@ const owners = (why: TWhy, evidence: TEvidence): TSaid => ({ who: AI_AGENT.test(
  * A mark or a session of the owner's in a browser an AI agent drives is the agent's.
  */
 export const who_of = (evidence: TEvidence): TSaid => {
-  if (evidence.hand) return { who: evidence.hand, why: 'hand' }
-  if (evidence.mark) return evidence.mark === 'owner' ? owners('mark', evidence) : { who: evidence.mark, why: 'mark' }
+  if (evidence.hand !== undefined) return { who: evidence.hand, why: 'hand' }
+  if (evidence.mark !== undefined) return evidence.mark === 'owner' ? owners('mark', evidence) : { who: evidence.mark, why: 'mark' }
   if (evidence.session === true) return owners('session', evidence)
   if (evidence.account === true) return owners('account', evidence)
   if (evidence.shop === true) return { who: 'test', why: 'shop' }
@@ -78,6 +79,7 @@ const CHANNELS: { readonly [C in TChannel]: C } = {
   testflight: 'testflight',
   store: 'store',
 }
+// @effect-diagnostics-next-line preferEffectRecord:off a page asks this file too, and effect/Record would be downloaded for one line
 const is_channel = (value: string): value is TChannel => Object.hasOwn(CHANNELS, value)
 
 /** Which build is asking, when it says one there is. */

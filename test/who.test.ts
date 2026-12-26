@@ -193,6 +193,7 @@ describe('people, counted', () => {
       yield* gives(replays.label(name, PERSON), { who: 'claude', why: 'hand' })
       yield* gives(people, 1)
       yield* gives(Effect.map(replays.open(name), ({ chunks }) => chunks), [0])
+      // @effect-diagnostics-next-line strictEffectProvide:off the test's own bucket
     }).pipe(Effect.provide(Replays.layerFrom(memory_bucket()))),
   )
 })

@@ -736,8 +736,8 @@ var PERSON = { who: "person", why: "none" };
 var own_build = (channel) => channel === "simulator" || channel === "debug" || channel === "cable";
 var owners = (why, evidence) => ({ who: AI_AGENT.test(evidence.agent ?? "") ? "claude" : "owner", why });
 var who_of = (evidence) => {
-  if (evidence.hand) return { who: evidence.hand, why: "hand" };
-  if (evidence.mark) return evidence.mark === "owner" ? owners("mark", evidence) : { who: evidence.mark, why: "mark" };
+  if (evidence.hand !== void 0) return { who: evidence.hand, why: "hand" };
+  if (evidence.mark !== void 0) return evidence.mark === "owner" ? owners("mark", evidence) : { who: evidence.mark, why: "mark" };
   if (evidence.session === true) return owners("session", evidence);
   if (evidence.account === true) return owners("account", evidence);
   if (evidence.shop === true) return { who: "test", why: "shop" };
@@ -1779,7 +1779,7 @@ var plain = (objects) => ({
       Effect7.mapError((cause) => ErrorReplays.make({ reason: "head", key, cause }))
     );
     yield* stored(objects.put(key, null, { head: written }));
-    yield* Effect7.annotateCurrentSpan({ "replay.who": said2.who, "replay.why": said2.why });
+    yield* Effect7.annotateCurrentSpan({ "replay.who": `${said2.who}/${said2.why}` });
     return { who: row.who ?? PERSON.who, why: row.why ?? PERSON.why };
   }),
   forget: Effect7.fn("replay.store.forget")(function* (name) {
@@ -2168,7 +2168,7 @@ var chunk_endpoint = /* @__PURE__ */ HttpApiBuilder2.endpoint(
     if (unread.length > 0) yield* Effect9.annotateCurrentSpan({ "replay.cf_unread": Arr17.join(unread, ",") });
     const ours = yield* ReplayOurs;
     const said2 = yield* ours.who(request, { robot_network: robot_network(cloudflare.asn) });
-    yield* Effect9.annotateCurrentSpan({ "replay.who": said2.who, "replay.why": said2.why });
+    yield* Effect9.annotateCurrentSpan({ "replay.who": `${said2.who}/${said2.why}` });
     const where = { ...where_said(cloudflare, agent), ...said2 };
     const name = replay_name(head6.started, id);
     const body = yield* gzipped(payload);

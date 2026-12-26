@@ -333,7 +333,7 @@ const plain = (objects: TReplayObjects): Omit<Replays['Service'], 'probe' | 'dra
       Effect.mapError((cause) => ErrorReplays.make({ reason: 'head', key, cause })),
     )
     yield* stored(objects.put(key, null, { head: written }))
-    yield* Effect.annotateCurrentSpan({ 'replay.who': said.who, 'replay.why': said.why })
+    yield* Effect.annotateCurrentSpan({ 'replay.who': `${said.who}/${said.why}` })
     return { who: row.who ?? PERSON.who, why: row.why ?? PERSON.why }
   }),
 

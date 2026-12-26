@@ -71,7 +71,7 @@ export const memory_visits = () => {
         lang: row?.lang ?? address.lang ?? null,
         agent: row?.agent ?? request.headers['user-agent'] ?? null,
         // Ours once is ours: a chunk that says less later takes nothing back.
-        said: Option.getOrElse(Option.filter(Option.fromUndefinedOr(row?.said), ({ who }) => is_ours(who)), () => said),
+        said: Option.fromUndefinedOr(row?.said).pipe(Option.filter(({ who }) => is_ours(who)), Option.getOrElse(() => said)),
       }
     }),
     about: (id) => Effect.sync(() => Option.fromUndefinedOr(rows[id])),
@@ -130,6 +130,7 @@ export const sample_marks_door = (
     bucket,
     kept: () => Num.sumAll(Arr.map(Record.values(visits.rows), (row) => row.chunks)),
     told: () => begun.length,
+    // @effect-diagnostics-next-line asyncFunction:off the conformance run (`../conformance-marks`) awaits a Promise; the sample's own answer is at hand
     said: async () => Option.match(Arr.head(Record.values(visits.rows)), { onNone: () => 'no visit', onSome: ({ said }) => `${said.who}/${said.why}` }),
     rows: visits.rows,
     begun,

@@ -122,7 +122,7 @@ describe('conformance, rrweb and SQL', () => {
     Effect.gen(function* () {
       const checks = yield* conformance(sample_dom_product())
       assert.deepStrictEqual(failures(checks), [])
-      assert.lengthOf(checks, 33)
+      assert.lengthOf(checks, 36)
     }),
   )
 
@@ -141,14 +141,14 @@ describe('conformance, rrweb and SQL', () => {
         sql: database(),
       })
       assert.deepStrictEqual(failures(checks), [])
-      assert.lengthOf(checks, 35)
+      assert.lengthOf(checks, 38)
     }).pipe(Effect.scoped),
   )
 
-  it.effect('a product that hands the suite nothing new still answers its twenty-five', () =>
+  it.effect('a product that hands the suite nothing new still answers its twenty-eight', () =>
     Effect.gen(function* () {
       const checks = yield* conformance(SAMPLE_PRODUCT)
-      assert.lengthOf(checks, 25)
+      assert.lengthOf(checks, 28)
     }),
   )
 })

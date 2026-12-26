@@ -124,6 +124,9 @@ const turned_away = (
     { concurrency: 1, discard: true },
   )
 
+/** Whose visit it was, said before the product is asked. */
+const PERSONS = { 'replay.who': 'person/none' }
+
 describe('a chunk turned away', () => {
   it.live('says which check it fell to, with the numbers', () =>
     Effect.gen(function* () {
@@ -170,12 +173,12 @@ describe('a chunk turned away', () => {
         past_rate: [request(), 429, { 'replay.refused': 'ReplayTooMany', ...sizes }],
       })
       yield* turned_away(served({ visits: replay_visits({ coming: () => Effect.succeed('over') }) }), {
-        visit_over: [request(), 410, { 'replay.refused': 'ReplayOver', ...sizes }],
+        visit_over: [request(), 410, { 'replay.refused': 'ReplayOver', ...PERSONS, ...sizes }],
       })
       const key = `heads/${replay_name(now, ID)}`
       // The product blanked a tag, which no head may carry: the head is not kept, and the tab is told to try again.
       yield* turned_away(served({ visits: replay_visits({ stored: () => ({ user: '' }) }) }), {
-        head: [request(), 502, { 'replay.refused': 'ReplayUnavailable', 'replay.key': key, ...sizes }],
+        head: [request(), 502, { 'replay.refused': 'ReplayUnavailable', 'replay.key': key, ...PERSONS, ...sizes }],
       })
       const failed = yield* answered(served({ bucket: down }), request())
       assert.strictEqual(failed.status, 502)

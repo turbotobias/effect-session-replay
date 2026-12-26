@@ -13,10 +13,12 @@
  * A **ticket** is how a hub gives a browser its mark: a link to the product's own `/ours`, good for five minutes, with
  * where to go back to. The product reads it, sets the mark, and goes there (`ours_route`).
  */
+import * as Arr from 'effect/Array'
 import * as Clock from 'effect/Clock'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
+import * as Num from 'effect/Number'
 import * as Option from 'effect/Option'
 import * as Redacted from 'effect/Redacted'
 import * as Result from 'effect/Result'
@@ -47,22 +49,29 @@ const Mark = Schema.TemplateLiteralParser([Who, '.', Schema.FiniteFromString.che
 const decode_mark = Schema.decodeUnknownOption(Mark)
 const bytes_of = (text: string): Uint8Array => new TextEncoder().encode(text)
 
+/**
+ * A work that signs, with the platform's own HMAC. Provided here: it is the runtime's `crypto.subtle`, the same in every
+ * product, and a product that labels a sign-up has no core Layer to stand on.
+ */
 const signs = Layer.provide(Mac.layerWebCrypto, SecureRandom.layerWebCrypto)
+const with_signs = <A, E, R>(work: Effect.Effect<A, E, R>): Effect.Effect<A, E, Exclude<R, Mac.Mac>> =>
+  // @effect-diagnostics-next-line strictEffectProvide:off the platform's HMAC, which no product has another of
+  Effect.provide(work, signs)
 
 /**
  * What is signed: what it is for first, so a ticket is never a mark, nor either anything else that is signed with the
  * same secret (a webhook's body begins with its time). Each part on a line of its own; none may hold one.
  */
 const said_to_sign = (use: 'mark' | 'ticket', site: string, who: TWho, issued: number, back: string): Uint8Array =>
-  bytes_of(['effect-session-replay/ours/v1', use, site, who, String(issued), back].join('\n'))
+  bytes_of(Arr.join(['effect-session-replay/ours/v1', use, site, who, String(issued), back], '\n'))
 
 const signed = Effect.fn('replay.who.sign')(function* (use: 'mark' | 'ticket', { site, secret }: TSigning, who: TWho, back: string) {
   const issued = yield* Clock.currentTimeMillis
   const mac = yield* Mac.Mac
-  const key = yield* Mac.key(Mac.hmacSha256, bytes_of(Redacted.value(secret)))
+  const key = yield* Mac.key(Mac.hmacSha256, secret.pipe(Redacted.value, bytes_of))
   const signature = yield* mac.sign(key, said_to_sign(use, site, who, issued, back))
   return `${who}.${issued}.${Base64Url.encode(signature)}`
-}, Effect.provide(signs), Effect.orDie)
+}, with_signs, Effect.orDie)
 
 /**
  * Who it was made for, when it is ours and still good. Anything else is nothing, a secret that cannot sign with it (said in the
@@ -78,16 +87,17 @@ const read = Effect.fn('replay.who.read')(function* (
   const parts = decode_mark(value)
   if (Option.isNone(parts)) return Option.none<TWho>()
   const [who, , issued, , signature] = parts.value
-  const age = (yield* Clock.currentTimeMillis) - issued
-  if (age > Duration.toMillis(lasts) || age < -Duration.toMillis(AHEAD)) return Option.none<TWho>()
+  const now = yield* Clock.currentTimeMillis
+  const good = Num.between(now - issued, { minimum: -Duration.toMillis(AHEAD), maximum: Duration.toMillis(lasts) })
+  if (!good) return Option.none<TWho>()
   const tag = Base64Url.decode(signature)
   if (Result.isFailure(tag)) return Option.none<TWho>()
   const mac = yield* Mac.Mac
-  const key = yield* Mac.key(Mac.hmacSha256, bytes_of(Redacted.value(secret)))
+  const key = yield* Mac.key(Mac.hmacSha256, secret.pipe(Redacted.value, bytes_of))
   const holds = yield* mac.verify(key, tag.success, said_to_sign(use, site, who, issued, back))
   yield* Effect.annotateCurrentSpan({ 'replay.mark_holds': holds })
   return holds ? Option.some(who) : Option.none<TWho>()
-}, Effect.provide(signs), Effect.catch((error) => Effect.as(Effect.logWarning('replay: a mark could not be read', error), Option.none<TWho>())))
+}, with_signs, Effect.catch((error) => Effect.as(Effect.logWarning('replay: a mark could not be read', error), Option.none<TWho>())))
 
 /** A mark for a site: what a script or an app sends as `x-ours`, and what a browser keeps. */
 export const mark_signed = (signing: TSigning, who: TWho) => signed('mark', signing, who, '')
@@ -98,7 +108,8 @@ export const mark_read = (signing: TSigning, value: string) => read('mark', sign
 /** The address that marks a browser, at `at` (the product's `/ours`), and then goes `back`. */
 export const ticket_link = Effect.fn('replay.who.ticket')(function* (signing: TSigning, who: TWho, at: string, back: string) {
   const link = new URL(at)
-  link.searchParams.set('ticket', yield* signed('ticket', signing, who, back))
+  const ticket = yield* signed('ticket', signing, who, back)
+  link.searchParams.set('ticket', ticket)
   link.searchParams.set('back', back)
   return link.href
 })
@@ -135,7 +146,7 @@ export const who_asks = Effect.fn('replay.who.asks')(function* (
   known: TEvidence = {},
 ) {
   const said = who_of({ ...(yield* evidence_in(request, signing)), ...known })
-  yield* Effect.annotateCurrentSpan({ 'who': said.who, 'who.why': said.why })
+  yield* Effect.annotateCurrentSpan({ 'replay.who': `${said.who}/${said.why}` })
   return said
 })
 
