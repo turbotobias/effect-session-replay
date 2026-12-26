@@ -39,15 +39,17 @@ const settle = TestClock.withLive(Effect.sleep(40))
 const click = (element: Element) => element.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
 const text = (element: Element) => element.textContent
 
-/** The viewer over the product's own routes, with its funnel open, and what its door is told to say. */
-const shown = Effect.fnUntraced(function* (bucket: ReturnType<typeof memory_bucket>, options: TViewerOptions = {}) {
+/** The viewer over the product's own routes, with its funnel open, what its door is told to say, and what each answer waits for. */
+const shown = Effect.fnUntraced(function* (bucket: ReturnType<typeof memory_bucket>, options: TViewerOptions = {}, held: (asked: string) => Promise<void> = () => Promise.resolve()) {
   yield* TestClock.setTime(NOW)
   const door = { open: true }
   const asked: Array<string> = []
   const replay = handler({ bucket, watch: () => door.open })
   const fetch: NonNullable<TViewerOptions['fetch']> = (input, init) => {
     asked.push(input)
-    return replay(new Request(`https://sample.test${input}`, init)).then((response) => response ?? new Response('', { status: 404 }))
+    return held(input)
+      .then(() => replay(new Request(`https://sample.test${input}`, init)))
+      .then((response) => response ?? new Response('', { status: 404 }))
   }
   const root = document.createElement('div')
   document.body.append(root)
@@ -151,6 +153,74 @@ describe('the viewer’s funnel', () => {
       door.open = true
       yield* press('[data-days="7"]')
       assert.deepStrictEqual(said('.step .name'), ['Every recorded visit', 'booked'])
+    }),
+  )
+
+  it.effect('draws no other period’s numbers under a period that could not be counted', () =>
+    Effect.gen(function* () {
+      const bucket = yield* keeping(WEEK)
+      const { all, said, door, press } = yield* shown(bucket, { funnel: ['price-tried', 'booked'] })
+      yield* press('[data-device="phone"]')
+      door.open = false
+      yield* press('[data-days="1"]')
+      assert.deepStrictEqual(said('.counted'), ['The funnel could not be counted.'])
+      // What was counted of the period before is nowhere to be picked from.
+      const [phone] = all('[data-device="phone"]')
+      if (phone !== undefined) click(phone)
+      yield* settle
+      assert.deepStrictEqual([said('.counted'), said('.set [data-device]')], [['The funnel could not be counted.'], []])
+      // The device picked stays picked for the next that can be.
+      door.open = true
+      yield* press('[data-days="7"]')
+      assert.deepStrictEqual(
+        Arr.map(all('.set [aria-pressed=true]'), text),
+        ['7 days', 'Phone 3'],
+      )
+    }),
+  )
+
+  it.effect('counts by the steps the visits have said, though it was opened before they were listed', () =>
+    Effect.gen(function* () {
+      const bucket = yield* keeping(WEEK)
+      const list = Promise.withResolvers<void>()
+      const { said } = yield* shown(bucket, {}, (asked) => (asked.endsWith('/replays') ? list.promise : Promise.resolve()))
+      assert.include(said('.counted')[0], 'Name the steps, in order')
+      list.resolve()
+      yield* settle
+      yield* settle
+      assert.deepStrictEqual(said('.step .name'), ['Every recorded visit', 'price-tried', 'booked'])
+    }),
+  )
+
+  it.effect('keeps what was counted, dimmed, until the next is, and draws the answer asked for last', () =>
+    Effect.gen(function* () {
+      const bucket = yield* keeping(WEEK)
+      const waits: Array<PromiseWithResolvers<void>> = []
+      const { said, press, all, listed } = yield* shown(bucket, { funnel: ['price-tried', 'booked'] }, (asked) => {
+        if (!asked.includes('/funnel?') || waits.length > 2) return Promise.resolve()
+        const wait = Promise.withResolvers<void>()
+        waits.push(wait)
+        // The first is answered at once.
+        if (waits.length === 1) wait.resolve()
+        return wait.promise
+      })
+      const busy = () => all('.counted')[0]?.getAttribute('aria-busy')
+      assert.deepStrictEqual([said('.step .got')[0], busy()], ['4', 'false'])
+      yield* press('[data-days="1"]')
+      assert.deepStrictEqual([said('.step .got')[0], busy()], ['4', 'true'])
+      // Still those counted before: a drop pressed lists the visits it is of.
+      yield* press('[data-far="1"]')
+      assert.deepStrictEqual(listed(), [5, 50])
+      yield* press('[data-days="7"]')
+      waits[2]?.resolve()
+      yield* settle
+      waits[1]?.resolve()
+      yield* settle
+      assert.deepStrictEqual([said('.step .got')[0], busy()], ['4', 'false'])
+      assert.deepStrictEqual(
+        Arr.map(all('.set [aria-pressed=true]'), text),
+        ['7 days', 'All 4'],
+      )
     }),
   )
 })

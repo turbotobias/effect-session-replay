@@ -16,7 +16,8 @@ import * as Result from 'effect/Result'
 import * as Str from 'effect/String'
 
 import { denied, type TAsk } from '../viewer/ask'
-import { busy_while, heard_on, place, type TEdge } from '../viewer/edge'
+import { counting, type TCounting } from '../viewer/board'
+import { heard_on, type TEdge } from '../viewer/edge'
 import { blank, el } from '../viewer/parts'
 import { SOURCE_WORDS_EN as WORDS, share_said, source_said, with_count } from './say'
 import type { TSignal, TSourcesAnswer, TTally } from './shape'
@@ -25,6 +26,10 @@ import { among, bar_of, rows_of, share_of } from './table'
 /** What a line's visits are listed by, as the list's route takes it, and what the list calls them. */
 // effect-allow(prefer-schema): said by a line and asked for at once; the viewer carries no Schema
 export type TFrom = { readonly said: string; readonly query: Readonly<Record<string, string>> }
+
+/** A table counted: the answer, and what was chosen above as it was asked for. A line lists the visits it was counted of. */
+// effect-allow(prefer-schema): kept beside the board that counted it; the viewer carries no Schema
+type TCounted = { readonly answer: TSourcesAnswer; readonly by: TFrom['query']; readonly goal: string }
 
 /** The signs with a column, what a source leads to first. Who did not stay left at once, so that one has none. */
 const COLUMNS = ['goal', 'step', 'stayed', 'deep', 'problem', 'vain'] as const satisfies ReadonlyArray<TSignal>
@@ -162,29 +167,36 @@ export const sources_board = Effect.fnUntraced(function* (
   /** What is chosen above, as the routes take it. */
   const chosen = () => Record.filter({ days: days.value, device: device.value }, Str.isNonEmpty)
 
-  const counting = yield* place
-  const count = Effect.fn('replay.viewer.sources')(function* () {
-    const wanted = goal.value
-    const answered = yield* ask.sources({ ...chosen(), ...(Str.isNonEmpty(wanted) ? { goal: wanted } : {}) }).pipe(busy_while(element), Effect.result)
-    if (Result.isFailure(answered)) return blank(table, denied(answered.failure))
-    const answer = answered.success
+  const count = Effect.fn('replay.viewer.sources')(function* (): Effect.fn.Return<TCounting<TCounted>> {
+    const [by, wanted] = [chosen(), goal.value]
+    const answered = yield* Effect.result(ask.sources({ ...by, ...(Str.isNonEmpty(wanted) ? { goal: wanted } : {}) }))
+    if (Result.isSuccess(answered)) return { _tag: 'Came', counted: { answer: answered.success, by, goal: wanted } }
+    blank(table, denied(answered.failure))
+    return { _tag: 'Broke' }
+  })
+  const { recount, standing } = yield* counting(count(), ({ _tag }) => {
+    element.setAttribute('aria-busy', String(_tag === 'Counting'))
+    // They say what the numbers are of, and there are none.
+    if (_tag === 'Failed') return notes.replaceChildren()
+    const stands = standing()
+    if (_tag !== 'Counted' || Option.isNone(stands)) return
+    const { answer, goal: wanted } = stands.value
     offer(Arr.map(answer.steps, ({ name }) => name))
     notes.replaceChildren(...under(answer))
-    if (answer.all.visits === 0) return blank(table, WORDS.none)
-    table.replaceChildren(table_of(answer, wanted))
+    if (answer.all.visits === 0) blank(table, WORDS.none)
+    else table.replaceChildren(table_of(answer, wanted))
   })
-  const recount = counting(count())
   blank(table, 'Counting…')
 
   yield* listening(element, 'change', () => recount)
   yield* listening(table, 'click', (event) =>
-    Option.match(heard_on(event, '[data-from]'), {
+    Option.match(Option.all([heard_on(event, '[data-from]'), standing()]), {
       onNone: () => Effect.void,
-      onSome: (line) => {
+      onSome: ([line, { by }]) => {
         const { from = '', name: said = '' } = line.dataset
         table.querySelector('[aria-current]')?.removeAttribute('aria-current')
         line.setAttribute('aria-current', 'true')
-        return show({ said, query: { ...chosen(), ...(from === '' ? {} : { from }) } })
+        return show({ said, query: { ...by, ...(from === '' ? {} : { from }) } })
       },
     }),
   )

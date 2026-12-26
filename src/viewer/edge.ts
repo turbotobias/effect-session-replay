@@ -1,7 +1,9 @@
 /**
  * Where the page calls into the viewer (a listener, a caller outside Effect), and what it starts:
- * all of it in one Scope, whose closing ends it.
+ * all of it in one Scope, whose closing ends it. And where the viewer's machines (`./stage.machine.ts` and those beside
+ * it, run by `../host.ts`) have their work done, on this Clock and in this Scope.
  */
+import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Fiber from 'effect/Fiber'
@@ -13,12 +15,13 @@ import * as Scope from 'effect/Scope'
 export const edge = Effect.gen(function* () {
   const services = yield* Effect.context<Scope.Scope>()
   const scope = yield* Effect.scope
+  const time = yield* Clock.clockWith(Effect.succeed)
   // effect-allow(no-run): the edge: what the page's listeners and callers outside Effect start (no FiberSet: 1 kB gzipped more for the viewer, scripts/cost.mjs)
   const run = Effect.runForkWith(services)
   // effect-allow(no-run): the edge: a caller outside Effect waits on the viewer
   const wait = Effect.runPromiseWith(services)
-  /** An effect started in the Scope, and nobody waits. */
-  const start = (effect: Effect.Effect<void>) => run(effect).pipe(Fiber.runIn(scope))
+  /** An effect started in the Scope, and nobody waits: nothing of it, once that is closed. */
+  const start = (effect: Effect.Effect<void>) => run(Effect.suspend(() => (scope.state._tag === 'Closed' ? Effect.void : effect))).pipe(Fiber.runIn(scope))
   return {
     run,
     start,
@@ -36,6 +39,14 @@ export const edge = Effect.gen(function* () {
         Effect.sync(() => target.addEventListener(type, listener)),
         () => Effect.sync(() => target.removeEventListener(type, listener)),
       )
+    },
+    /** The time and the timer of a machine with a deadline: this Clock's, and no longer than the Scope. */
+    timing: {
+      now: () => time.currentTimeMillisUnsafe(),
+      later: (ms: number, then: () => void) => {
+        const fiber = start(Effect.andThen(Effect.sleep(ms), Effect.sync(then)))
+        return () => fiber.interruptUnsafe()
+      },
     },
   }
 })
@@ -57,18 +68,31 @@ export const heard_on = (event: Event, selector: string): Option.Option<HTMLElem
   )
 
 /**
- * A place in this Scope for one thing at a time: filled by an effect, in a Scope of its own, it ends
- * what was there, all that started with it, and waits for the new one.
+ * A place in this Scope for a machine's work, one at a time: an effect in a Scope of its own, which closes as the machine
+ * leaves the state that asked for the work, and ends all that started in it. What the effect succeeds with is the
+ * work's answer. What is ended is interrupted, so an answer nobody waits for any more is one that never comes: nothing
+ * else has to ask whether it is still wanted. The next begins once the one before has ended.
  */
 export const place = Effect.gen(function* () {
+  const services = yield* Effect.context<Scope.Scope>()
   const around = yield* Effect.scope
-  /** How what is there ends. */
-  const end = yield* Ref.make<Effect.Effect<void>>(Effect.void)
-  return Effect.fnUntraced(function* (what: Effect.Effect<void, never, Scope.Scope>) {
-    const here = yield* Scope.fork(around)
-    const before = yield* Ref.getAndSet(end, Scope.close(here, Exit.void))
-    yield* before
-    const fiber = yield* what.pipe(Scope.provide(here), Effect.forkIn(here))
-    yield* Fiber.await(fiber)
-  })
+  // effect-allow(no-run): the edge: a machine's host begins and stops its work by plain calls
+  const run = Effect.runForkWith(services)
+  /** Until what was there has ended. */
+  const left = yield* Ref.make<Effect.Effect<void>>(Effect.void)
+  /** Until what is there has answered, or was ended. */
+  const there = yield* Ref.make<Effect.Effect<void>>(Effect.void)
+  return {
+    begin: <A>(what: Effect.Effect<A, never, Scope.Scope>, answer: (came: A) => void): (() => void) => {
+      const here = Scope.forkUnsafe(around)
+      const fiber = run(Ref.get(left).pipe(Effect.flatten, Effect.andThen(what), Scope.provide(here))).pipe(Fiber.runIn(here))
+      run(Ref.set(there, Effect.asVoid(Fiber.await(fiber))))
+      // In a fiber of its own: the machine may close this one's Scope as it hears.
+      fiber.addObserver((exit) => {
+        if (Exit.isSuccess(exit)) run(Effect.sync(() => answer(exit.value)))
+      })
+      return () => void run(Ref.set(left, Effect.asVoid(Fiber.await(run(Scope.close(here, Exit.void))))))
+    },
+    answered: Effect.flatten(Ref.get(there)),
+  }
 })

@@ -1,35 +1,62 @@
 /**
  * The visit open in the viewer: drawn on its screen by the core's DOM player, every event through the
  * `censorer`; its controls, its line and its story; the check that it drew; and, followed, what it
- * has not got asked for as it comes. Each visit has a Scope of its own, so opening the next, forgetting
- * it or ending the viewer ends all of it.
+ * has not got asked for as it comes. What the stage holds is `./stage.machine.ts`'s to say: a visit's
+ * player lives for as long as that visit plays, so opening the next, forgetting it or ending the viewer
+ * ends all of it.
  */
 import * as Arr from 'effect/Array'
+import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
 import * as Option from 'effect/Option'
 import * as Ref from 'effect/Ref'
 import * as Result from 'effect/Result'
 
+import { start } from '../host'
 import { censor_rules, censorer, dom_player, drawn_problem, story_of_dom, visit_events, type TDomEvent, type TDomPlayer } from '../player-dom'
 import { LEAD_MS } from '../story'
-import type { TAsk } from './ask'
+import { denied, type TAsk } from './ask'
 import { heard_on, place, type TEdge } from './edge'
 import { blank, clock, dot_of, el, moment_of } from './parts'
+import { Stage, type Command, type Event } from './stage.written'
 
 /** How long a replay has to draw its first picture before the viewer checks it. */
 const CHECK_MS = 2_500
 /** How often the open visit's place and time are drawn. */
 const TICK_MS = 200
 /** How often a followed visit asks for what it has not got. */
-export const FOLLOW_MS = 1_500
+const FOLLOW_MS = 1_500
 /** How far behind a followed visit plays: more than a chunk's wait in the tab (2.5 s) and an ask. */
 export const FOLLOW_LAG_MS = 4_500
 
 const UNREAD = 'This visit could not be read.'
 const PART_UNREAD = 'Part of this visit could not be read.'
+const SAID = { waiting: 'Waiting for a visit…', forgotten: 'Forgotten.' } as const
+
+/** What was read of a visit: its events, censored, and the chunks there is no asking again for. Followed, what came since as well. */
+// effect-allow(prefer-schema): events already read, beside the censor that reads on: never decoded nor sent
+type TRead = {
+  readonly events: ReadonlyArray<TDomEvent>
+  readonly have: ReadonlySet<number>
+  readonly censor: ReturnType<typeof censorer>
+  /** A part of it could not be read. */
+  readonly lost: boolean
+}
+
+/** What the list is told of the stage. */
+// effect-allow(prefer-schema): the viewer's own functions, handed from one part of it to another
+type TBeside = {
+  /** The visits listed again: what a visit followed waits for, so that its row is there. */
+  readonly relist: Effect.Effect<void>
+  /** A visit is on its way to the stage. */
+  readonly opened: (name: string) => void
+  /** Which visit is open, or whether it is still being read, has changed. */
+  readonly changed: () => void
+}
 
 /** A stage in this Scope, `forget` among its controls. */
-export const staging = Effect.fnUntraced(function* (ask: TAsk, listening: TEdge['listening'], forget: HTMLElement) {
+export const staging = Effect.fnUntraced(function* (ask: TAsk, { listening, timing }: Pick<TEdge, 'listening' | 'timing'>, forget: HTMLElement, beside: TBeside) {
   const screen = el('div', { class: 'screen' })
   const play = el('button', { class: 'play', type: 'button', 'aria-label': 'Play' }, '▶')
   const live = el('button', { class: 'live', type: 'button', 'aria-pressed': 'false', title: 'Play as it happens' }, '● Live')
@@ -38,21 +65,21 @@ export const staging = Effect.fnUntraced(function* (ask: TAsk, listening: TEdge[
   const time = el('span', { class: 'time' }, '0:00 / 0:00')
   const speed = el('select', { 'aria-label': 'Speed' }, ...Arr.map(['1', '2', '4'], (times) => el('option', { value: times }, `${times}×`)))
   const story = el('div', { class: 'story' })
-  const stage = el('div', { class: 'stage' }, screen, el('div', { class: 'bar' }, play, live, track, time, speed, forget), story)
+  const element = el('div', { class: 'stage' }, screen, el('div', { class: 'bar' }, play, live, track, time, speed, forget), story)
   blank(screen, 'Pick a visit')
 
   /** The viewer's own Scope. */
   const viewer_scope = yield* Effect.scope
-  /** The open visit's player, once it is drawn. */
+  /** The open visit's player, while it plays: put there and taken away by that work. */
   const player = yield* Ref.make(Option.none<TDomPlayer>())
-  /** At the live edge of a followed visit, playing as it happens. */
-  const at_edge = yield* Ref.make(false)
-  /** How a followed visit goes back to its newest moment. */
-  const to_edge = yield* Ref.make<Effect.Effect<void>>(Effect.void)
+  /** What was read of the visit read last. */
+  const read = yield* Ref.make<TRead>({ events: [], have: new Set(), censor: censorer(), lost: false })
+  /** Who waits for what was asked for last. */
+  const waits = yield* Ref.make(yield* Deferred.make<void>())
+  const at = yield* place
 
   /** The open visit's player, when there is one, and what to do with it. */
-  const with_player = (then: (made: TDomPlayer) => Effect.Effect<void>) =>
-    player.pipe(Ref.get, Effect.flatMap(Option.match({ onNone: () => Effect.void, onSome: then })))
+  const with_player = (then: (made: TDomPlayer) => void) => void Option.map(Ref.getUnsafe(player), then)
 
   const fit = (box: HTMLElement, width: number, height: number) => {
     const scale = Math.min(screen.clientWidth / width, screen.clientHeight / height, 1)
@@ -60,17 +87,16 @@ export const staging = Effect.fnUntraced(function* (ask: TAsk, listening: TEdge[
   }
 
   /** The open visit's place, time and play button, as it is now. */
-  const tick = with_player(
-    Effect.fnUntraced(function* (made) {
-      const [at, total, live_now] = [made.time(), made.total(), yield* Ref.get(at_edge)]
+  const tick = () =>
+    with_player((made) => {
+      const [now, total] = [made.time(), made.total()]
       range.max = String(total)
-      range.value = String(at)
-      time.textContent = `${clock(at)} / ${clock(total)}`
+      range.value = String(now)
+      time.textContent = `${clock(now)} / ${clock(total)}`
       play.textContent = made.playing() ? '❚❚' : '▶'
       play.setAttribute('aria-label', made.playing() ? 'Pause' : 'Play')
-      live.setAttribute('aria-pressed', String(live_now))
-    }),
-  )
+      live.setAttribute('aria-pressed', String(stage.state._tag === 'Live'))
+    })
 
   const draw_story = (events: ReadonlyArray<TDomEvent>, total: number) => {
     const moments = story_of_dom(events)
@@ -80,9 +106,9 @@ export const staging = Effect.fnUntraced(function* (ask: TAsk, listening: TEdge[
 
   /** Something wrong with the open visit, said over it until it closes; nothing takes it away. */
   const note = (...said: ReadonlyArray<string>) => {
-    stage.querySelector('.note')?.remove()
-    const first = stage.firstChild
-    Arr.forEach(said, (words) => stage.insertBefore(el('div', { class: 'note', role: 'alert' }, words), first))
+    element.querySelector('.note')?.remove()
+    const first = element.firstChild
+    Arr.forEach(said, (words) => element.insertBefore(el('div', { class: 'note', role: 'alert' }, words), first))
   }
 
   /** Did the replay draw? Asked once it has had {@link CHECK_MS}: when not, said, and told to the routes. */
@@ -96,63 +122,68 @@ export const staging = Effect.fnUntraced(function* (ask: TAsk, listening: TEdge[
     yield* Effect.forkIn(ask.drawn(name, problem.value), viewer_scope)
   })
 
-  /**
-   * A followed visit: played {@link FOLLOW_LAG_MS} behind its newest moment, and what it has not got
-   * asked for every {@link FOLLOW_MS} and added as it lands. One with nothing yet starts at its first.
-   */
-  const keep_up = Effect.fn('replay.viewer.keep_up')(function* (
-    name: string,
-    made: TDomPlayer,
-    censor: ReturnType<typeof censorer>,
-    first: ReadonlyArray<TDomEvent>,
-    chunks: ReadonlyArray<number>,
-  ) {
-    const kept = yield* Ref.make({ events: first, have: new Set(chunks) })
-    const edge = Effect.gen(function* () {
-      const { events } = yield* Ref.get(kept)
-      yield* Ref.set(at_edge, true)
-      if (Arr.isReadonlyArrayNonEmpty(events)) made.live(Math.max(Arr.lastNonEmpty(events).timestamp - FOLLOW_LAG_MS, events[0].timestamp))
-    })
-    yield* Ref.set(to_edge, edge)
-    yield* edge
-    live.classList.add('on')
-    const more = Effect.gen(function* () {
-      const { events: before, have } = yield* Ref.get(kept)
-      const got = yield* ask.open(name, have)
-      const fresh = Arr.map(got.events, (event) => censor(event))
-      const events = visit_events([before, fresh])
-      yield* Ref.set(kept, { events, have: new Set([...have, ...got.chunks]) })
-      if (got.unread > 0) note(PART_UNREAD)
-      if (fresh.length === 0) return
-      Arr.forEach(fresh, (event) => made.add(event))
-      draw_story(events, made.total())
-      if (before.length > 0) return
-      yield* edge
-      yield* Effect.forkScoped(check(name, made, events))
-    })
-    // An ask that got nothing is said by `ask`, and made again the next time.
-    yield* more.pipe(Effect.ignore, Effect.delay(FOLLOW_MS), Effect.forever, Effect.forkScoped)
+  /** To a followed visit's newest moment, {@link FOLLOW_LAG_MS} behind. One with nothing yet starts at its first. */
+  const to_edge = () => {
+    const { events } = Ref.getUnsafe(read)
+    if (Arr.isReadonlyArrayNonEmpty(events)) with_player((made) => made.live(Math.max(Arr.lastNonEmpty(events).timestamp - FOLLOW_LAG_MS, events[0].timestamp)))
+  }
+
+  /** What a followed visit has not got: asked for, and added as it lands. */
+  const more = Effect.fnUntraced(function* (name: string, made: TDomPlayer) {
+    const { events: before, have, censor, lost } = yield* Ref.get(read)
+    const got = yield* ask.open(name, have)
+    const fresh = Arr.map(got.events, (event) => censor(event))
+    const events = visit_events([before, fresh])
+    yield* Ref.set(read, { events, have: new Set([...have, ...got.chunks]), censor, lost })
+    if (got.unread > 0) note(PART_UNREAD)
+    if (fresh.length === 0) return
+    Arr.forEach(fresh, (event) => made.add(event))
+    draw_story(events, made.total())
+    if (before.length > 0) return
+    stage.send({ _tag: 'ToEdge' })
+    yield* Effect.forkScoped(check(name, made, events))
   })
 
-  /** A visit drawn in this Scope: its events read, its player made, and what keeps it going. */
-  const draw = Effect.fn('replay.viewer.draw')(function* (name: string, follows: boolean) {
+  /** The newest visit there is; else the stage says why there is none. */
+  const newest = Effect.fnUntraced(function* (): Effect.fn.Return<Event> {
+    const listed = yield* Effect.result(ask.list({}))
+    const first = Option.flatMap(Result.getSuccess(listed), ({ replays }) => Arr.head(replays))
+    if (Option.isSome(first)) return { _tag: 'Found', name: first.value.name }
+    blank(screen, Result.isFailure(listed) ? denied(listed.failure) : SAID.waiting)
+    return { _tag: 'Nobody' }
+  })
+
+  /** A visit's events read, and kept to be played; else the stage says why there is nothing to play. */
+  const drawn = Effect.fn('replay.viewer.draw')(function* (name: string, follows: boolean): Effect.fn.Return<Event> {
+    yield* Effect.annotateCurrentSpan({ name, follows })
     blank(screen, 'Loading…')
-    const read = yield* Effect.result(ask.open(name))
-    if (Result.isFailure(read)) return blank(screen, UNREAD)
-    const { chunks, missed, unread } = read.success
+    const got = yield* Effect.result(ask.open(name))
+    if (Result.isFailure(got)) {
+      blank(screen, UNREAD)
+      return { _tag: 'Unread' }
+    }
+    const { chunks, missed, unread } = got.success
     // What a followed visit missed it asks for again.
-    const lost = follows ? unread : unread + missed
+    const lost = (follows ? unread : unread + missed) > 0
     const censor = censorer()
-    const events = Arr.map(read.success.events, (event) => censor(event))
-    if (events.length === 0 && !follows) return blank(screen, lost > 0 ? UNREAD : 'Nothing of this visit was kept.')
+    const events = Arr.map(got.success.events, (event) => censor(event))
+    if (events.length === 0 && !follows) {
+      blank(screen, lost ? UNREAD : 'Nothing of this visit was kept.')
+      return { _tag: 'Unread' }
+    }
+    yield* Ref.set(read, { events, have: new Set(chunks), censor, lost })
+    return { _tag: 'Read' }
+  })
+
+  /** What was read, playing in this Scope: its player made, and what keeps it going. */
+  const playing = Effect.fnUntraced(function* (name: string, follows: boolean) {
+    const { events, lost } = yield* Ref.get(read)
     const box = el('div', { class: 'fit' })
     screen.replaceChildren(box)
     const made = dom_player(events, { root: box, rules: [...censor_rules()], skip: true, tail: { color: '#2563eb', width: 3, duration: 600 } })
     yield* Ref.set(player, Option.some(made))
     yield* Effect.addFinalizer(() =>
       Effect.gen(function* () {
-        yield* Ref.set(at_edge, false)
-        yield* Ref.set(to_edge, Effect.void)
         yield* Ref.set(player, Option.none())
         live.classList.remove('on')
         track.replaceChildren(range)
@@ -164,17 +195,61 @@ export const staging = Effect.fnUntraced(function* (ask: TAsk, listening: TEdge[
     made.on('resize', ({ width, height }) => fit(box, width, height))
     made.speed(Number(speed.value))
     draw_story(events, made.total())
-    if (lost > 0) note(PART_UNREAD)
-    if (follows) yield* keep_up(name, made, censor, events, chunks)
-    else made.play(0)
+    if (lost) note(PART_UNREAD)
+    if (follows) {
+      to_edge()
+      live.classList.add('on')
+      // An ask that got nothing is said by `ask`, and made again the next time.
+      yield* more(name, made).pipe(Effect.ignore, Effect.delay(FOLLOW_MS), Effect.forever, Effect.forkScoped)
+    } else made.play(0)
     if (events.length > 0) yield* Effect.forkScoped(check(name, made, events))
-    yield* tick
-    yield* tick.pipe(Effect.delay(TICK_MS), Effect.forever, Effect.forkScoped)
+    yield* Effect.sync(tick).pipe(Effect.delay(TICK_MS), Effect.forever, Effect.forkScoped)
   })
 
-  /** The live edge left: the visit plays on its own time. */
+  const told = (command: Command): void => {
+    switch (command._tag) {
+      case 'Say':
+        return blank(screen, SAID[command.said])
+      case 'Opened':
+        return beside.opened(command.name)
+      case 'Closed':
+        return beside.changed()
+      case 'Rested':
+        tick()
+        Deferred.doneUnsafe(Ref.getUnsafe(waits), Effect.void)
+        return beside.changed()
+      case 'Edge':
+        to_edge()
+        return tick()
+    }
+  }
+  const stage = start(Stage, {
+    ...timing,
+    start: { _tag: 'Empty' },
+    tell: told,
+    work: {
+      seek: (_, answer) => at.begin(newest(), answer),
+      relist: (_, answer) => at.begin(Effect.as(beside.relist, { _tag: 'Listed' }), answer),
+      read: ({ name, follows }, answer) => at.begin(drawn(name, follows), answer),
+      play: ({ name, follows }) => at.begin(playing(name, follows), () => {}),
+    },
+  })
+
+  /** What is asked for next on the stage, and a wait until it is there, or something else was asked for. */
+  const show = Effect.fnUntraced(function* (event: Event) {
+    const here = yield* Deferred.make<void>()
+    yield* Effect.flatMap(Ref.getAndSet(waits, here), (before) => Deferred.done(before, Exit.void))
+    stage.send(event)
+    yield* Deferred.await(here)
+  })
+
+  /** By hand: a visit at its newest moment leaves it, and plays on its own time. */
   const steered = (then: (made: TDomPlayer) => void) =>
-    with_player((made) => Ref.set(at_edge, false).pipe(Effect.andThen(Effect.sync(() => then(made))), Effect.andThen(tick)))
+    Effect.sync(() => {
+      if (stage.state._tag === 'Live') stage.send({ _tag: 'Steer' })
+      with_player(then)
+      tick()
+    })
 
   yield* listening(story, 'click', (event) =>
     Option.match(heard_on(event, '[data-at]'), {
@@ -195,8 +270,8 @@ export const staging = Effect.fnUntraced(function* (ask: TAsk, listening: TEdge[
       if (was) made.play()
     }),
   )
-  yield* listening(live, 'click', () => to_edge.pipe(Ref.get, Effect.flatten, Effect.andThen(tick)))
-  yield* listening(speed, 'change', () => with_player((made) => Effect.sync(() => made.speed(Number(speed.value)))))
+  yield* listening(live, 'click', () => Effect.sync(() => stage.send({ _tag: 'ToEdge' })))
+  yield* listening(speed, 'change', () => Effect.sync(() => with_player((made) => made.speed(Number(speed.value)))))
   yield* Effect.acquireRelease(
     Effect.sync(() => {
       const resized = new ResizeObserver(() => {
@@ -211,10 +286,27 @@ export const staging = Effect.fnUntraced(function* (ask: TAsk, listening: TEdge[
   )
 
   return {
-    element: stage,
-    /** What fills the stage: what it held before ends, its requests with it. */
-    show: yield* place,
-    draw,
-    say: (said: string) => blank(screen, said),
+    element,
+    show,
+    /** A visit is forgotten: off the stage, when it is the one there. */
+    gone: (name: string) => void stage.send({ _tag: 'Gone', name }),
+    /** The visit open, while there is one, and whether it is still being read. */
+    open: (): Option.Option<{ readonly name: string; readonly loading: boolean }> => {
+      const { state } = stage
+      switch (state._tag) {
+        case 'Loading':
+        case 'Playing':
+        case 'Live':
+        case 'Steered':
+        case 'Blank':
+          return Option.some({ name: state.name, loading: state._tag === 'Loading' })
+        case 'Empty':
+        case 'Seeking':
+        case 'Waiting':
+        case 'Coming':
+        case 'Forgotten':
+          return Option.none()
+      }
+    },
   }
 })
