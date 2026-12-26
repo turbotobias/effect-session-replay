@@ -706,6 +706,29 @@ describe('the player', () => {
     }).pipe(on_test_frames, Effect.scoped, Effect.provide(layer))
   })
 
+  it.effect('says what a listener threw as it stopped the player, and what one threw at the end', () => {
+    const { lines, layer } = logged()
+    return Effect.gen(function* () {
+      const player = yield* start_dom_player(VISIT, { root: box() })
+      const off = player.on('cast', (event) => {
+        if (event.timestamp !== T + 500) return
+        player.pause()
+        throw new RangeError('it stopped it')
+      })
+      player.on('finish', () => {
+        throw new RangeError('it heard the end')
+      })
+      player.play(0)
+      yield* TestClock.adjust('600 millis')
+      assert.isFalse(player.playing())
+      off()
+      player.play()
+      yield* TestClock.adjust('1 second')
+      assert.deepStrictEqual([player.playing(), player.time()], [false, 1_000])
+      assert.deepStrictEqual(Arr.map(lines, ({ why }) => String(why)), ['RangeError: it stopped it', 'RangeError: it heard the end'])
+    }).pipe(on_test_frames, Effect.scoped, Effect.provide(layer))
+  })
+
   it('leaves out a node of a kind it does not know, and draws what is beside it', () => {
     const change: TDomEvent = {
       type: 3,
@@ -762,6 +785,147 @@ describe('the player', () => {
         assert.include(text_of(player), 'Book a table')
         assert.notInclude(text_of(player), 'Later')
       }
+    }).pipe(on_test_frames, Effect.scoped),
+  )
+
+  it.effect('is never moved once it is destroyed, asked to or not', () => {
+    let asked = 0
+    const counted = Effect.andThen(
+      Effect.sync(() => (asked += 1)),
+      Effect.sleep(Duration.millis(16)),
+    )
+    return Effect.gen(function* () {
+      const player = yield* start_dom_player(VISIT, { root: box() })
+      player.pause(600)
+      player.destroy()
+      player.play()
+      player.live(T)
+      player.add(click(2_000))
+      yield* TestClock.adjust('1 second')
+      assert.deepStrictEqual([asked, player.playing(), player.time(), player.total()], [0, false, 600, 1_000])
+    }).pipe(Effect.provideService(DomPlayerFrame, counted), Effect.scoped)
+  })
+
+  it.effect('does not begin to play when what hears its first picture destroys it', () =>
+    Effect.gen(function* () {
+      const player = yield* start_dom_player(VISIT, { root: box() })
+      player.on('drawn', () => player.destroy())
+      player.play(0)
+      assert.isFalse(player.playing())
+    }).pipe(on_test_frames, Effect.scoped),
+  )
+
+  it.effect('plays on from where it followed to, however fast it plays', () =>
+    Effect.gen(function* () {
+      const player = yield* start_dom_player(VISIT, { root: box(), speed: 4 })
+      player.live(T)
+      yield* TestClock.adjust('200 millis')
+      assert.strictEqual(player.time(), 200)
+      player.play()
+      assert.strictEqual(player.time(), 200)
+      yield* TestClock.adjust('100 millis')
+      assert.strictEqual(player.time(), 600)
+    }).pipe(on_test_frames, Effect.scoped),
+  )
+
+  it.effect('plays as fast as it happened when it is told no speed there is', () =>
+    Effect.gen(function* () {
+      const player = yield* start_dom_player(VISIT, { root: box(), speed: 0 })
+      player.play(0)
+      yield* TestClock.adjust('200 millis')
+      assert.strictEqual(player.time(), 201)
+      player.speed(Number.NaN)
+      yield* TestClock.adjust('100 millis')
+      assert.strictEqual(player.time(), 301)
+    }).pipe(on_test_frames, Effect.scoped),
+  )
+
+  it.effect('follows from a moment before what it has drawn: gone back to, and drawn again as it passes', () =>
+    Effect.gen(function* () {
+      const player = yield* start_dom_player(VISIT, { root: box() })
+      player.pause(1_000)
+      assert.include(text_of(player), 'Later')
+      player.live(T + 300)
+      yield* TestClock.adjust('100 millis')
+      assert.strictEqual(player.time(), 400)
+      assert.notInclude(text_of(player), 'Later')
+      yield* TestClock.adjust('200 millis')
+      assert.include(text_of(player), 'Later')
+    }).pipe(on_test_frames, Effect.scoped),
+  )
+
+  it.effect('stands still where a frame failed, and plays on from there when asked', () =>
+    Effect.gen(function* () {
+      const player = yield* start_dom_player(VISIT, { root: box() })
+      const heard: Array<number | 'finish'> = []
+      player.on('cast', (event) => {
+        heard.push(event.timestamp - T)
+        if (event.timestamp === T + 500) throw new RangeError('the console broke')
+      })
+      player.on('finish', () => heard.push('finish'))
+      player.play(0)
+      yield* TestClock.adjust('700 millis')
+      const at = player.time()
+      assert.isFalse(player.playing())
+      assert.isBelow(at, 520)
+      yield* TestClock.adjust('5 seconds')
+      assert.strictEqual(player.time(), at)
+      assert.deepStrictEqual(heard, [0, 1, 500])
+      player.play()
+      yield* TestClock.adjust('1 second')
+      assert.deepStrictEqual(heard, [0, 1, 500, 1_000, 'finish'])
+    }).pipe(on_test_frames, Effect.scoped, Effect.provide(logged().layer)),
+  )
+
+  it.effect('following, draws on from the next event after a frame that failed', () => {
+    const { lines, layer } = logged()
+    return Effect.gen(function* () {
+      const player = yield* start_dom_player([meta(0), full(1), click(50)], { root: box() })
+      player.on('cast', (event) => {
+        if (event.timestamp === T + 50) throw new RangeError('the console broke')
+      })
+      player.live(T)
+      yield* TestClock.adjust('100 millis')
+      assert.lengthOf(lines, 1)
+      assert.deepStrictEqual([player.playing(), player.time()], [true, 50])
+      player.add(added(150, 30, 'Coming'))
+      yield* TestClock.adjust('100 millis')
+      assert.include(text_of(player), 'Coming')
+      assert.lengthOf(lines, 1)
+    }).pipe(on_test_frames, Effect.scoped, Effect.provide(layer))
+  })
+
+  it('draws what comes late of the moment it stands at, and its first picture once that has come', () => {
+    const player = dom_player([meta(0), full(1), click(1_000)], { root: box() })
+    player.pause(700)
+    player.add(added(600, 30, 'Before'))
+    assert.include(text_of(player), 'Before')
+    player.add(added(800, 40, 'After'))
+    assert.notInclude(text_of(player), 'After')
+    player.destroy()
+    const waiting = dom_player([meta(0)], { root: box() })
+    waiting.pause(0)
+    waiting.add(full(1))
+    assert.include(text_of(waiting), 'Book a table')
+    assert.strictEqual(waiting.time(), 0)
+    waiting.destroy()
+  })
+
+  it.effect('says it has played to the end only when it has, not when it was stopped at its last event', () =>
+    Effect.gen(function* () {
+      const player = yield* start_dom_player(VISIT, { root: box() })
+      const finished: Array<number> = []
+      player.on('finish', () => finished.push(player.time()))
+      const off = player.on('cast', (event) => {
+        if (event.timestamp === T + 1_000) player.pause()
+      })
+      player.play(500)
+      yield* TestClock.adjust('1 second')
+      assert.deepStrictEqual([player.playing(), player.time(), finished], [false, 1_000, []])
+      off()
+      player.play(500)
+      yield* TestClock.adjust('1 second')
+      assert.deepStrictEqual(finished, [1_000])
     }).pipe(on_test_frames, Effect.scoped),
   )
 

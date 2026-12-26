@@ -32,11 +32,13 @@ import * as Clock from 'effect/Clock'
 import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
 import type * as Fiber from 'effect/Fiber'
-import { constVoid } from 'effect/Function'
 import * as Option from 'effect/Option'
 import * as Predicate from 'effect/Predicate'
 
 import { DOM_EVENT, DOM_INTERACTION, DOM_NODE, DOM_POINTER, DOM_SOURCE, type TDomEvent } from '../domain/dom'
+import { start } from '../host'
+import { head_of } from './line'
+import { Line } from './line.written'
 import { drawn_page } from './page'
 import { fitted, page_corner, shell_draw, shell_of } from './shell'
 import { field, is_node, list, number, one_of, type TWire } from './wire'
@@ -109,6 +111,9 @@ export type TDomPlayer = {
 export const QUIET_MS = 5_000
 /** …to this long before what comes next. */
 const QUIET_LEAD_MS = 800
+
+/** A speed to play at: as it happened, for what is none. */
+const rate_of = (times: number): number => (times > 0 && times < Number.POSITIVE_INFINITY ? times : 1)
 
 /* ── Frames ──────────────────────────────────────────────────────────────── */
 
@@ -283,7 +288,7 @@ const player_of = (
 
   /** Everything to draw, in the order of its moments. */
   const actions = new Array<TAction>()
-  /** Where the player is on the line, and how it moves along it. */
+  /** What there is of the visit, and what of it is drawn. */
   const line = {
     /** The visit's first moment and its last, once it has an event. */
     first: Number.POSITIVE_INFINITY,
@@ -294,22 +299,14 @@ const player_of = (
     picture: -1,
     /** How many changes the page had before each action since that picture: how far back to take it for that one. */
     marks: new Array<number>(),
-    base: 0,
-    origin: 0,
-    playing: false,
-    live: false,
-    rate: options.speed ?? 1,
-    skipping: options.skip ?? false,
     /** The visitor's window, once an event has said it, and as it is drawn. */
     size: { width: 0, height: 0 },
     sized: { width: 0, height: 0 },
-    /** The frames being played, and which run of them is the one that counts. */
-    loop: Option.none<Fiber.Fiber<void>>(),
-    run: 0,
   }
+  /** Are quiet stretches passed over, when it plays? */
+  let skipping = options.skip ?? false
 
   const span = () => (line.first > line.last ? { first: 0, last: 0 } : { first: line.first, last: line.last })
-  const playhead = (): number => (line.playing ? line.base + (now() - line.origin) * (line.live ? 1 : line.rate) : line.base)
 
   /** What could not be drawn, logged with why, when in the visit, and the event's kind on the wire. */
   const undrawn = (what: 'an event' | 'a frame', why: TWire, event: TDomEvent | undefined) =>
@@ -689,19 +686,18 @@ const player_of = (
   }
   /** One frame: what its moment has come to drawn, and the end told once there is no more. */
   const tick = () => {
-    if (!line.playing) return
     // Asked of the page as the last frame left it, laid out already.
     if (pointer.stale) hover()
     let at = playhead()
     const { last } = span()
-    if (line.skipping && !line.live) {
+    if (skipping && doing.state._tag === 'Playing') {
       const target = next_active(last)
       if (target - at > QUIET_MS) {
-        line.base = target - QUIET_LEAD_MS
-        line.origin = now()
-        at = line.base
+        at = target - QUIET_LEAD_MS
+        doing.send({ _tag: 'Pass', at })
       }
     }
+    const { state } = doing
     const from = line.applied
     const end = by(at)
     if (end > from) {
@@ -722,31 +718,46 @@ const player_of = (
       if (pointer.clicked && Predicate.hasProperty(mouse, 'animate')) mouse.animate({ scale: ['1', '0.6', '1'] }, 300)
       pointer.clicked = false
       tell()
+      // Who heard it has stopped it, moved it or let it go: the rest of this frame is no longer its own.
+      if (doing.state !== state) return
     }
     draw_trail()
-    if (!line.live && line.applied >= actions.length && at >= last) {
-      line.playing = false
-      line.base = last
-      for (const then of heard.finish) then()
+    if (state._tag === 'Playing' && line.applied >= actions.length && at >= last) doing.send({ _tag: 'End', at: last })
+  }
+  /** Frame after frame, until it is told to stop; one that fails is said, and `broke`. */
+  const frames = (broke: () => void): Effect.Effect<void> => {
+    const failed = (why: TWire) => {
+      fork(undrawn('a frame', why, news.telling ?? actions[line.applied - 1]?.event))
+      broke()
     }
+    // Said here: a frame whose listener stopped it, and threw, is interrupted before anything after it.
+    const drawn = Effect.sync(() => {
+      try {
+        tick()
+      } catch (why) {
+        failed(why)
+      }
+    })
+    return Effect.andThen(frame, drawn).pipe(
+      Effect.forever({ disableYield: true }),
+      Effect.catchDefect((why) => Effect.sync(() => failed(why))),
+    )
   }
-  /** Frame after frame while this run is the one playing; a frame that fails ends it, said. */
-  const frames = (run: number): Effect.Effect<void> =>
-    Effect.whileLoop({
-      while: () => line.playing && line.run === run,
-      body: () => Effect.andThen(frame, Effect.sync(tick)),
-      step: constVoid,
-    }).pipe(Effect.catchDefect((why) => undrawn('a frame', why, news.telling ?? actions[line.applied - 1]?.event)))
-  const run = () => {
-    if (Option.isSome(line.loop) && line.loop.value.pollUnsafe() === undefined) return
-    line.run += 1
-    line.loop = Option.some(fork(frames(line.run)))
-  }
-  const halt = () => {
-    line.run += 1
-    if (Option.isSome(line.loop)) line.loop.value.interruptUnsafe()
-    line.loop = Option.none()
-  }
+  /** What it does, and from when. */
+  const doing = start(Line, {
+    start: { _tag: 'Still', at: 0, rate: rate_of(options.speed ?? 1) },
+    now,
+    tell: () => {
+      for (const then of heard.finish) then()
+    },
+    work: {
+      frames: (_, answer) => {
+        const playing = fork(frames(() => answer({ _tag: 'Broke' })))
+        return () => playing.interruptUnsafe()
+      },
+    },
+  })
+  const playhead = (): number => head_of(doing.state, now())
 
   for (const event of events) take(event)
 
@@ -759,46 +770,35 @@ const player_of = (
       return () => void set.delete(then)
     },
     play: (at) => {
-      halt()
-      line.live = false
       const to = at === undefined ? (line.picture >= 0 ? playhead() : span().first) : span().first + at
       seek(to)
-      line.base = Math.max(to, actions[line.applied - 1]?.at ?? to)
-      line.origin = now()
-      line.playing = true
-      run()
+      doing.send({ _tag: 'Play', at: Math.max(to, actions[line.applied - 1]?.at ?? to) })
     },
     pause: (at) => {
       const to = at === undefined ? playhead() : span().first + at
-      halt()
-      line.playing = false
-      line.live = false
+      doing.send({ _tag: 'Stop', at: to })
       seek(to)
-      line.base = to
       draw_trail()
     },
     add: (event) => {
+      if (doing.state._tag === 'Gone') return
       take(event)
-      if (line.playing) run()
+      const { state } = doing
+      if (state._tag === 'Stuck') doing.send({ _tag: 'Came' })
+      // It came late for the moment this stands at: drawn there.
+      else if (state._tag === 'Still' && by(state.at) > line.applied) seek(state.at)
     },
     live: (from) => {
-      halt()
-      line.live = true
-      line.playing = true
-      line.base = from
-      line.origin = now()
-      run()
+      // What is drawn is of a later moment: back to this one.
+      if (by(from) < line.applied) seek(from)
+      doing.send({ _tag: 'Follow', from })
     },
     total: () => span().last - span().first,
     time: () => Math.max(0, Math.min(playhead(), span().last) - span().first),
-    playing: () => line.playing,
-    speed: (times) => {
-      line.base = playhead()
-      line.origin = now()
-      line.rate = times > 0 ? times : 1
-    },
+    playing: () => doing.state._tag !== 'Still' && doing.state._tag !== 'Gone',
+    speed: (times) => void doing.send({ _tag: 'Pace', rate: rate_of(times) }),
     skip: (on) => {
-      line.skipping = on
+      skipping = on
     },
     size: () => line.size,
     fit: (box) => {
@@ -807,8 +807,7 @@ const player_of = (
       wrapper.style.transform = `translate(${left}px, ${top}px) scale(${scale})`
     },
     destroy: () => {
-      halt()
-      line.playing = false
+      doing.send({ _tag: 'Destroy' })
       for (const set of [heard.resize, heard.cast, heard.finish, heard.drawn]) set.clear()
       page.close()
       wrapper.remove()
