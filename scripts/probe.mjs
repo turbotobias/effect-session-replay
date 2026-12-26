@@ -51,6 +51,8 @@ const OWN = '/__replay-probe'
 
 /** How many places on a page the probe taps, looking for one where nothing answers. */
 const SPOTS_MOST = 5
+/** The longest the probe waits for the recorder's first chunk (measured: 5 to 11 s after the load). */
+const RECORDER_MS = 20_000
 
 const args = process.argv.slice(2)
 const value_of = (flag) => {
@@ -242,7 +244,9 @@ const probe_one = async (product) => {
   const answered = []
   try {
     await page.goto(`${probe.origin}${visit_path}`, { waitUntil: 'load', timeout: 30_000 })
-    await wait(1_500)
+    // Nothing done before the recorder is there: its first chunk says so. One that came later than the probe's taps was
+    // reported as a story without them (v0.16.0, the first visit after a deploy). Keawloon's sends none while a page rests.
+    for (let waited = 0; waited < RECORDER_MS && sent.length === 0; waited += 100) await wait(100)
     for (const [x, y] of [[60, 120], [180, 260], [240, 420], [120, 360]]) await page.mouse.move(x, y, { steps: 4 })
     // Clicks a person might make on nothing in particular: a heading or a paragraph, never a link or a control. A
     // card with a link in it may open wherever it is pressed (Pace's race cards), so a card's words are tried last.
