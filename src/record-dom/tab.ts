@@ -88,24 +88,7 @@ export const from_page = Effect.fnUntraced(function* <R = never>() {
 })
 export type { TLater } from './watch'
 
-/** `then` at most every `ms`, and once more after the last call, for where it came to rest. */
-export const throttled = (now: () => number, later: TLater, ms: number, then: () => void) => {
-  const at = { last: Number.NEGATIVE_INFINITY, waiting: false }
-  const go = () => {
-    at.last = now()
-    then()
-  }
-  return () => {
-    const wait = at.last + ms - now()
-    if (wait <= 0) return go()
-    if (at.waiting) return
-    at.waiting = true
-    later(wait, () => {
-      at.waiting = false
-      go()
-    })
-  }
-}
+export { throttled } from './throttle'
 
 /** `then`, once `ms` have passed since the last call: a window still being resized is not said yet. */
 export const rested = (later: TLater, ms: number, then: () => void) => {

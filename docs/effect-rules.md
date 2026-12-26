@@ -33,6 +33,21 @@ pnpm check    # types, Effect's checks, the lint and effect-lint, side by side
   (`test/browser.test.ts`): their Schemas are types alone, and Predicate reads the values. `scripts/cost.mjs --payload`
   says what a change costs, and `CHANGES.md` says it when it rises.
 
+## State that limits other state is a machine
+
+Two or more values that decide what each other may be (a flag and a timer, a request under way and "stopped", a wait and
+how often it was tried) are one state machine, said with [Interlock](https://github.com/turbotobias/interlock) in `<name>.machine.ts`
+beside the code. One value that nothing else depends on stays a plain value.
+
+- **What ships is written from it**: `pnpm machines` writes `<name>.written.ts` (and `swift/Machines/*.machine.ts` as Swift), which imports
+  nothing: a product needs no Interlock, and a page downloads the answers alone. `test/machines.test.ts` holds them together.
+- **`src/host.ts` runs it** where it waits or has work under way: one timer, the commands in order, work ended with its state. It is
+  Interlock's own file, copied. A page's first load steps its machine by hand (`src/browser/late.ts`).
+- **A test holds it**: `check` goes through every state it can reach (`problems` is `[]`), with what must never be as its laws, and `apart` asks
+  the written file every case found.
+- **What a machine cannot hold stays beside it** (a worker, an element, an answer): put there by a command or by work, never read to decide.
+- What happens for every node, every draw or every move of a pointer stays plain: a machine is asked when something begins, ends or waits.
+
 ## effect-lint's rules
 
 | Rule | Instead of | Use |

@@ -112,6 +112,7 @@ describe('the recorder, on Effect’s clock', () => {
       window.dispatchEvent(new Event('scroll'))
       window.dispatchEvent(new Event('scroll'))
       assert.strictEqual(recording.pending().side, before + 1, 'the first at once')
+      state.now += 1_000
       yield* TestClock.adjust(1_000)
       assert.strictEqual(recording.pending().side, before + 2, 'and where it rested')
     }).pipe(Effect.scoped, Effect.provide(fake.layer))

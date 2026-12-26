@@ -21,6 +21,7 @@ import type { TMarkEvent, TMarkOf } from '../marks/format'
 import { MARKS_FORMAT, MARKS_MAX_CHUNKS, MAX_RECORDING_MS, marks_path } from '../marks/plain'
 import type { MarksClient, TMarksSummary } from '../marks/visit'
 import { kept_text, new_id, selectors, text_kept } from '../record-dom/page'
+import { throttled } from '../record-dom/throttle'
 import type { TLater } from '../record-dom/watch'
 import type { TStorySeam } from '../seams/defaults'
 import type { TMarksBlocks, TMarksTags } from '../seams/marks'
@@ -125,24 +126,6 @@ const label_of = (element: Element): string => element.getAttribute('aria-label'
 /** Is it inside what the selector names? An empty selector names nothing. */
 const inside = (element: Element, selector: string): boolean => selector !== '' && element.closest(selector) !== null
 const element_of = (node: Node | null): Element | null => (node instanceof Element ? node : (node?.parentElement ?? null))
-
-/** `then` at most every `ms`, and once more after the last call, for where it came to rest. */
-const throttled = (now: () => number, later: TLater, ms: number, then: () => void) => {
-  let last = Number.NEGATIVE_INFINITY
-  let waiting = false
-  const go = () => {
-    waiting = false
-    last = now()
-    then()
-  }
-  return () => {
-    const wait = last + ms - now()
-    if (wait <= 0) return go()
-    if (waiting) return
-    waiting = true
-    later(wait, go)
-  }
-}
 
 /**
  * Record this page, as a new visit or the next page of one, until `stop`: or say why nothing is

@@ -18,6 +18,7 @@
  */
 // effect-allow-file(no-loop, no-let, no-nullish-compare, no-listener, no-try, no-in, no-promise): runs once per DOM node and per change of a visitor's page, and carries no Effect: 9 kB and 100 ms of a phone's start less (scripts/stress.mjs, scripts/cost.mjs; docs/effect-rules.md, hot paths)
 // @effect-diagnostics preferEffectArray:off preferEffectRecord:off preferEffectString:off globalTimers:off the same: no Effect in a visitor's page
+import { late } from '../browser/late'
 import type { TTaking } from '../canvas/take'
 import {
   DOM_EVENT,
@@ -1195,28 +1196,29 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
     if (!ids.has(canvas)) caught_up()
     return ids.get(canvas)
   }
-  let filming = false
-  let taking: TTaking | null = null
+  /** Told of each canvas found; it looks for those already there itself, as it starts. */
+  let found: TTaking['found'] = () => {}
+  const film = late<typeof import('../canvas/take')>(
+    (come) => void import('../canvas/take').then(come).catch((cause) => options.missed?.(cause)),
+    ({ take_canvases }) => {
+      const taking = take_canvases({
+        select: filmed,
+        name: canvas_id,
+        say: (id, frame) => incremental({ source: DOM_SOURCE.Canvas, id, ...frame }),
+        seen: options.seen ?? (() => true),
+        later,
+        missed: (cause) => options.missed?.(cause),
+      })
+      found = taking.found
+      return taking.stop
+    },
+  )
+  undo.push(film.stop)
   /** There is a canvas on the page: what records them comes, once, if the product asked for any. */
   function canvases(canvas: HTMLCanvasElement): void {
-    taking?.found(canvas)
-    if (filming || filmed === '') return
-    filming = true
-    import('../canvas/take').then(
-      ({ take_canvases }) => {
-        if (stopped) return
-        taking = take_canvases({
-          select: filmed,
-          name: canvas_id,
-          say: (id, frame) => incremental({ source: DOM_SOURCE.Canvas, id, ...frame }),
-          seen: options.seen ?? (() => true),
-          later,
-          missed: (cause) => options.missed?.(cause),
-        })
-        undo.push(taking.stop)
-      },
-      (cause) => options.missed?.(cause),
-    )
+    if (filmed === '') return
+    film.ask()
+    found(canvas)
   }
 
   /* ── Start, stop ───────────────────────────────────────────────────────── */

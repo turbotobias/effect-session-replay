@@ -49,6 +49,9 @@ const ALLOW = /effect-allow\(([a-z0-9-]+(?:\s*,\s*[a-z0-9-]+)*)\):\s*\S.{3,}/
 /** A whole file's allowance, in its first 60 lines, for a hot path measured as such (docs/effect-rules.md). */
 const ALLOW_FILE = /effect-allow-file\(([a-z0-9-]+(?:\s*,\s*[a-z0-9-]+)*)\):\s*\S.{3,}/
 
+/** What `scripts/machines.mjs` writes, and `test/machines.test.ts` holds: nobody writes these by hand. */
+const WRITTEN = /\.written\.ts$|\/src\/host\.ts$/
+
 const RUNS = new Set(['runPromise', 'runFork', 'runSync', 'runCallback', 'runPromiseExit', 'runSyncExit', 'runPromiseWith', 'runForkWith', 'runSyncWith', 'runCallbackWith', 'runPromiseExitWith', 'runSyncExitWith'])
 
 /** The name a callee reads as: `a.b.c`, or `undefined` for anything computed. */
@@ -255,7 +258,7 @@ export const untested = (root = ROOT) => {
 
 /** Every place in the core, `{ file: [{ rule, line, allowed }] }`. */
 export const lintCore = async (root = ROOT) => {
-  const files = walk(join(root, 'src'), (path) => path.endsWith('.ts') && !path.endsWith('.d.ts'))
+  const files = walk(join(root, 'src'), (path) => path.endsWith('.ts') && !path.endsWith('.d.ts') && !WRITTEN.test(path))
   const out = {}
   for (const file of files) {
     const places = await scan(readFileSync(file, 'utf8'))

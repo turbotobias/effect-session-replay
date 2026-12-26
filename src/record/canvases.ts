@@ -7,9 +7,9 @@
  * go by `stop`.
  */
 import * as Arr from 'effect/Array'
-import * as Option from 'effect/Option'
 import * as Predicate from 'effect/Predicate'
 
+import { late } from '../browser/late'
 import type { TTaking, take_canvases } from '../canvas/take'
 import type { TSide } from '../domain/log'
 import type { TLater, TTab } from '../record-dom/tab'
@@ -34,7 +34,9 @@ export const canvases = (options: TCanvases): { readonly look: () => void; reado
   const { select, tab, unnamed, say } = options
   const { document: doc, window: win } = tab
   const numbers = new Map<HTMLCanvasElement, number>()
-  const state = { asked: false, stopped: false, count: 0, taking: Option.none<TTaking>() }
+  /** Told of each canvas found, once what takes them has come: it looks for those already there itself. */
+  const none: TTaking['found'] = () => {}
+  const state = { count: 0, found: none }
 
   const may = (canvas: HTMLCanvasElement) =>
     canvas.isConnected && canvas.matches(select) && !options.private() && (unnamed === '' || Predicate.isNull(canvas.closest(unnamed)))
@@ -49,31 +51,27 @@ export const canvases = (options: TCanvases): { readonly look: () => void; reado
   const on_page = (): ReadonlyArray<HTMLCanvasElement> =>
     Arr.filter(Arr.fromIterable(doc.querySelectorAll('canvas')), (canvas) => canvas.matches(select))
 
-  const start = () => {
-    state.asked = true
-    options.load(({ take_canvases: take }) => {
-      if (state.stopped) return
-      state.taking = Option.some(
-        take({
-          select,
-          name: number_of,
-          say: (id, frame, canvas) => {
-            const { left, top, width, height } = canvas.getBoundingClientRect()
-            const [x, y] = [Math.round(left + win.scrollX), Math.round(top + win.scrollY)]
-            say({ _tag: 'Canvas', at: tab.now(), id, x, y, width: Math.round(width), height: Math.round(height), ...frame })
-          },
-          seen: () => true,
-          later: options.later,
-          missed: options.missed,
-        }),
-      )
+  const film = late<{ readonly take_canvases: typeof take_canvases }>(options.load, ({ take_canvases: take }) => {
+    const { found, stop } = take({
+      select,
+      name: number_of,
+      say: (id, frame, canvas) => {
+        const { left, top, width, height } = canvas.getBoundingClientRect()
+        const [x, y] = [Math.round(left + win.scrollX), Math.round(top + win.scrollY)]
+        say({ _tag: 'Canvas', at: tab.now(), id, x, y, width: Math.round(width), height: Math.round(height), ...frame })
+      },
+      seen: () => true,
+      later: options.later,
+      missed: options.missed,
     })
-  }
+    state.found = found
+    return stop
+  })
 
   return {
     /** The page may have changed: a canvas that left is said, one that came is taken. */
     look: () => {
-      if (select === '' || state.stopped || options.private()) return
+      if (select === '' || film.stopped() || options.private()) return
       Arr.forEach(Arr.fromIterable(numbers), ([canvas, id]) => {
         if (canvas.isConnected) return
         numbers.delete(canvas)
@@ -81,16 +79,11 @@ export const canvases = (options: TCanvases): { readonly look: () => void; reado
       })
       const here = on_page()
       if (here.length === 0) return
-      if (!state.asked) return start()
-      if (Option.isNone(state.taking)) return
-      const { found } = state.taking.value
+      film.ask()
       Arr.forEach(here, (canvas) => {
-        if (!numbers.has(canvas)) found(canvas)
+        if (!numbers.has(canvas)) state.found(canvas)
       })
     },
-    stop: () => {
-      state.stopped = true
-      Option.map(state.taking, ({ stop }) => stop())
-    },
+    stop: film.stop,
   }
 }
