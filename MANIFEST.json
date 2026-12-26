@@ -1,5 +1,5 @@
 {
-  "version": "0.15.1",
+  "version": "0.15.2",
   "files": {
     "src/api/index.ts": "58e1ffcc7f4d44dcaa08fd9c91d36154ffdd07d08c9d4b03d94b6ef46eeef2ff",
     "src/browser/index.ts": "1cfaca4193bd91dd190942f1f27ac9a3973b25f09f96e8664a6d6bfb5147e0b0",
@@ -30,7 +30,7 @@
     "src/funnel/shape.ts": "0a36da428be5f08a53ebd5185f98f9d3c7ec735efc0dd8dac663aecf0af9fa11",
     "src/funnel/steps.ts": "d5a7441d25df3eb406dafe5d21c8195f9ac155fe724e65f2775ec2477455cc6e",
     "src/funnel/wire.ts": "48d0bfc4666264e02119dcf44886f2ce53c1b9faa3b308b4f60c4041b79ede85",
-    "src/gate/index.ts": "bb0c894a3c2eb31c7fdb1959585202d5d739c2bd35f69a9bb432bc37ac62a212",
+    "src/gate/index.ts": "a4e575a9e7cdba575146f8257340b8ece7bde14eff954fc206362cbff3e0d832",
     "src/gate/shapes.ts": "97c77d332ec65fc42c3bac250051c3caf7a6b4168c4ba8e5e027e3803a2e684c",
     "src/handler/index.ts": "93b0745fc52cf5ebf24f59e0ae8e69d6c1f5e05940fabb5b63256068b2c4f244",
     "src/health/index.ts": "204e86d2822649ad2948d530784d5ace0fd25bfaeedb9c471ab9944ecf897822",
@@ -127,14 +127,14 @@
     "src/viewer/stage.ts": "def0f856df78103451565d1980912567fa30fbd75bddba3bd0c8923aa76b6775",
     "src/viewer/style.ts": "416014d6f1cb05a25b8865db75dfd76825380c3bc6d9d85d751943a39e707e15",
     "src/vite/index.ts": "73c65b203f96ec78cec389cef7252bbb5cb54b4fbc8cdb8152956934c9cd1b72",
-    "src/who/agent.ts": "7e9bfe5b6b351d6e50de379630d43ff7b6749ab439b1a51a978beb5173927cde",
-    "src/who/index.ts": "bc7ee09a9b0a529d6ff5ec6347ecdba4984eae03d676a8d563d9570e6eba6d2d",
-    "src/who/mark.ts": "8a862d7604c98bb74a31e7b5f64cb38af5e5c63f3e787b9d785c5a3525ee1dba",
-    "src/who/shape.ts": "8b75fab290dba48f1954d456dfe151acb16687532293c35a5b7d94d6fb868c87",
-    "dist/chunk-DZDZOBKR.js": "3e3d56b5f0bc974bcb925afe176c40c95383019a85af2db44afe2ab266e8129c",
-    "dist/chunk-HY2Z3YHC.js": "a21a053a22540524056afd9984b7e366ffd815cab986908522dda8ac32ac5b7c",
-    "dist/handler.js": "6950c259198beb22ee8482d953771ded71a332b0d059446098ab5df83e5d6725",
-    "dist/node.js": "a17c4ddb8824b9a8c7d4addb95eccd43593144d7b15ce21e3566efb17b7e6548",
-    "dist/vite.js": "97c14f14c1b3b73b972540426d0ba1b63aedacd85cb49ad810b7bec7bd35731e"
+    "src/who/agent.ts": "78e66157ce68ca2a5efe01c7dd5d87bbdc756fe1298ab06a90b5b1810040c6b8",
+    "src/who/index.ts": "86ca9bbad674353ea00a3f0f9ab667f1404657f0a3be0e90105da9c5a53cefed",
+    "src/who/mark.ts": "74e69a8e1beaa5db4a9807ff9646ed7c170619f5560f3b1851d457cc5f275942",
+    "src/who/shape.ts": "217e916a3609edfd2a56e263945290b48209c2ad76df73705605360740660f13",
+    "dist/chunk-LQVKW2SK.js": "599db3c082ad9502104c44faa4eb1b31e577030d660ed0565bf72420982acbb2",
+    "dist/chunk-QB6A5ZPB.js": "c68417f981f9d45caf833a95e8227991c49f943bea7bdecbd7e5b933557d3b93",
+    "dist/handler.js": "cdeaefbc5bb70d0c02f2e1bb3b609aee562d4f3995b5e328b6c69c8e895e59ac",
+    "dist/node.js": "c8f0b91c90f619cca42501df2c35612459bd34b7f0e0bebc895934e6661c0771",
+    "dist/vite.js": "d95e09bddcb68f486c153c002f2b7a2783f6594342c6fdd875042bd18e1ab5d6"
   }
 }
