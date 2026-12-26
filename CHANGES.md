@@ -3,6 +3,11 @@
 Every change to the core gets a line here (DESIGN.md, "Rules for anyone changing the core"). The log only grows: a console on a newer
 core reads a visit an older one recorded. `adopt.mjs` prints what lies between a product's pin and the new one.
 
+## v0.15.1 — 2026-12-26 · Whose browser it is, said to the page
+
+- **`GET /ours` with no ticket** answers `{ who, why, mark }` (`OursAnswer`), kept in no cache. The cookie never reaches another site's script in the
+  page, such as a chat: it asks here, and sends the mark on with what it writes, for its own server to read. A mark opens nothing.
+
 ## v0.15.0 — 2026-12-26 · Whose visit it is
 
 The owner: "detection of me or Claude testing during development … make it distinct or hidden or definitely labeled … so that I don't

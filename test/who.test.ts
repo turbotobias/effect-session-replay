@@ -146,6 +146,20 @@ describe('a ticket', () => {
     }),
   )
 
+  it.effect('with no ticket, tells the page whose browser it is in, and the mark to hand on', () =>
+    Effect.gen(function* () {
+      const mark = yield* mark_signed(SIGNING, 'owner')
+      const told = (headers: Readonly<Record<string, string>>) =>
+        ours_route(HttpServerRequest.fromWeb(new Request('https://shop.example/ours', { headers })), COOKIE).pipe(
+          Effect.map((response) => HttpServerResponse.toWeb(response)),
+          Effect.flatMap((response) => Effect.promise(() => response.text())),
+        )
+      yield* gives(told({ cookie: `shop_replay=${mark}` }), `{"who":"owner","why":"mark","mark":"${mark}"}`)
+      yield* gives(told({ cookie: 'shop_replay=owner.1.forged' }), '{"who":"person","why":"none","mark":null}')
+      yield* gives(told({ 'user-agent': PANE }), '{"who":"claude","why":"agent","mark":null}')
+    }),
+  )
+
   it.effect('leads nowhere it was not signed for, is no mark, and is soon worth nothing', () =>
     Effect.gen(function* () {
       const link = yield* ticket_link(SIGNING, 'owner', 'https://shop.example/ours', BACK)

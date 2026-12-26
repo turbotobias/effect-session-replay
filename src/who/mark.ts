@@ -30,7 +30,7 @@ import { HttpServerRequest, HttpServerResponse } from 'effect/http'
 import { CHOICE_SECONDS } from '../gate'
 import { ReplayOurs } from '../seams'
 import { channel_in, CHANNEL_HEADER, MARK_HEADER, PERSON, who_of } from './index'
-import { Who, type TEvidence, type TSaid, type TWho } from './shape'
+import { Who, Why, type TEvidence, type TSaid, type TWho } from './shape'
 
 export { Channel, Evidence, Said, Who, Why } from './shape'
 
@@ -169,6 +169,24 @@ export const with_mark = Effect.fn('replay.who.keep')(function* (
   })
 })
 
+/** What `GET /ours` says to the page itself, and to whatever the page hands it on to: whose browser this is, and the mark it holds. */
+export const OursAnswer = Schema.Struct({ who: Who, why: Why, mark: Schema.NullOr(Schema.String) })
+const answer_of = Schema.encodeEffect(Schema.fromJsonString(OursAnswer))
+
+/**
+ * `GET <product>/ours`, with no ticket: who is asking (`OursAnswer`). For a script of another site's in the page, a chat's say, which
+ * the cookie never reaches: it asks here, and sends the mark on with what it writes. A mark opens nothing, so to say it is no risk.
+ */
+const ours_said = Effect.fn('replay.who.said')(function* (
+  request: HttpServerRequest.HttpServerRequest,
+  signing: TSigning & { readonly cookie: string },
+) {
+  const said = yield* who_asks(request, signing)
+  const held = said.why === 'mark' ? mark_in(request, signing.cookie) : Option.none<string>()
+  const text = yield* Effect.orDie(answer_of({ ...said, mark: Option.getOrNull(held) }))
+  return HttpServerResponse.text(text, { contentType: 'application/json', headers: { 'cache-control': 'no-store' } })
+})
+
 /**
  * `GET <product>/ours?ticket=…&back=…`: a ticket read, the browser marked, and back to where the ticket says. The address to go
  * back to is signed with the rest, so the route leads nowhere the hub did not choose. A ticket that is not ours marks nothing
@@ -179,13 +197,14 @@ export const ours_route = Effect.fn('replay.who.ours')(function* (
   signing: TSigning & { readonly cookie: string; readonly secure: boolean },
 ) {
   const asked = Option.map(HttpServerRequest.toURL(request), (url) => ({
-    ticket: url.searchParams.get('ticket') ?? '',
+    ticket: Option.fromNullishOr(url.searchParams.get('ticket')),
     back: url.searchParams.get('back') ?? '',
   }))
   const kept_nowhere = { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' }
   const home = HttpServerResponse.redirect('/', { status: 303, headers: kept_nowhere })
   if (Option.isNone(asked)) return home
-  const who = yield* read('ticket', signing, asked.value.ticket, asked.value.back, TICKET_LASTS)
+  if (Option.isNone(asked.value.ticket)) return yield* ours_said(request, signing)
+  const who = yield* read('ticket', signing, asked.value.ticket.value, asked.value.back, TICKET_LASTS)
   if (Option.isNone(who)) return home
   return yield* with_mark(HttpServerResponse.redirect(asked.value.back, { status: 303, headers: kept_nowhere }), signing, who.value)
 })
