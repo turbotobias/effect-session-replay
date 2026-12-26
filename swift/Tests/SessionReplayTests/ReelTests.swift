@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import Testing
+import os
 
 @testable import SessionReplay
 
@@ -48,8 +49,72 @@ private actor Door {
     }
   }
 
+  /// What a chunk said, as it was before it was gzipped.
+  func text(_ at: Int) throws -> String { String(decoding: try unzipped(asked[at].body), as: UTF8.self) }
+
   private func unzipped(_ data: Data) throws -> Data {
     try (data.dropFirst(10).dropLast(8) as NSData).decompressed(using: .zlib) as Data
+  }
+}
+
+/// The same throws for the same number.
+private struct Seeded: RandomNumberGenerator {
+  private var state: UInt64
+  init(_ seed: UInt64) { state = seed &+ 1 }
+
+  mutating func next() -> UInt64 {
+    state &+= 0x9E37_79B9_7F4A_7C15
+    var mixed = state
+    mixed = (mixed ^ (mixed >> 30)) &* 0xBF58_476D_1CE4_E5B9
+    mixed = (mixed ^ (mixed >> 27)) &* 0x94D0_49BB_1331_11EB
+    return mixed ^ (mixed >> 31)
+  }
+}
+
+/// A server that answers anything at any time, and says what should not have come.
+private actor Crowd {
+  private(set) var wrong: [String] = []
+  private var dice: Seeded
+  private var under: [Substring: Int] = [:]
+  private var forgotten: Set<Substring> = []
+  private var stopped = false
+
+  init(_ seed: UInt64) { dice = Seeded(seed &* 31 &+ 7) }
+
+  func may() -> Bool { Int.random(in: 0..<12, using: &dice) > 0 }
+  func stop() { stopped = true }
+
+  func take(_ request: URLRequest) async -> Answer {
+    let path = request.url?.path() ?? ""
+    let id = path.split(separator: "/")[2]
+    let forget = path.hasSuffix("/forget")
+    if under[id, default: 0] > 0 { wrong.append("two at once: \(path)") }
+    if forgotten.contains(id) { wrong.append("after it was forgotten: \(path)") }
+    if stopped, !forget { wrong.append("after it was stopped: \(path)") }
+    under[id, default: 0] += 1
+    for _ in 0..<Int.random(in: 0..<20, using: &dice) { await Task.yield() }
+    under[id, default: 0] -= 1
+    switch Int.random(in: 0..<14, using: &dice) {
+    case 0: return .unreachable
+    case 1: return .status(503)
+    case 2 where !forget: return .status(400)
+    case 3 where !forget: return .status(410)
+    default:
+      if forget { forgotten.insert(id) }
+      return .status(204)
+    }
+  }
+}
+
+/// Whether something was said, from any thread.
+private final class Said: Sendable {
+  private let heard = OSAllocatedUnfairLock(initialState: false)
+  var yet: Bool { heard.withLock { $0 } }
+  func now() { heard.withLock { $0 = true } }
+  /// Whether it was, given the time a busy machine may take.
+  func soon() async throws -> Bool {
+    for _ in 0..<1_000 where !yet { try await Task.sleep(for: .milliseconds(2)) }
+    return yet
   }
 }
 
@@ -244,6 +309,188 @@ private actor Door {
     await reel.take(.stop(forgotten: true))
     await reel.take(.stop(forgotten: true))
     #expect(await door.paths.map { $0.hasSuffix("/forget") } == [false, true])
+  }
+
+  private static let long = 31 * 60_000
+
+  /// Time enough for what should not happen to have happened.
+  private func settled() async throws { try await Task.sleep(for: .milliseconds(60)) }
+
+  @Test func `left for long, a visit is forgotten though the next has not begun`() async throws {
+    let door = Door()
+    let reel = try reel(door)
+    await reel.take(look(0, at: 1_000))
+    await leave(reel, at: 2_000)
+    await reel.take(.back(at: 2_000 + Self.long))
+    await reel.take(.stop(forgotten: true))
+    let paths = await door.paths
+    #expect(paths.count == 2)
+    #expect(paths.last == paths[0].replacingOccurrences(of: "/0", with: "/forget"))
+  }
+
+  @Test func `left for long with its last chunk on its way, a visit is forgotten after it`() async throws {
+    let door = Door()
+    let reel = try reel(door)
+    await door.shut(true)
+    await reel.take(look(0, at: 1_000))
+    await reel.take(.away(at: 2_000) {})
+    while await door.asked.isEmpty { await Task.yield() }
+    await reel.take(.back(at: 2_000 + Self.long))
+    async let stopped: Void = reel.take(.stop(forgotten: true))
+    try await settled()
+    #expect(await door.asked.count == 1)
+    await door.shut(false)
+    await stopped
+    #expect(await door.answered.map { $0.hasSuffix("/forget") } == [false, true])
+  }
+
+  @Test func `too long a visit, the app's time is held until its last chunk is answered`() async throws {
+    let door = Door()
+    let reel = try reel(door) { $0.mostMs = 1_000 }
+    let done = Said()
+    await door.shut(true)
+    await reel.take(look(0, at: 1_000))
+    await reel.take(step("late", at: 3_000))
+    while await door.asked.isEmpty { await Task.yield() }
+    #expect(await reel.over)
+    await reel.take(.away(at: 3_100) { done.now() })
+    try await settled()
+    #expect(!done.yet)
+    await door.shut(false)
+    #expect(try await done.soon())
+  }
+
+  @Test func `told it is over, it does not send what it had gathered since`() async throws {
+    let door = Door([.status(410)])
+    let reel = try reel(door) { $0.every = .milliseconds(150) }
+    await door.shut(true)
+    await reel.take(look(0, at: 1_000))
+    await reel.take(.away(at: 2_000) {})
+    while await door.asked.isEmpty { await Task.yield() }
+    await reel.take(.back(at: 2_100))
+    await reel.take(step("since", at: 2_200))
+    await door.shut(false)
+    try await Task.sleep(for: .milliseconds(400))
+    #expect(await door.asked.count == 1)
+  }
+
+  @Test func `the next visit begins on the screen that was opened while the last was over`() async throws {
+    let door = Door([.status(410)])
+    let reel = try reel(door)
+    await reel.take(.screen("/jobs", at: 900))
+    await reel.take(look(0, at: 1_000))
+    await leave(reel, at: 2_000)
+    await reel.take(.back(at: 3_000))
+    await reel.take(.screen("/account", at: 3_100))
+    await leave(reel, at: 4_000)
+    await reel.take(.back(at: 4_000 + Self.long))
+    await reel.take(look(0, at: 4_100 + Self.long))
+    await leave(reel, at: 5_000 + Self.long)
+    let head = try #require(await door.asked.last?.head)
+    #expect(head.contains(#""pages":["/account"]"#))
+  }
+
+  @Test func `the next visit shows the pictures that were taken in the last`() async throws {
+    let door = Door()
+    let reel = try reel(door)
+    let place = Place(CGRect(x: 0, y: 0, width: 1, height: 1))
+    let sheet = Sheet(width: 402, height: 874, dark: false, parts: [Part(key: 1, parent: nil, what: .picture(1), place: place)])
+    // Each is told of once: whoever reads them knows which it has read.
+    await reel.take(.look(sheet, pixels: [Pixels(number: 1, width: 1, height: 1, bytes: [255, 0, 0, 255])], at: 1_000))
+    await leave(reel, at: 2_000)
+    await reel.take(.back(at: 2_000 + Self.long))
+    await reel.take(.look(sheet, pixels: [], at: 2_100 + Self.long))
+    await leave(reel, at: 3_000 + Self.long)
+    for chunk in 0..<2 {
+      let said = try await door.text(chunk)
+      #expect(said.contains("background-image:url(data:image") && said.contains(#""class":"p p1""#), "visit \(chunk)")
+    }
+  }
+
+  @Test func `stopped, it holds no app's time`() async throws {
+    let door = Door()
+    let reel = try reel(door)
+    let done = Said()
+    await reel.take(look(0, at: 1_000))
+    await reel.take(.stop(forgotten: false))
+    await reel.take(.away(at: 2_000) { done.now() })
+    #expect(try await done.soon())
+  }
+
+  @Test func `a server that had not the time to hear a chunk out is sent it again`() async throws {
+    let door = Door([.status(408)])
+    let reel = try reel(door)
+    await reel.take(look(0, at: 1_000))
+    await leave(reel, at: 2_000)
+    await reel.take(.back(at: 3_000))
+    await leave(reel, at: 4_000)
+    #expect(await door.paths.map { $0.suffix(2) } == ["/0", "/0", "/1"])
+  }
+
+  @Test func `a server that had not the time to hear it out is asked again to forget`() async throws {
+    let door = Door([.status(204), .status(408)])
+    let reel = try reel(door) { $0.forget = [.milliseconds(1)] }
+    await reel.take(look(0, at: 1_000))
+    await leave(reel, at: 2_000)
+    await reel.take(.stop(forgotten: true))
+    #expect(await door.paths.map { $0.hasSuffix("/forget") } == [false, true, true])
+  }
+
+  @Test func `stopped while it asks whether it may, it sends nothing`() async throws {
+    let door = Door()
+    let asked = Said()
+    let may = Said()
+    let reel = try reel(
+      door,
+      allowed: {
+        asked.now()
+        while !may.yet { await Task.yield() }
+        return true
+      })
+    await reel.take(look(0, at: 1_000))
+    await reel.take(.away(at: 2_000) {})
+    while !asked.yet { await Task.yield() }
+    await reel.take(.stop(forgotten: false))
+    may.now()
+    try await settled()
+    #expect(await door.asked.isEmpty)
+  }
+
+  @Test(arguments: 0..<40) func `whatever comes when, a visit is sent one chunk at a time, and nothing once it is stopped`(_ seed: UInt64) async throws {
+    var dice = Seeded(seed)
+    let door = Crowd(seed)
+    let fixed = Reel.Fixed(
+      endpoint: try #require(URL(string: "https://app.test/api")), agent: "Trial/1",
+      about: .init(build: "1", language: "en", timeZone: "UTC", dark: false, reducedMotion: false, pixelRatio: 3), tags: [], signedIn: false)
+    var limits = Reel.Limits()
+    limits.every = .milliseconds(1)
+    limits.retry = .milliseconds(1)
+    limits.forget = Array(repeating: .milliseconds(1), count: 40)
+    limits.waiting = 900
+    let reel = Reel(fixed, limits: limits, allowed: { await door.may() }) { request, _ in await door.take(request) }
+    let left = (0..<60).map { _ in Said() }
+    var at = 1_000
+    for turn in 0..<60 {
+      at += 50
+      switch Int.random(in: 0..<10, using: &dice) {
+      case 0..<4: await reel.take(look(CGFloat(turn), at: at))
+      case 4: await reel.take(step("on", at: at))
+      case 5: await reel.take(.screen("/\(turn)", at: at))
+      case 6: try await Task.sleep(for: .milliseconds(2))
+      case 7: at += 31 * 60_000; await reel.take(.back(at: at))
+      case 8: await reel.take(.back(at: at))
+      default: break
+      }
+      await reel.take(.away(at: at) { left[turn].now() })
+      if Bool.random(using: &dice) { await reel.take(.back(at: at + 10)) }
+    }
+    await reel.take(.stop(forgotten: true))
+    await door.stop()
+    await reel.take(look(0, at: at + 100))
+    await reel.take(.stop(forgotten: true))
+    for one in left { #expect(try await one.soon()) }
+    #expect(await door.wrong == [])
+    #expect(await reel.waitingBytes == 0)
   }
 
   @Test func `no longer allowed, what was not sent never is`() async throws {
