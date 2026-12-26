@@ -328,7 +328,8 @@ const taken = (options: TTakeOptions, codec: TCanvasCodec, quietly: (work: () =>
   /** Its next drawing is heard, by an ear that is `open` or one that only marks it `missed`. */
   const listens = (one: TCanvas, ear: TEar) => {
     one.ear = ear
-    if (asked === one.context) asked = null
+    // Whoever drew last: one that need not have been asked of again is asked once more, and no canvas goes unheard.
+    asked = null
   }
   /** Not asked about for `ms`. What was drawn on it meanwhile is taken then, where it is still there: it may be the last of it. */
   const rest = (one: TCanvas, ms: number) => {
@@ -366,11 +367,11 @@ const taken = (options: TTakeOptions, codec: TCanvasCodec, quietly: (work: () =>
     if (!(canvas instanceof HTMLCanvasElement)) return
     const one = canvas_of(canvas)
     asked = context
+    one.context = context
     if (one.ear !== 'open') {
       one.ear = 'missed'
       return
     }
-    one.context = context
     if (one.sight.state._tag !== 'Heard') one.sight.send({ _tag: 'Drawn' })
     one.ear = 'shut'
     queueMicrotask(() => quietly(() => take(one)))
@@ -378,24 +379,33 @@ const taken = (options: TTakeOptions, codec: TCanvasCodec, quietly: (work: () =>
 
   /* ── Drawn before this came, by a worker, or off the page ──────────────── */
 
-  const looking = new OffscreenCanvas(16, 16).getContext('2d', { willReadFrequently: true })
+  const glass = () => new OffscreenCanvas(16, 16).getContext('2d', { willReadFrequently: true })
+  let looking = glass()
   /** Is there anything on it: asked once of a canvas nothing has been seen to draw on. */
-  const blank = (canvas: HTMLCanvasElement): boolean => {
+  const blank = ({ canvas, film }: TCanvas): boolean => {
     if (looking === null || canvas.width === 0 || canvas.height === 0) return true
     looking.clearRect(0, 0, 16, 16)
     looking.drawImage(canvas, 0, 0, 16, 16)
-    return looking.getImageData(0, 0, 16, 16).data.every((value) => value === 0)
+    try {
+      return looking.getImageData(0, 0, 16, 16).data.every((value) => value === 0)
+    } catch (cause) {
+      // A picture of another site's was drawn on it: no page may read it, nor what it was looked at through.
+      looking = glass()
+      film.send({ _tag: 'Refused' })
+      options.missed(cause)
+      return true
+    }
   }
   const sees: Readonly<Record<TSightCommand['_tag'], (one: TCanvas) => void>> = {
     /** What stands on it already, which no drawing says: of WebGL and WebGPU, mostly nothing until they draw again. */
     Look: (one) => {
       const { canvas, film, sight } = one
       if (film.state._tag === 'Never' || !canvas.isConnected) return void sight.send({ _tag: 'Left' })
-      if (options.name(canvas) === undefined || blank(canvas)) return
+      if (options.name(canvas) === undefined || blank(one)) return
       try {
         // It has something on it, so it has what drew it: asked for, that is given, or `null` for another
-        // kind; a canvas handed to a worker says so.
-        one.context = canvas.getContext('2d')
+        // kind, which its next drawing tells; a canvas handed to a worker says so.
+        one.context ??= canvas.getContext('2d')
       } catch {
         return void sight.send({ _tag: 'Handed' })
       }
@@ -417,7 +427,7 @@ const taken = (options: TTakeOptions, codec: TCanvasCodec, quietly: (work: () =>
       if (sight.state._tag === 'Afar' || (context !== null && lasts(context))) {
         if (copied_in_time(one)) film.send({ _tag: 'Anew', left: SETTLE_FRAMES })
       } else if (film.state._tag !== 'Blank') film.send({ _tag: 'Anew', left: 0 })
-      else if (!blank(canvas)) take(one)
+      else if (!blank(one)) take(one)
     },
   }
 

@@ -54,6 +54,8 @@ export const Film = Machine.make({
   Blank: {
     Copied: ({ event, now, k, to }) => to.Filming({ until: add(now, k.EVERY_MS), fresh: false, left: event.left, fails: 0 }).tell.Give(),
     Anew: ({ event, now, k, to }) => to.Filming({ until: add(now, k.EVERY_MS), fresh: false, left: event.left, fails: 0 }).tell.Give(),
+    // Looked at, before anything of it was copied.
+    Refused: ({ to }) => to.Never(),
     else: 'ignore',
   },
   Filming: {

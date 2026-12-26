@@ -72,7 +72,7 @@ const fire = (state: State, now: number, sink: Told): State => {
       }
       if (state.left > 0) {
         sink.tell({ _tag: 'Give' })
-        return kept_Filming(state, { _tag: 'Filming', until: now + EVERY_MS, fresh: state.fresh, left: state.left - 1, fails: state.fails })
+        return kept_Filming(state, { _tag: 'Filming', until: now + EVERY_MS, fresh: false, left: state.left - 1, fails: state.fails })
       }
       return { _tag: 'Resting', until: now + IDLE_MS, fails: state.fails }
     }
@@ -102,6 +102,9 @@ const on = (state: State, event: Event, now: number, sink: Told): State => {
         case 'Anew': {
           sink.tell({ _tag: 'Give' })
           return { _tag: 'Filming', until: now + EVERY_MS, fresh: false, left: event.left, fails: 0 }
+        }
+        case 'Refused': {
+          return { _tag: 'Never' }
         }
         default:
           return state
