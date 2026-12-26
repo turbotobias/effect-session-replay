@@ -12,16 +12,16 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
-import { afterAll, assert, beforeAll, describe, it } from '@effect/vitest'
+import { afterAll, afterEach, assert, beforeAll, describe, it, vi } from '@effect/vitest'
 import * as Arr from 'effect/Array'
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 
-import { film_on, frame_in } from '../src/canvas/screen'
+import { film_on, frame_in, screen, type TFilm } from '../src/canvas/screen'
 import { take_canvases } from '../src/canvas/take'
 import { CanvasFrame, LOG_FORMAT } from '../src/domain/shape'
 import { log_chunk_of, type TLogChunk, type TSide } from '../src/domain/log'
-import { empty_picture } from '../src/player-dom/film'
+import { empty_picture, showing } from '../src/player-dom/film'
 import { canvases_at, moments_of, visit_log_of } from '../src/player'
 import { canvases } from '../src/record/canvases'
 import { DomIncremental } from '../src/record-dom/shapes'
@@ -87,6 +87,218 @@ describe('a film', () => {
     assert.include(empty_picture('640', '480'), "width='640' height='480'")
     assert.include(empty_picture(null, 'wide'), "width='300' height='150'")
   })
+})
+
+/* ── Drawn again ─────────────────────────────────────────────────────────── */
+
+type TOut = { readonly timestamp: number; readonly displayWidth: number; readonly displayHeight: number; readonly close: () => void }
+type TSaid = { readonly output: (frame: TOut) => void; readonly error: (why: Error) => void }
+
+/** A browser's own canvas and video decoder, as a screen meets them: each decoder made, what it was given, and what it says. */
+const decoders = () => {
+  const made: Array<Decoder> = []
+  class Decoder {
+    state = 'unconfigured'
+    readonly given: Array<{ readonly type: string; readonly timestamp: number }> = []
+    readonly says: TSaid
+    constructor(says: TSaid) {
+      this.says = says
+      made.push(this)
+    }
+    configure() {
+      this.state = 'configured'
+    }
+    decode(chunk: { readonly type: string; readonly timestamp: number }) {
+      this.given.push(chunk)
+    }
+    close() {
+      if (this.state === 'closed') throw new DOMException('closed already', 'InvalidStateError')
+      this.state = 'closed'
+    }
+    /** The last it was given comes out. */
+    out() {
+      this.says.output({ timestamp: this.given.at(-1)?.timestamp ?? -1, displayWidth: 60, displayHeight: 40, close: () => {} })
+    }
+    fail() {
+      this.state = 'closed'
+      this.says.error(new DOMException('not this codec', 'NotSupportedError'))
+    }
+  }
+  class Chunk {
+    readonly type: string
+    readonly timestamp: number
+    constructor({ type, timestamp }: { readonly type: string; readonly timestamp: number }) {
+      this.type = type
+      this.timestamp = timestamp
+    }
+  }
+  vi.stubGlobal('VideoDecoder', Decoder)
+  vi.stubGlobal('EncodedVideoChunk', Chunk)
+  return made
+}
+class Offscreen {
+  width: number
+  height: number
+  constructor(width: number, height: number) {
+    this.width = width
+    this.height = height
+  }
+  getContext() {
+    return { drawImage: () => {} }
+  }
+  convertToBlob() {
+    return Promise.resolve(new Blob(['picture']))
+  }
+}
+const film_of = (...frames: ReadonlyArray<string>): TFilm => {
+  const film = Arr.reduce(frames, null as TFilm | null, (before, bytes, n) => film_on(before, n === 0 ? { n, bytes, key: KEY } : { n, bytes }))
+  return film ?? assert.fail('no frames')
+}
+
+describe('a screen', () => {
+  afterEach(() => vi.unstubAllGlobals())
+  const watched = () => {
+    vi.stubGlobal('OffscreenCanvas', Offscreen)
+    const said: Array<unknown> = []
+    const drawn: Array<number> = []
+    return { said, drawn, one: screen({ draw: ({ width }) => drawn.push(width), failed: (why) => said.push(why) }) }
+  }
+
+  it('reads on from what it has read, all of it again for a jump back, and another decoder for a film read otherwise', () => {
+    const made = decoders()
+    const { said, drawn, one } = watched()
+    const second = film_of('AAAA', 'BBBB')
+    one.show(second.before ?? assert.fail('it has one before it'))
+    one.show(second)
+    one.show(second)
+    assert.deepStrictEqual(Arr.map(made[0]?.given ?? [], ({ type }) => type), ['key', 'delta'])
+    made[0]?.out()
+    assert.deepStrictEqual(drawn, [60])
+    one.show(film_of('AAAA'))
+    assert.lengthOf(made, 1)
+    assert.lengthOf(made[0]?.given ?? [], 3)
+    one.show({ before: null, n: 0, bytes: 'AAAA', key: { ...KEY, codec: 'vp09.00.40.08' } })
+    assert.deepStrictEqual(Arr.map(made, ({ state }) => state), ['closed', 'configured'])
+    made[0]?.out()
+    assert.lengthOf(drawn, 1, 'nothing of the one before it')
+    one.close()
+    one.close()
+    made[1]?.out()
+    assert.deepStrictEqual([drawn.length, said.length, made[1]?.state], [1, 0, 'closed'])
+  })
+
+  it('tries a film this browser cannot read once, however often it is asked for', () => {
+    const made = decoders()
+    const { said, one } = watched()
+    const film = film_of('AAAA')
+    one.show(film)
+    made[0]?.fail()
+    for (let asked = 0; asked < 3; asked += 1) one.show(film)
+    assert.deepStrictEqual([made.length, said.length], [1, 1])
+  })
+
+  it('says once that it cannot read, tries what comes next, and says it again only after a picture', () => {
+    const made = decoders()
+    const { said, drawn, one } = watched()
+    one.show(film_of('AAAA'))
+    made[0]?.fail()
+    one.show(film_of('AAAA', 'BBBB'))
+    assert.lengthOf(made[1]?.given ?? [], 2)
+    made[1]?.fail()
+    assert.lengthOf(said, 1)
+    one.show(film_of('CCCC'))
+    made[2]?.out()
+    assert.deepStrictEqual(drawn, [60])
+    made[2]?.fail()
+    assert.deepStrictEqual([made.length, said.length], [3, 2])
+  })
+
+  it('says once that there is no video decoder', () => {
+    const { said, one } = watched()
+    one.show(film_of('AAAA'))
+    one.show(film_of('AAAA', 'BBBB'))
+    one.show(film_of('CCCC'))
+    assert.lengthOf(said, 1)
+  })
+})
+
+describe('a film in the player’s page', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+  /** A page that has an image ready when it is told to, and the addresses there are. */
+  const page_of = () => {
+    vi.stubGlobal('OffscreenCanvas', Offscreen)
+    const made = decoders()
+    const ready: Array<{ readonly yes: () => void; readonly no: () => void }> = []
+    const addresses: Array<string> = []
+    const gone: Array<string> = []
+    vi.spyOn(URL, 'createObjectURL').mockImplementation(() => {
+      addresses.push(`blob:${addresses.length}`)
+      return addresses.at(-1) ?? ''
+    })
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation((address) => {
+      if (address !== '') gone.push(address)
+    })
+    vi.spyOn(HTMLImageElement.prototype, 'decode').mockImplementation(() => {
+      const { promise, resolve, reject } = Promise.withResolvers<void>()
+      ready.push({ yes: () => resolve(), no: () => reject(new DOMException('no picture', 'EncodingError')) })
+      return promise
+    })
+    const shown: Array<string> = []
+    const said: Array<unknown> = []
+    const film = showing(document, (content) => shown.push(/blob:\d+/.exec(content)?.[0] ?? content), (why) => said.push(why))
+    /** A frame more, and its picture drawn. */
+    const frames: Array<string> = []
+    const draw = () => {
+      frames.push('AAAA')
+      film.show(film_of(...frames))
+      made[0]?.out()
+    }
+    return { film, draw, ready, addresses, gone, shown, said }
+  }
+  const settled = Effect.sleep('5 millis')
+
+  it.live('shows each picture once it is ready, only the newest of those that waited, and lets each address go once', () =>
+    Effect.gen(function* () {
+      const { film, draw, ready, addresses, gone, shown, said } = page_of()
+      draw()
+      draw()
+      draw()
+      yield* settled
+      assert.lengthOf(addresses, 1)
+      ready[0]?.yes()
+      yield* settled
+      assert.deepStrictEqual([shown, gone, addresses.length], [['blob:0'], [], 2])
+      ready[1]?.yes()
+      yield* settled
+      assert.deepStrictEqual([shown, gone, addresses.length], [['blob:0', 'blob:1'], ['blob:0'], 2])
+      // One that cannot be made ready: said, let go, and the last stays.
+      draw()
+      yield* settled
+      ready[2]?.no()
+      yield* settled
+      assert.deepStrictEqual([shown.length, gone, said.length], [2, ['blob:0', 'blob:2'], 1])
+      film.close()
+      film.close()
+      assert.deepStrictEqual(gone, ['blob:0', 'blob:2', 'blob:1'])
+    }),
+  )
+
+  it.live('shows nothing once it is closed: what was being made ready is let go, and what waited never made', () =>
+    Effect.gen(function* () {
+      const { film, draw, ready, addresses, gone, shown, said } = page_of()
+      draw()
+      draw()
+      yield* settled
+      film.close()
+      ready[0]?.yes()
+      yield* settled
+      assert.deepStrictEqual([shown, gone, said], [[], ['blob:0'], []])
+      assert.lengthOf(addresses, 1)
+    }),
+  )
 })
 
 describe('a browser with no video encoder', () => {
