@@ -57,7 +57,7 @@ export type TCaptureOptions = {
   // effect-allow(no-unknown): whatever the browser threw, carried to the log and never read
   readonly missed?: (cause: unknown) => void
   /** What a private page left on this one: marked, and never sent as it is. */
-  readonly apart?: Pick<TApart, 'holds' | 'keeps'>
+  readonly apart?: Pick<TApart, 'any' | 'holds' | 'keeps'>
   /**
    * A batch of changes, before anything of it is read: the parts left out until now that go from now on, or null where
    * nothing of it may be sent, the page being private now, or watched anew since it was.
@@ -209,7 +209,10 @@ const NO_ELEMENTS: ReadonlySet<Element> = new Set()
  * and changed nothing, on a selector the browser cannot read: never a page sent unmasked.
  */
 export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
-  const { now, apart } = options
+  const { now } = options
+  /** What a private page left, where one was before: asked of nothing on a page without. */
+  const left_apart = () => (options.apart?.any() === true ? options.apart : undefined)
+  let apart = left_apart()
   const personal = any_of(options.personal, '[contenteditable]:not([contenteditable="false"])')
   const blocked = any_of('iframe, frame, object, embed', options.blocked)
   // What nothing inside is ever sent of: a part left out, and a field's own text.
@@ -344,7 +347,7 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
   /* ── An attribute, as it may be sent ──────────────────────────────────── */
 
   const attribute = (element: Element, name: string, value: string, own: boolean): string | undefined => {
-    if (apart?.keeps(element, name) === true) return undefined
+    if (apart !== undefined && apart.keeps(element, name)) return undefined
     switch (attribute_kind(name)) {
       case 'plain':
         return value
@@ -442,7 +445,7 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
   }
 
   const element_node = (element: Element, tag: string, inside_own: boolean): TDomNode => {
-    if ((left_out.size > 0 && left_out.has(element)) || apart?.holds(element) === true) return panel(element)
+    if ((left_out.size > 0 && left_out.has(element)) || (apart !== undefined && apart.holds(element))) return panel(element)
     // Left out when it was last sent, and shown to the recorder since, off the page: a part like any other.
     if (any_panel && panels.delete(element)) panel_sizes?.unobserve(element)
     const own = inside_own || (own_parts.size > 0 && own_parts.has(element))
@@ -538,7 +541,7 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
         if (tag === 'style' && is_style(node.parentNode))
           // A style's rules came whole in `_cssText`: its text goes empty, kept so a later change to it lands.
           return { type: DOM_NODE.Text, id: id_for(node), textContent: styled ? '' : css_whole(text, document.baseURI), isStyle: true }
-        return { type: DOM_NODE.Text, id: id_for(node), textContent: masked(text, own || apart?.holds(node) === true) }
+        return { type: DOM_NODE.Text, id: id_for(node), textContent: masked(text, own || (apart !== undefined && apart.holds(node))) }
       }
       case 10:
         return is_doctype(node)
@@ -740,6 +743,7 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
   const changed = (records: ReadonlyArray<MutationRecord>) => {
     const opened = options.heard === undefined ? NO_ELEMENTS : options.heard(records)
     if (opened === null) return
+    apart = left_apart()
     const added = new Set<Node>()
     const removes: Array<typeof DomRemove.Type> = []
     /** Said gone already: a node moved twice in one change goes once. */
@@ -782,7 +786,7 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
     const masks_in = asked_once(masks)
     // A part that is left out now and was not, or the other way: sent again whole as what it is now.
     for (const element of opened.size === 0 ? set.keys() : new Set([...set.keys(), ...opened])) {
-      if ((element.matches(blocked) || apart?.holds(element) === true) === (any_panel && panels.has(element))) continue
+      if ((element.matches(blocked) || (apart !== undefined && apart.holds(element))) === (any_panel && panels.has(element))) continue
       const parent = element.parentNode
       const id = ids.get(element)
       const parent_id = parent === null ? undefined : ids.get(parent)
