@@ -60,6 +60,7 @@ class Gl {
   clear() {
     shows.set(this.canvas, this.colour)
   }
+  drawArrays() {}
 }
 class Offscreen {
   width = 0
