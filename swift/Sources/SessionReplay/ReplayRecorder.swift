@@ -14,6 +14,10 @@
     /// a person across visits is the app's to leave out: the recorder makes none.
     public var tags: [String: String]
     public var signedIn: Bool
+    /// Headers of the app's own on every request of the recorder's, asked as it starts: whose phone it is and how the
+    /// build came to it (`x-ours`, `x-app-channel`), for the server to say whose visit it is. None replaces one of
+    /// the recorder's.
+    public var headers: [String: String]
     /// Whether this person may be recorded: asked before each look and each chunk, never kept. False, and all that
     /// was not sent is dropped.
     public var allowed: @MainActor @Sendable () -> Bool
@@ -23,14 +27,16 @@
     public var hidden: [UIView.Type]
 
     public init(
-      endpoint: URL, app: String, build: String, tags: [String: String] = [:], signedIn: Bool = false, shown: [UIView.Type] = [],
-      hidden: [UIView.Type] = [], allowed: @escaping @MainActor @Sendable () -> Bool
+      endpoint: URL, app: String, build: String, tags: [String: String] = [:], signedIn: Bool = false,
+      headers: [String: String] = [:], shown: [UIView.Type] = [], hidden: [UIView.Type] = [],
+      allowed: @escaping @MainActor @Sendable () -> Bool
     ) {
       self.endpoint = endpoint
       self.app = app
       self.build = build
       self.tags = tags
       self.signedIn = signedIn
+      self.headers = headers
       self.shown = shown
       self.hidden = hidden
       self.allowed = allowed

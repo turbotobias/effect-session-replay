@@ -19,6 +19,9 @@ Text("Your orders").replayShown() // the app's own words: seen
 Text(customer.name) // said nothing of: a grey bar
 ```
 
+`ReplayOptions(headers:)` puts headers of the app's own on every request of the recorder's. With `x-ours` (the owner's mark) and
+`x-app-channel` (`simulator`, `debug`, `cable`, `testflight`, `store`), a visit of yours is labelled and left out of the counts.
+
 **Before you ship it.** Apple's Guideline 2.5.14 asks for explicit consent, and a clear visual or audible sign, while a user's activity is
 recorded. Whether a replay of grey bars counts as that is Apple's to say. Ask first, start only on a yes, and say in your privacy policy
 and in App Privacy what is recorded. `ReplayRecorder.isRecording` is what the sign should show, not the setting: a yes may only

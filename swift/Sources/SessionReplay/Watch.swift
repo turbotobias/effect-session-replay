@@ -344,7 +344,7 @@ struct Pace: Sendable, Equatable {
           build: options.build, language: Locale.preferredLanguages.first, timeZone: TimeZone.current.identifier,
           dark: UITraitCollection.current.userInterfaceStyle == .dark, reducedMotion: UIAccessibility.isReduceMotionEnabled,
           pixelRatio: Double(UITraitCollection.current.displayScale)),
-        tags: Head.tags(options.tags.sorted { $0.key < $1.key }.map { ($0.key, $0.value) }), signedIn: options.signedIn)
+        tags: Head.tags(options.tags.sorted { $0.key < $1.key }.map { ($0.key, $0.value) }), signedIn: options.signedIn, headers: options.headers)
     }
   }
 

@@ -36,6 +36,8 @@ actor Reel {
     var about: Head.About
     var tags: [Head.Tag]
     var signedIn: Bool
+    /// The app's own, beneath the recorder's.
+    var headers: [String: String] = [:]
   }
 
   struct Limits: Sendable {
@@ -372,6 +374,7 @@ actor Reel {
     let base = fixed.endpoint.absoluteString
     var request = URLRequest(url: URL(string: (base.hasSuffix("/") ? base : base + "/") + way) ?? fixed.endpoint)
     request.httpMethod = "POST"
+    for (name, value) in fixed.headers { request.setValue(value, forHTTPHeaderField: name) }
     request.setValue(fixed.agent, forHTTPHeaderField: "User-Agent")
     if let head {
       request.setValue(head, forHTTPHeaderField: "x-replay-head")

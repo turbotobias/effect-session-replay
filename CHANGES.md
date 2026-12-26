@@ -3,6 +3,12 @@
 Every change to the core gets a line here (DESIGN.md, "Rules for anyone changing the core"). The log only grows: a console on a newer
 core reads a visit an older one recorded. `adopt.mjs` prints what lies between a product's pin and the new one.
 
+## v0.15.2 — 2026-12-26 · An iPhone app's visits say whose they are too
+
+- **`ReplayOptions(headers:)`**: an app's own headers on every request of the recorder's. It had no way to send `x-ours` and `x-app-channel`,
+  so a visit recorded on the owner's phone, or in a simulator, was taken for a person's. None replaces one of the recorder's own.
+- **To do in a product**: an app that records passes the two headers it sends with its other requests. The web is as it was.
+
 ## v0.15.1 — 2026-12-26 · Whose visit it is
 
 The owner: "detection of me or Claude testing during development … make it distinct or hidden or definitely labeled … so that I don't

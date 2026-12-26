@@ -7,6 +7,8 @@ import Testing
 /// A server of the test's own: it keeps what it is sent, and answers as it is told.
 private actor Door {
   private(set) var asked: [(path: String, head: String?, body: Data)] = []
+  /// What each request said beside its head: its name, and whose phone it was.
+  private(set) var said: [[String: String]] = []
   /// The paths it has answered, in the order it did.
   private(set) var answered: [String] = []
   private var answers: [Answer]
@@ -27,6 +29,7 @@ private actor Door {
   func take(_ request: URLRequest, _ body: Data) async -> Answer {
     let path = request.url?.path() ?? ""
     asked.append((path, request.value(forHTTPHeaderField: "x-replay-head"), body))
+    said.append(request.allHTTPHeaderFields ?? [:])
     let answer = answers.isEmpty ? .status(204) : answers.removeFirst()
     if shut { await withCheckedContinuation { held.append($0) } }
     answered.append(path)
@@ -51,14 +54,17 @@ private actor Door {
 }
 
 @Suite struct ReelTests {
-  private func reel(_ door: Door, _ change: (inout Reel.Limits) -> Void = { _ in }, allowed: @escaping Reel.Allowed = { true }) throws -> Reel {
+  private func reel(
+    _ door: Door, headers: [String: String] = [:], _ change: (inout Reel.Limits) -> Void = { _ in }, allowed: @escaping Reel.Allowed = { true }
+  ) throws -> Reel {
     var limits = Reel.Limits()
     limits.every = .seconds(600)
     limits.retry = .seconds(600)
     change(&limits)
     let fixed = Reel.Fixed(
       endpoint: try #require(URL(string: "https://app.test/api")), agent: "Trial/1 (iPhone) SessionReplayApp/1",
-      about: .init(build: "1", language: "en", timeZone: "UTC", dark: false, reducedMotion: false, pixelRatio: 3), tags: [], signedIn: false)
+      about: .init(build: "1", language: "en", timeZone: "UTC", dark: false, reducedMotion: false, pixelRatio: 3), tags: [], signedIn: false,
+      headers: headers)
     return Reel(fixed, limits: limits, allowed: allowed) { request, body in
       // As the system's own line does: one that is called off reaches nobody.
       Task.isCancelled ? .unreachable : await door.take(request, body)
@@ -91,6 +97,17 @@ private actor Door {
     #expect(try await door.kinds(0) == ["4", "2", "3.0", "5.story", "5.alive"])
     let head = try #require(await door.asked[0].head)
     #expect(head.contains(#""pages":["/jobs"]"#) && head.contains(#""steps":["opened"]"#) && head.contains(#""events":5"#))
+  }
+
+  @Test func `the app's own headers go with every request, and none in place of the recorder's`() async throws {
+    let door = Door()
+    let reel = try reel(door, headers: ["x-ours": "owner.1.mark", "x-app-channel": "cable", "User-Agent": "Another"])
+    await reel.take(look(0, at: 1_000))
+    await leave(reel, at: 2_000)
+    await reel.take(.stop(forgotten: true))
+    let said = await door.said
+    #expect(said.count == 2)
+    #expect(said.allSatisfy { $0["x-ours"] == "owner.1.mark" && $0["x-app-channel"] == "cable" && $0["User-Agent"] == "Trial/1 (iPhone) SessionReplayApp/1" })
   }
 
   @Test func `nothing said before the first look is sent, and nothing is asked for`() async throws {
