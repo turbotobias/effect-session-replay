@@ -23,6 +23,7 @@
 // @effect-diagnostics preferEffectArray:off preferEffectString:off the same
 import * as Predicate from 'effect/Predicate'
 
+import { start } from '../host'
 import { error_said, listen_said, type TSaid } from '../say'
 import {
   DEAD_MS,
@@ -37,6 +38,7 @@ import {
   type TStoryMark,
   type TTap,
 } from './mark'
+import { Reaction } from './reaction.written'
 
 /** A field: what is tapped in it names nothing, and a tap there is never dead (it may open what a page cannot see). */
 const FIELDS = 'input, textarea, select, option, label, [contenteditable=""], [contenteditable="true"]'
@@ -166,7 +168,7 @@ export const gather_story = (options: TStoryCollect): (() => void) => {
   /** The taps of a burst on one spot. */
   const no_taps: ReadonlyArray<TTap> = []
   /** What the collector counts as the page goes: marks kept, requests seen, taps, the tab left. */
-  const state = { marked: 0, stopped: false, requests: 0, recent: no_taps, watching: 0, away: 0 }
+  const state = { marked: 0, stopped: false, requests: 0, recent: no_taps, away: 0 }
   const errors_seen: Record<string, number> = {}
   /** How many times this page made this error, with this one: none for a mark that is not one. */
   const seen = (mark: TStoryMark): number => {
@@ -249,63 +251,60 @@ export const gather_story = (options: TStoryCollect): (() => void) => {
    * that did one is not dead: Keawloon's "Save receipt" tapped in Safari shares the file, and was
    * marked dead for it.
    */
-  const lately = {
-    elsewhere: 0,
-    /**
-     * A burst of taps on one spot, and whether the page changed in it (v0.8.3): a stepper's "+"
-     * tapped four times, each time the count went up, is quick tapping, not rage.
-     */
-    reacted: false,
-  }
-  /** The burst's observer, while one is watched; and the one for the page's first paint, until it comes. */
-  let burst: MutationObserver | null = null
-  let painted: PerformanceObserver | null = null
-  const burst_end = () => {
-    burst?.disconnect()
-    burst = null
-  }
-  /** Any change to the page, told once: then it is no longer watched, so a page that changes a lot is not heard doing it. */
-  const on_change = (then: () => void): MutationObserver => {
-    const observer = new MutationObserver(() => {
-      observer.disconnect()
-      then()
+  const lately = { elsewhere: 0 }
+  /**
+   * The page watched after a tap, until it changes or its time is up: `unanswered` is told then. Any change is told once,
+   * and it is no longer watched: a page that changes a lot is not heard doing it.
+   */
+  const reaction = (unanswered: () => void) => {
+    const observer = new MutationObserver(() => answered())
+    const hosted = start(Reaction, {
+      start: { _tag: 'Still' },
+      now: () => win.performance.now(),
+      later: (ms, then) => {
+        const waits = win.setTimeout(then, ms)
+        return () => win.clearTimeout(waits)
+      },
+      tell: unanswered,
+      work: {
+        watch: () => {
+          observer.observe(doc.documentElement, { subtree: true, childList: true, attributes: true, characterData: true })
+          return () => observer.disconnect()
+        },
+      },
     })
-    observer.observe(doc.documentElement, { subtree: true, childList: true, attributes: true, characterData: true })
-    return observer
+    const answered = () => hosted.send({ _tag: 'Changed' })
+    return {
+      watched: () => hosted.state._tag === 'Watched',
+      tapped: (ms: number) => hosted.send({ _tag: 'Tapped', ms }),
+      /** Did the page change since? What is changed but not yet told counts too. */
+      changed: () => {
+        if (observer.takeRecords().length > 0) answered()
+        return hosted.state._tag === 'Changed'
+      },
+      stop: () => hosted.send({ _tag: 'Stop' }),
+    }
   }
-  const burst_start = () => {
-    burst_end()
-    lately.reacted = false
-    const observer = on_change(() => {
-      lately.reacted = true
-    })
-    burst = observer
-    win.setTimeout(() => {
-      if (burst === observer) burst_end()
-    }, RAGE_MS * RAGE_TAPS)
-  }
-  /** No more watching for the first paint. */
-  const paint_unwatch = () => {
-    painted?.disconnect()
-    painted = null
-  }
-  undo.push(paint_unwatch, burst_end)
-  /** Did the page change since the burst began? What is changed but not yet told counts too. */
-  const burst_changed = () => lately.reacted || (burst !== null && burst.takeRecords().length > 0)
+  /**
+   * A burst of taps on one spot, and whether the page changed in it (v0.8.3): a stepper's "+"
+   * tapped four times, each time the count went up, is quick tapping, not rage.
+   */
+  const burst = reaction(() => {})
+  /** Each tap that may be dead, while the page has not answered it. */
+  const tapped = new Set<ReturnType<typeof reaction>>()
+  undo.push(() => [burst, ...tapped].forEach(({ stop }) => stop()))
   const tapped_words = (target: Element, control: Element): string =>
     target.closest(unnamed) !== null ? '' : words_kept(control.getAttribute('aria-label') || spaced_text(control, unnamed), 40)
   const looks_tappable = (target: Element): Element | null =>
     target.closest(TAPPABLE) ?? (win.getComputedStyle(target).cursor === 'pointer' ? target : null)
 
   const watch_dead = (at: number, x: number, y: number, target: Element) => {
-    if (state.watching >= WATCHING_MOST || target.closest(`${FIELDS}, ${ELSEWHERE}`) !== null) return
+    tapped.forEach((one) => {
+      if (!one.watched()) tapped.delete(one)
+    })
+    if (tapped.size >= WATCHING_MOST || target.closest(`${FIELDS}, ${ELSEWHERE}`) !== null) return
     const control = looks_tappable(target)
     if (control === null) return
-    state.watching += 1
-    const watched = { reacted: false }
-    const observer = on_change(() => {
-      watched.reacted = true
-    })
     const before = {
       href: win.location.href,
       focus: doc.activeElement,
@@ -315,9 +314,7 @@ export const gather_story = (options: TStoryCollect): (() => void) => {
       away: state.away,
       elsewhere: lately.elsewhere,
     }
-    win.setTimeout(() => {
-      state.watching -= 1
-      observer.disconnect()
+    const tap = reaction(() => {
       const same =
         win.location.href === before.href &&
         doc.activeElement === before.focus &&
@@ -326,9 +323,10 @@ export const gather_story = (options: TStoryCollect): (() => void) => {
         state.requests === before.requests &&
         state.away === before.away &&
         lately.elsewhere === before.elsewhere
-      if (!watched.reacted && same)
-        add({ k: 'dead', at, x, y, tag: control.tagName.toLowerCase().slice(0, 20), text: tapped_words(target, control) })
-    }, DEAD_MS)
+      if (same) add({ k: 'dead', at, x, y, tag: control.tagName.toLowerCase().slice(0, 20), text: tapped_words(target, control) })
+    })
+    tapped.add(tap)
+    tap.tapped(DEAD_MS)
   }
 
   const on_click = (event: MouseEvent) => {
@@ -341,8 +339,8 @@ export const gather_story = (options: TStoryCollect): (() => void) => {
     const y = Math.round(event.clientY)
     state.recent = burst_of(state.recent, [at, x, y])
     const first = state.recent.length === 1
-    if (first) burst_start()
-    if (counts_rage && state.recent.length === RAGE_TAPS && target.closest(DRAWN) === null && !burst_changed()) add({ k: 'rage', at, x, y })
+    if (first) burst.tapped(RAGE_MS * RAGE_TAPS)
+    if (counts_rage && state.recent.length === RAGE_TAPS && target.closest(DRAWN) === null && !burst.changed()) add({ k: 'rage', at, x, y })
     // One watch for a burst on one spot: its first tap's.
     if (first) watch_dead(at, x, y, target)
   }
@@ -411,10 +409,11 @@ export const gather_story = (options: TStoryCollect): (() => void) => {
     return true
   }
   if (paints !== undefined && !first_paint(win.performance.getEntriesByType('paint'))) {
-    painted = new paints((list: PerformanceObserverEntryList) => {
-      if (first_paint(list.getEntries())) paint_unwatch()
+    const painted = new paints((list: PerformanceObserverEntryList) => {
+      if (first_paint(list.getEntries())) painted.disconnect()
     })
     painted.observe({ type: 'paint', buffered: true })
+    undo.push(() => painted.disconnect())
   }
   const loaded = paints !== undefined || load_said()
 

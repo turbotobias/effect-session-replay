@@ -83,24 +83,16 @@ export const from_page = Effect.fnUntraced(function* <R = never>() {
   const run = Effect.runForkWith(context)
   const during = <A, E>(effect: Effect.Effect<A, E, R>): void => void run(effect).pipe(Fiber.runIn(scope))
   // The clock's own `sleep`, not `Effect.delay`: a wait for each scroll and each half second of moves.
-  const later: TLater = (ms, then) => clock.sleep(Duration.millis(ms)).pipe(Effect.andThen(Effect.sync(then)), during)
+  const later: TLater = Object.assign(
+    (ms: number, then: () => void) => clock.sleep(Duration.millis(ms)).pipe(Effect.andThen(Effect.sync(then)), during),
+    { now: () => clock.currentTimeMillisUnsafe() },
+  )
   return { run, during, later }
 })
 export type { TLater } from './watch'
 
+export { rested } from './rest'
 export { throttled } from './throttle'
-
-/** `then`, once `ms` have passed since the last call: a window still being resized is not said yet. */
-export const rested = (later: TLater, ms: number, then: () => void) => {
-  const calls = { count: 0 }
-  return () => {
-    calls.count += 1
-    const this_one = calls.count
-    later(ms, () => {
-      if (this_one === calls.count) then()
-    })
-  }
-}
 
 /**
  * Every `ms` of Effect's clock, the first after `ms`, for as long as the Scope lives: the recorders'

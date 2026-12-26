@@ -6,7 +6,7 @@
  * summary beside them; and the store's list filtered by it.
  */
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
-import { afterAll, afterEach, assert, beforeAll, describe, it } from '@effect/vitest'
+import { afterAll, afterEach, assert, beforeAll, describe, it, vi } from '@effect/vitest'
 import * as Arr from 'effect/Array'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
@@ -369,6 +369,37 @@ describe('the collector', () => {
       assert.deepStrictEqual(kinds(), ['dead'])
     }),
     8_000,
+  )
+
+  it.live('watches a tap on a dead button, though others that answered came just before it', () =>
+    Effect.gen(function* () {
+      document.body.innerHTML = '<button>1</button><button>2</button><button>3</button><p></p><button id="dead">Pay</button>'
+      const { clock, stop, kinds } = yield* collecting(fine)
+      for (const [at, button] of Arr.fromIterable(document.querySelectorAll('button')).entries()) {
+        if (button.id !== 'dead') button.addEventListener('click', () => document.querySelector('p')?.append('more '))
+        tap(button, 100 * at, 100)
+        clock.now += 100
+        yield* Effect.sleep(1)
+      }
+      yield* Effect.sleep(1_200)
+      yield* stop
+      assert.deepStrictEqual(kinds(), ['dead'])
+    }),
+    8_000,
+  )
+
+  it.live('watches the page no longer once it is stopped, a tap still waiting for its answer', () =>
+    Effect.gen(function* () {
+      document.body.innerHTML = '<button>Pay</button>'
+      const begun = vi.spyOn(MutationObserver.prototype, 'observe')
+      const ended = vi.spyOn(MutationObserver.prototype, 'disconnect')
+      const watching = () => Arr.filter(begun.mock.contexts, (one) => !new Set(ended.mock.contexts).has(one))
+      const { stop } = yield* collecting(fine)
+      tap(document.querySelector('button') ?? assert.fail('no button'), 100, 100)
+      assert.lengthOf(watching(), 2, 'the burst, and the tap')
+      yield* stop
+      assert.lengthOf(watching(), 0)
+    }).pipe(Effect.ensuring(Effect.sync(() => vi.restoreAllMocks()))),
   )
 
   it('reads a tapped control’s words apart, as they read, and no further than its first ones', () => {

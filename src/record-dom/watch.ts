@@ -31,7 +31,11 @@ import {
   type TDomNode,
 } from '../domain/dom'
 import { contacts_masked, stars } from '../domain/mask'
+import { start } from '../host'
+import { Parts } from './parts.written'
+import { gathered, rested } from './rest'
 import type { DomAdd, DomCustom, DomDeclaration, DomIncremental, DomMoves, DomPosition, DomRemove, DomSheetRule } from './shapes'
+import { Styles, type Command as TStylesCommand } from './styles.written'
 
 /** What a capture is given. */
 export type TCaptureOptions = {
@@ -57,8 +61,8 @@ export type TCaptureOptions = {
 /** What a custom event carries: a mark of the visit's story, or the page alive (`DomCustom`). */
 export type TCustomPayload = (typeof DomCustom.Type)['payload']
 
-/** `then`, after `ms`: on whose clock is the caller's. */
-export type TLater = (ms: number, then: () => void) => void
+/** `then`, after `ms`: on whose clock is the caller's, whose time is `now` (the browser's own, where it says none). */
+export type TLater = ((ms: number, then: () => void) => void) & { readonly now?: (() => number) | undefined }
 
 /** A page being watched. */
 export type TWatch = {
@@ -78,11 +82,9 @@ type TPlace = Omit<typeof DomPosition.Type, 'timeOffset'>
 /** How often the pointer is sampled, and its samples sent. */
 const MOVE_SAMPLE_MS = 50
 const MOVE_SEND_MS = 500
-/** A scroll, a resize: at most one each this often, the last kept. */
+/** A scroll: at most one each this often, the last kept. A resize: once the window has kept its size this long. */
 const SCROLL_MS = 100
 const RESIZE_MS = 200
-/** How often, at most, a page that changes has its adopted styles read again, where a script holds their rules. */
-const ADOPTED_MS = 500
 /** How many nodes the first picture holds at most: about 4 ms of a fast Mac, 16 of a mid phone. */
 const FIRST_NODES = 2_000
 /** How long one slice of the rest may take: the least, and the most where the browser says it is idle for longer. How many nodes one part of it holds at most. */
@@ -246,14 +248,18 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
   /** What puts each hook and listener back. */
   const undo: Array<() => void> = []
 
-  /** The recorder's own work inside a call of the page's: a throw of it is said, and never reaches the page. */
+  /**
+   * The recorder's own work, inside a call of the page's or after a wait: none once it is stopped, whatever still comes;
+   * and a throw of it is said, and never reaches the page.
+   */
   const quietly = (work: () => void) => {
     try {
-      work()
+      if (!stopped) work()
     } catch (cause) {
       options.missed?.(cause)
     }
   }
+  const wait: TLater = Object.assign((ms: number, then: () => void) => later(ms, () => quietly(then)), { now: later.now })
 
   /* ── What is sent, in order ────────────────────────────────────────────── */
 
@@ -407,6 +413,17 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
   /** How many more nodes this picture may hold, and what waits for a slice of its own. */
   let room = Number.POSITIVE_INFINITY
   const waiting: Array<Element> = []
+  /** What stood on the page before the recorder came, `most` nodes of it. */
+  const seen_first = <A>(most: number, read: () => A): A => {
+    room = most
+    first_seen = true
+    try {
+      return read()
+    } finally {
+      room = Number.POSITIVE_INFINITY
+      first_seen = false
+    }
+  }
 
   /** The size each left-out part was last sent with. */
   const sizes = new WeakMap<Element, string>()
@@ -418,19 +435,22 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
   /** Those whose size changed since, told together: a chat opened, a frame whose page came. */
   const resized = new Set<Element>()
   const sizes_told = () => {
-    for (const element of resized) {
-      const id = ids.get(element)
-      if (stopped || id === undefined || !element.isConnected || !panels.has(element)) continue
-      const was = sizes.get(element)
-      const size = size_said(element)
-      if (sizes.get(element) !== was) attributes_said(id, size)
-    }
+    const each = [...resized]
+    // First: whatever comes of one, the next change of size is waited for anew.
     resized.clear()
+    for (const element of each)
+      quietly(() => {
+        const id = ids.get(element)
+        if (id === undefined || !element.isConnected || !panels.has(element)) return
+        const was = sizes.get(element)
+        const size = size_said(element)
+        if (sizes.get(element) !== was) attributes_said(id, size)
+      })
   }
   const panel_sizes =
     'ResizeObserver' in globalThis
       ? new ResizeObserver((entries) => {
-          if (resized.size === 0) later(SCROLL_MS, sizes_told)
+          if (resized.size === 0) wait(SCROLL_MS, sizes_told)
           for (const { target } of entries) {
             if (target.isConnected) resized.add(target)
             else panel_sizes?.unobserve(target)
@@ -597,23 +617,24 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
     return { parentId, nextId: next === null ? null : (ids.get(next) ?? null), node: sent }
   }
 
-  /** When the picture was taken, while nothing has changed since: what is sent of it later is of that moment. */
-  let pictured: number | null = null
-  /** `then`, told how long it may take: when the browser is idle, or, in one that never says (Safari), a little later. */
-  const idle = (then: (ms: number) => void) => {
-    if ('requestIdleCallback' in globalThis)
-      requestIdleCallback(
+  /** `then`, told how long it may take: when the browser is idle, or, in one that never says (Safari), a little later. Gives what calls it off. */
+  const idle = (then: (ms: number) => void): (() => void) => {
+    if ('requestIdleCallback' in globalThis) {
+      const asked = requestIdleCallback(
         (idle_now) => {
           const free = idle_now.timeRemaining()
           then(free < SLICE_MS ? SLICE_MS : free > SLICE_MOST_MS ? SLICE_MOST_MS : free)
         },
         { timeout: 500 },
       )
-    else setTimeout(() => then(SLICE_MS), 8)
+      return () => cancelIdleCallback(asked)
+    }
+    const waits = setTimeout(() => then(SLICE_MS), 8)
+    return () => clearTimeout(waits)
   }
   /** Of what waits: as much as one slice may take, or all of it. */
   const slice = (ms: number) => {
-    const all = ms === Number.POSITIVE_INFINITY
+    const most = ms === Number.POSITIVE_INFINITY ? ms : SLICE_NODES
     const till = performance.now() + ms
     const adds: Array<typeof DomAdd.Type> = []
     let at = 0
@@ -623,22 +644,42 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
       const parent_id = parent === null ? undefined : ids.get(parent)
       // Gone since, or sent since with what it was moved into.
       if (node === undefined || parent === null || parent_id === undefined || !node.isConnected || ids.get(node) !== undefined || hides(parent)) continue
-      room = all ? Number.POSITIVE_INFINITY : SLICE_NODES
-      first_seen = true
-      const sent = sent_whole(node, parent, masks(parent))
-      first_seen = false
-      if (sent !== null) adds.push(add_of(node, parent, parent_id, sent, NO_ELEMENTS))
+      try {
+        const sent = seen_first(most, () => sent_whole(node, parent, masks(parent)))
+        if (sent !== null) adds.push(add_of(node, parent, parent_id, sent, NO_ELEMENTS))
+      } catch (cause) {
+        // One that cannot be read is passed over, as if it were never sent: the rest of the page is.
+        forget(node)
+        options.missed?.(cause)
+      }
     }
     waiting.splice(0, at)
-    room = Number.POSITIVE_INFINITY
-    if (adds.length > 0) incremental({ source: DOM_SOURCE.Mutation, removes: [], adds, texts: [], attributes: [] }, pictured ?? now())
+    const { state } = parts
+    const as_of = state._tag === 'Same' ? state.at : now()
+    if (adds.length > 0) incremental({ source: DOM_SOURCE.Mutation, removes: [], adds, texts: [], attributes: [] }, as_of)
   }
-  const slices = (ms: number) => {
-    if (stopped || waiting.length === 0) return
-    slice(ms)
-    if (waiting.length > 0) idle(slices)
-    else options.whole?.()
-  }
+  /** What waits of the picture, sent slice by slice for as long as any does. */
+  const parts = start(Parts, {
+    start: { _tag: 'Whole' },
+    work: {
+      slices: (_slices, answer) => {
+        const next = () =>
+          idle((ms) =>
+            quietly(() => {
+              slice(ms)
+              if (waiting.length > 0) {
+                call_off = next()
+                return
+              }
+              answer({ _tag: 'Said' })
+              options.whole?.()
+            }),
+          )
+        let call_off = next()
+        return () => call_off()
+      },
+    },
+  })
 
   /** How high the page is, as a heatmap needs it (`../heat`): where a tap was, of how much. */
   const page_height = () => document.documentElement.scrollHeight
@@ -646,14 +687,10 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
     const at = now()
     emit({ type: DOM_EVENT.Meta, data: { href: location.href, width: innerWidth, height: innerHeight, page: page_height() }, timestamp: at })
     const initialOffset = { left: scrollX, top: scrollY }
-    room = FIRST_NODES
-    first_seen = true
-    const node = document_node()
-    first_seen = false
-    room = Number.POSITIVE_INFINITY
-    pictured = now()
-    emit({ type: DOM_EVENT.FullSnapshot, data: { node, initialOffset }, timestamp: pictured })
-    if (waiting.length > 0) idle(slices)
+    const node = seen_first(FIRST_NODES, document_node)
+    const taken = now()
+    emit({ type: DOM_EVENT.FullSnapshot, data: { node, initialOffset }, timestamp: taken })
+    if (waiting.length > 0) parts.send({ _tag: 'Cut', at: taken })
   }
 
   /* ── The styles a script adopted ───────────────────────────────────────── */
@@ -667,15 +704,11 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
     text: document.createTextNode(''),
     css: '',
     sheets: new Array<CSSStyleSheet>(),
-    /** A script changed a sheet's rules, or may have: it reached for them, and may hold them still. */
-    touched: false,
+    /** Those whose rules a script reached for, and may hold still. */
     reached: new WeakSet<CSSStyleSheet>(),
-    /** Read again soon. */
-    waits: false,
   }
   const adopted_css = (sheets: ReadonlyArray<CSSStyleSheet>): string => {
     adopted.sheets = [...sheets]
-    adopted.touched = false
     return sheets.map((sheet) => sheet_text(sheet, document.baseURI) ?? '').join('')
   }
   function adopted_node(): TDomNode {
@@ -688,37 +721,38 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
       childNodes: [{ type: DOM_NODE.Text, id: id_for(adopted.text), textContent: adopted.css, isStyle: true }],
     }
   }
-  const adopted_read = () => {
-    adopted.waits = false
-    if (stopped) return
+  const some_reached = (): boolean => adopted.sheets.some((sheet) => adopted.reached.has(sheet))
+  /** Read again, where they may be others than before, and said if they are. */
+  const adopted_read = (command: TStylesCommand) => {
     const sheets = adopted_now()
-    const same = !adopted.touched && sheets.length === adopted.sheets.length && adopted.sheets.every((sheet, at) => sheet === sheets[at])
-    if (same && !adopted.sheets.some((sheet) => adopted.reached.has(sheet))) return
+    const same = sheets.length === adopted.sheets.length && adopted.sheets.every((sheet, at) => sheet === sheets[at])
+    if (same && (command._tag === 'Compare' || !(command.changed || some_reached()))) return
     const css = adopted_css(sheets)
     if (css === adopted.css) return
     adopted.css = css
     const id = ids.get(adopted.text)
     if (id !== undefined) incremental({ source: DOM_SOURCE.Mutation, texts: [{ id, value: css }], attributes: [], removes: [], adds: [] })
   }
-  /** A script reached for the page's adopted styles: read once it is done. */
-  const adopted_soon = () => {
-    if (adopted.waits || stopped) return
-    adopted.waits = true
-    queueMicrotask(adopted_read)
+  const styles = start(Styles, {
+    start: { _tag: 'Read' },
+    now: later.now ?? Date.now,
+    later: wait,
+    tell: adopted_read,
+    work: { script: (_script, answer) => queueMicrotask(() => quietly(() => answer({ _tag: 'Done' }))) },
+  })
+  /** A script reached for the page's adopted styles, or for a sheet's rules. A thousand times in a row, some do: past the first, this is a look at the state. */
+  const adopted_reached = () => {
+    const { _tag } = styles.state
+    if (_tag === 'Read' || _tag === 'Waiting') styles.send({ _tag: 'Reached' })
   }
-  const adopted_touched = () => {
-    adopted.touched = true
-    adopted_soon()
-  }
+  const adopted_touched = () => void styles.send({ _tag: 'Touched' })
   /** The page changed: a script that holds the list, or a sheet's rules, may have changed them too, and says so to nobody. */
   const adopted_again = () => {
-    if (adopted.waits) return
+    if (styles.state._tag !== 'Read') return
     const sheets = adopted_now()
     if (sheets.length === 0 && adopted.sheets.length === 0) return
-    if (sheets.length !== adopted.sheets.length || sheets.at(-1) !== adopted.sheets.at(-1)) return adopted_soon()
-    if (!adopted.sheets.some((sheet) => adopted.reached.has(sheet))) return
-    adopted.waits = true
-    later(ADOPTED_MS, adopted_read)
+    if (sheets.length !== adopted.sheets.length || sheets.at(-1) !== adopted.sheets.at(-1)) styles.send({ _tag: 'Reached' })
+    else if (some_reached()) styles.send({ _tag: 'Changed' })
   }
 
   /* ── Every change ──────────────────────────────────────────────────────── */
@@ -845,7 +879,7 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
     adopted_again()
     if (removes.length + adds.length + text_changes.length + attribute_changes.length === 0) return
     // What waits of the picture is of a page that has changed: from now on, of the moment it is sent.
-    pictured = null
+    parts.send({ _tag: 'Changed' })
     incremental({ source: DOM_SOURCE.Mutation, removes, adds, texts: text_changes, attributes: attribute_changes })
   }
   const observer = new MutationObserver((records) => quietly(() => changed(records)))
@@ -858,7 +892,6 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
   /* ── A field, a person's or a script's ─────────────────────────────────── */
 
   const input = (field: TField) => {
-    if (stopped) return
     if (holds_value(field)) held.add(field)
     const id = ids.get(field)
     if (id === undefined || unsent(field)) return
@@ -891,7 +924,7 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
         if (element !== null && is_field(element) && holds_value(element)) held.add(element)
         setter.call(this, value)
         const field = element instanceof HTMLOptionElement ? element.closest<Element>('select') : element
-        if (field !== null && is_field(field)) queueMicrotask(() => input(field))
+        if (field !== null && is_field(field)) queueMicrotask(() => quietly(() => input(field)))
       },
     })
     undo.push(() => Object.defineProperty(proto, name, own))
@@ -912,7 +945,7 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
     before?: (self: T) => void,
   ) =>
     function (this: T, ...args: A): R {
-      if (before !== undefined && !stopped) quietly(() => before(this))
+      if (before !== undefined) quietly(() => before(this))
       const result = own.apply(this, args)
       quietly(() => say(this, args, result))
       return result
@@ -1018,9 +1051,9 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
     hook_getter<CSSStyleSheet>('cssRules', own_rules, (reached) => {
       if (reached.ownerNode !== null) return
       adopted.reached.add(reached)
-      adopted_soon()
+      adopted_reached()
     })
-    hook_getter('adoptedStyleSheets', own_adopted, adopted_soon)
+    hook_getter('adoptedStyleSheets', own_adopted, adopted_reached)
     if (!('CSSGroupingRule' in globalThis)) return
     hook_method(CSSGroupingRule.prototype, 'insertRule', (insert) =>
       saying(insert, (group: CSSGroupingRule, _args, at) => {
@@ -1071,8 +1104,6 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
    * says where it is a hundred times a second, and one in six is kept.
    */
   const trail: { on: boolean; source: TMoveSource; x: number; y: number; target: EventTarget | null } = { on: false, source: DOM_SOURCE.MouseMove, x: 0, y: 0, target: null }
-  /** The samples' send, half a second after the first of them, waits. */
-  let send_waits = false
   const keep_move = (source: TMoveSource, x: number, y: number, target: EventTarget | null, at: number) => {
     last_move = at
     if (moves !== null && moves.source !== source) send_moves()
@@ -1095,6 +1126,8 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
     const positions = was.samples.map((sample) => ({ x: sample.x, y: sample.y, id: sample.id, timeOffset: sample.at - at }))
     incremental({ source: was.source, positions }, at)
   }
+  /** The samples go together, half a second after the first of them. */
+  const send_soon = gathered(wait, MOVE_SEND_MS, send_moves)
   const moved = (source: TMoveSource, x: number, y: number, target: EventTarget | null) => {
     const at = now()
     if (at - last_move >= MOVE_SAMPLE_MS) keep_trailing(at)
@@ -1106,12 +1139,7 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
       trail.y = y
       trail.target = target
     }
-    if (send_waits) return
-    send_waits = true
-    later(MOVE_SEND_MS, () => {
-      send_waits = false
-      if (!stopped) send_moves()
-    })
+    send_soon()
   }
   const on_pointer_move = (event: PointerEvent) => {
     if (event.pointerType !== 'touch') moved(DOM_SOURCE.MouseMove, event.clientX, event.clientY, event.target)
@@ -1145,7 +1173,7 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
   const scrolled = (target: EventTarget) => {
     const at = scrolls.get(target)
     scrolls.delete(target)
-    if (at === undefined || stopped || !(target instanceof Node)) return
+    if (at === undefined || !(target instanceof Node)) return
     const id = ids.get(target)
     if (id === undefined || unsent(target)) return
     incremental({ source: DOM_SOURCE.Scroll, id, x: at.x, y: at.y, ...(target === document ? { page: page_height() } : {}) })
@@ -1164,17 +1192,11 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
     }
     scrolled_ever.add(target)
     scrolls.set(target, { x, y })
-    later(SCROLL_MS, () => scrolled(target))
+    wait(SCROLL_MS, () => scrolled(target))
   }
 
-  let resizes = 0
-  const on_resize = () => {
-    resizes += 1
-    const this_one = resizes
-    later(RESIZE_MS, () => {
-      if (this_one === resizes && !stopped) incremental({ source: DOM_SOURCE.ViewportResize, width: innerWidth, height: innerHeight })
-    })
-  }
+  /** The window, once it rests at a size. */
+  const on_resize = rested(wait, RESIZE_MS, () => incremental({ source: DOM_SOURCE.ViewportResize, width: innerWidth, height: innerHeight }))
 
   /** A popover shown or hidden: no attribute says so, its `toggle` does. */
   const on_toggle = ({ target }: Event) => {
@@ -1237,6 +1259,7 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
     observer.disconnect()
     panel_sizes?.disconnect()
     for (const put_back of undo) put_back()
+    parts.send({ _tag: 'Said' })
     waiting.length = 0
   }
   let watching = false
@@ -1266,11 +1289,17 @@ export const watch = (options: TCaptureOptions, later: TLater): TWatch => {
   }
 
   const settle = (all: boolean) => {
-    if (stopped) return
     quietly(caught_up)
-    if (all && waiting.length > 0) quietly(() => slice(Number.POSITIVE_INFINITY))
-    send_moves()
-    rules_said()
+    if (all)
+      quietly(() => {
+        if (waiting.length > 0) slice(Number.POSITIVE_INFINITY)
+        parts.send({ _tag: 'Said' })
+        styles.send({ _tag: 'Leave' })
+      })
+    quietly(() => {
+      send_moves()
+      rules_said()
+    })
   }
   return {
     settle,
