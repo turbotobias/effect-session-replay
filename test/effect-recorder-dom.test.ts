@@ -217,6 +217,74 @@ describe('the capture, on Effect’s clock', () => {
     }),
   )
 
+  /** A page with a style its script adopted, and holds: what the page changed has it read again half a second later. */
+  const holding = Effect.fnUntraced(function* () {
+    // What every browser has and happy-dom has not: a sheet's rules by a getter of its prototype's, and no element for a sheet a script made.
+    const rules = new WeakMap<object, CSSRuleList>()
+    const own: PropertyDescriptor & ThisType<object> = {
+      configurable: true,
+      get() {
+        return rules.get(this)
+      },
+      set(put: CSSRuleList) {
+        rules.set(this, put)
+      },
+    }
+    yield* Effect.acquireRelease(
+      Effect.sync(() => Object.defineProperties(CSSStyleSheet.prototype, { cssRules: own, ownerNode: { configurable: true, value: null } })),
+      () =>
+        Effect.sync(() => {
+          document.adoptedStyleSheets = []
+          Reflect.deleteProperty(CSSStyleSheet.prototype, 'cssRules')
+          Reflect.deleteProperty(CSSStyleSheet.prototype, 'ownerNode')
+        }),
+    )
+    const adopted = (css: string) => {
+      const sheet = new CSSStyleSheet()
+      Reflect.deleteProperty(sheet, 'cssRules')
+      sheet.replaceSync(css)
+      return sheet
+    }
+    document.body.innerHTML = '<p>x</p>'
+    const sheet = adopted('p { color: red; }')
+    document.adoptedStyleSheets = [sheet]
+    const made = kept()
+    const { settle } = yield* capture(options(made.emit))
+    const [rule] = sheet.cssRules
+    assert.instanceOf(rule, CSSStyleRule)
+    yield* wait(0)
+    document.body.append(document.createElement('b'))
+    yield* wait(0)
+    const said = () => Arr.flatMap(made.of(DOM_SOURCE.Mutation), (data) => ('texts' in data ? Arr.map(data.texts, ({ value }) => value) : []))
+    assert.deepStrictEqual(said(), [])
+    return { adopted, rule, said, settle }
+  })
+
+  it.effect('says another style a script adopts at once, though those it holds wait to be read again', () =>
+    Effect.gen(function* () {
+      const { adopted, said } = yield* holding()
+      document.adoptedStyleSheets = [adopted('p { color: black; }')]
+      yield* wait(0)
+      assert.deepStrictEqual(said(), ['p { color: black; }'])
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('says what a script did to a style it holds: half a second after the page changed, and before the page goes', () =>
+    Effect.gen(function* () {
+      const { rule, said, settle } = yield* holding()
+      rule.style.color = 'green'
+      yield* TestClock.adjust(500)
+      assert.deepStrictEqual(said(), ['p { color: green; }'])
+      document.body.append(document.createElement('b'))
+      yield* wait(0)
+      rule.style.color = 'blue'
+      settle(true)
+      assert.deepStrictEqual(said(), ['p { color: green; }', 'p { color: blue; }'])
+      yield* TestClock.adjust(500)
+      assert.lengthOf(said(), 2, 'once')
+    }).pipe(Effect.scoped),
+  )
+
   it.effect('sends a big page in parts: the first at once, all of it by the time the page leaves, each node once', () =>
     Effect.gen(function* () {
       // 2,700 nodes: more than a first picture holds, and few enough for this test's own DOM.
@@ -240,6 +308,28 @@ describe('the capture, on Effect’s clock', () => {
       assert.strictEqual(new Set(ids).size, ids.length)
       const last = made.events.at(-1)
       assert.strictEqual(last?.timestamp, picture?.timestamp, 'all of the picture’s own moment')
+    }).pipe(Effect.scoped),
+  )
+
+  // Real time: the rest of a big page is read when the browser is idle.
+  it.live('sends the rest of a big page past a part that cannot be read, and what changes after it whole', () =>
+    Effect.gen(function* () {
+      const rows = Arr.makeBy(900, (at) => `<li><b>row ${at}</b></li>`)
+      document.body.innerHTML = `<ul>${Arr.join(rows, '')}</ul><ol></ol>`
+      // A page's own element may answer as it likes.
+      const odd = document.querySelectorAll('li')[880] ?? assert.fail('no such row')
+      Object.defineProperty(odd, 'getAttributeNames', { value: () => assert.fail('not to be read') })
+      const made = kept()
+      const missed: Array<unknown> = []
+      const whole = { said: 0 }
+      yield* capture({ ...options(made.emit), missed: (cause) => void missed.push(cause), whole: () => void (whole.said += 1) })
+      yield* until(() => whole.said > 0)
+      assert.include(json(made.events), 'row 899', 'what stands after it')
+      assert.include(String(missed[0]), 'not to be read', 'said, and not thrown at the page')
+      const list = document.querySelector('ol') ?? assert.fail('no list')
+      list.innerHTML = Arr.join(Arr.makeBy(400, (at) => `<li>more ${at}</li>`), '')
+      yield* wait(0)
+      assert.include(json(made.events), 'more 399')
     }).pipe(Effect.scoped),
   )
 
