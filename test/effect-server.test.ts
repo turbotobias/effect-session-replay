@@ -7,6 +7,7 @@ import { SqliteClient } from '@effect/sql-sqlite-node'
 import { assert, describe, it, layer } from '@effect/vitest'
 import * as Arr from 'effect/Array'
 import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
 import * as Layer from 'effect/Layer'
 import * as Num from 'effect/Number'
 import * as Option from 'effect/Option'
@@ -325,6 +326,20 @@ describe('Replays', () => {
       assert.strictEqual((yield* Effect.flip(replays.chunk(name, 9))).reason, 'not_found')
       yield* replays.forget(name)
       assert.strictEqual((yield* Effect.flip(replays.open(name))).reason, 'not_found')
+    }).pipe(Effect.provide(Replays.layerTest())),
+  )
+
+  it.effect('a replay forgotten while its tab still sends stays forgotten', () =>
+    Effect.gen(function* () {
+      const replays = yield* Replays
+      yield* replays.put({ name, seq: 0, body: bytes(1), head: HEAD })
+      yield* replays.forget(name)
+      const late = yield* Effect.exit(replays.put({ name, seq: 1, body: bytes(2), head: { ...HEAD, chunks: 2 } }))
+      const { replays: rows } = yield* replays.list(null)
+      assert.deepStrictEqual(rows, [], 'not back in the list')
+      const opened = yield* Effect.flip(replays.open(name))
+      assert.strictEqual(opened.reason, 'not_found')
+      assert.isTrue(Exit.isFailure(late), 'and its tab is told')
     }).pipe(Effect.provide(Replays.layerTest())),
   )
 

@@ -14,7 +14,7 @@ import * as Schema from 'effect/Schema'
 import { SqlClient, SqlSchema } from 'effect/sql'
 
 import { conformance, failures } from '../src/conformance'
-import { replay_name, type TReplay } from '../src/domain/shape'
+import { chunks_prefix, replay_name, type TReplay } from '../src/domain/shape'
 import { REPLAY_MIGRATIONS, Replays, migrate, migration_sql, sql_bucket } from '../src/server'
 import { SAMPLE_PRODUCT, sample_dom_product } from '../src/testing'
 import { gives } from './serving'
@@ -97,7 +97,7 @@ describe('the store in SQL', () => {
         yield* replays.put({ name, seq, body: bytes(seq % 200), head: { ...head(2_000_000), chunks: seq + 1 } })
       assert.lengthOf((yield* replays.open(name)).chunks, 205)
       yield* replays.forget(name)
-      assert.lengthOf((yield* Effect.promise(() => bucket.list({ prefix: '' }))).objects, 0)
+      assert.lengthOf((yield* Effect.promise(() => bucket.list({ prefix: chunks_prefix(ID) }))).objects, 0)
     }).pipe(Effect.scoped),
   )
 

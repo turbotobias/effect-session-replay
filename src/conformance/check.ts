@@ -19,6 +19,7 @@ import * as Str from 'effect/String'
 import { Base64 } from 'effect/encoding'
 
 import { clip } from '../domain/plain'
+import { FORGOTTEN } from '../domain/shape'
 import { not_recorded, type TGateRules, type TNotRecorded, type TTab } from '../gate'
 import type { TReplayBucket } from '../seams'
 
@@ -166,10 +167,10 @@ export const body_as = <A>(schema: Schema.Codec<A, string>) => {
   })
 }
 
-/** How many objects a product's bucket holds. */
+/** How many objects a product's bucket holds, beside the notes of what was forgotten. */
 export const kept_in = Effect.fn('replay.conformance.kept')(function* (bucket: TReplayBucket) {
   const page = yield* attempt(() => bucket.list({ prefix: '' }))
-  return page.objects.length
+  return Arr.filter(page.objects, ({ key }) => !Str.startsWith(FORGOTTEN)(key)).length
 }, or_threw)
 
 /** What a product's bucket holds at `key`, as `as_text` says bytes, or that it holds nothing. */

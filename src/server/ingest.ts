@@ -63,6 +63,7 @@ import {
   refused,
   said_weight,
   unavailable,
+  unkept,
   weighed,
 } from './door'
 import { base64_of, HEALTH_MS } from './health'
@@ -276,7 +277,7 @@ export const chunk_endpoint = /* @__PURE__ */ HttpApiBuilder.endpoint(
     if (verdict === 'over') return yield* refused(ReplayOver.make(), 'visit_over')
     yield* replays
       .put({ name, seq, body, head: { ...stored_head(head, visits), chunks: seq + 1, ...where } })
-      .pipe(Effect.catchTag('ErrorReplays', unavailable))
+      .pipe(Effect.catchTag('ErrorReplays', unkept))
     yield* visits.kept(chunk)
     // A visit's first chunk, kept: the product hears of it once (its name is the key).
     if (seq === 0) {

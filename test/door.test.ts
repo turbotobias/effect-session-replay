@@ -64,7 +64,27 @@ describe('a tab forgetting its replay', () => {
       )
       assert.strictEqual(forgot.status, 204)
       assert.deepStrictEqual(door.forgot, [replay_name(started, ID)])
-      assert.lengthOf((yield* Effect.promise(() => door.bucket.list({ prefix: '' }))).objects, 0)
+      const left = yield* Effect.promise(() => door.bucket.list({ prefix: '' }))
+      assert.deepStrictEqual(Arr.map(left.objects, ({ key }) => key), [`forgotten/${replay_name(started, ID)}`], 'only that it was')
+    }),
+  )
+})
+
+describe('a visit its console forgets while it is still recorded', () => {
+  it.live('stays forgotten, and its tab is told it is over', () =>
+    Effect.gen(function* () {
+      const door = sample_door()
+      const started = (yield* Clock.currentTimeMillis) - 60_000
+      yield* send(door, chunk_path(SAMPLE_BASE, ID, 0), head(started))
+      yield* Effect.promise(() =>
+        door.fetch(new Request(`http://sample.test${forget_path(SAMPLE_BASE, ID, started)}`, { method: 'POST' })),
+      )
+      const later = yield* send(door, chunk_path(SAMPLE_BASE, ID, 1), head(started))
+      assert.strictEqual(later.status, 410)
+      const heads = yield* Effect.promise(() => door.bucket.list({ prefix: 'heads/' }))
+      assert.lengthOf(heads.objects, 0)
+      const chunks = yield* Effect.promise(() => door.bucket.list({ prefix: 'chunks/' }))
+      assert.lengthOf(chunks.objects, 0)
     }),
   )
 })

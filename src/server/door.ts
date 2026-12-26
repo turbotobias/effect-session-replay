@@ -13,7 +13,7 @@ import * as SchemaIssue from 'effect/SchemaIssue'
 import { HttpRouter, HttpServer, type HttpServerError, HttpServerRequest, HttpServerResponse } from 'effect/http'
 import type { HttpApiError } from 'effect/http-api'
 
-import { ReplayNotFound, ReplayTooMany, ReplayUnavailable } from '../api'
+import { ReplayNotFound, ReplayOver, ReplayTooMany, ReplayUnavailable } from '../api'
 import { choice_in, type TRecordingChoice } from '../gate'
 import { ReplayGate } from '../seams'
 import type { ErrorReplays } from './store'
@@ -107,6 +107,10 @@ export const admitted = Effect.gen(function* () {
 /** The store's failure, as a tab is told it: a 502, with what was asked for on the span. */
 export const unavailable = (error: ErrorReplays): Effect.Effect<never, ReplayUnavailable> =>
   refused(ReplayUnavailable.make(), error.reason, { 'replay.key': error.key })
+
+/** The same for a chunk: one of a replay that was forgotten is told its visit is over, and its tab stops. */
+export const unkept = (error: ErrorReplays): Effect.Effect<never, ReplayOver | ReplayUnavailable> =>
+  error.reason === 'forgotten' ? refused(ReplayOver.make(), error.reason, { 'replay.key': error.key }) : unavailable(error)
 
 /** The same where there may be no such replay: a 404 for one there is not. */
 export const missing = (error: ErrorReplays): Effect.Effect<never, ReplayNotFound | ReplayUnavailable> =>

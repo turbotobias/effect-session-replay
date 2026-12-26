@@ -24,6 +24,7 @@ import {
   ad_of,
   browser_of,
   chunk_key,
+  forgotten_key,
   device_of,
   head_header,
   id_of_name,
@@ -402,7 +403,7 @@ describe('the bucket', () => {
       yield* replays.forget(older)
       assert.deepStrictEqual(
         Arr.filter(Record.keys(bucket.objects), (key) => key.includes(ID)),
-        [],
+        [forgotten_key(older)],
       )
       const gone = yield* Effect.flip(replays.open(older))
       assert.strictEqual(gone.reason, 'not_found')

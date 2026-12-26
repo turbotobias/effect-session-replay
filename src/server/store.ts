@@ -13,6 +13,7 @@
  * @see ./ingest.ts — the tab's door
  */
 import * as Arr from 'effect/Array'
+import * as Clock from 'effect/Clock'
 import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
@@ -23,10 +24,12 @@ import * as Stream from 'effect/Stream'
 
 import type { TDrawnReport } from '../domain/drawn'
 import {
+  FORGOTTEN,
   HEADS,
   HeadStored,
   chunk_key,
   chunks_prefix,
+  forgotten_key,
   head_key,
   id_of_name,
   seq_of_key,
@@ -53,7 +56,7 @@ import {
   type TBucketObject,
   type TReplayObjects,
 } from './bucket'
-import { count_drawn, keep_drawn, PROBES, sweep_drawn } from './health'
+import { count_drawn, keep_drawn, PROBES, sweep_drawn, type DrawnMeta } from './health'
 import { among_said, is_among, oldest_key, sources_in, type TAmong, type TSourcesAsked } from './sources'
 
 export type { TReplayBucket } from '../seams'
@@ -74,10 +77,11 @@ export const RETENTION_RULE = (bucket: string): string =>
  * - `'not_found'` — no replay by that name, or no such chunk of it: a 404;
  * - `'head'` — a head that does not encode: the tags a product's
  *   `ReplayVisits.stored` keeps are the one part of it no Schema has read;
+ * - `'forgotten'` — a chunk of a replay that was forgotten: nothing of it is kept, and its tab is told it is over;
  * - `'store'` — the bucket itself did not answer.
  */
 export class ErrorReplays extends Schema.TaggedError<ErrorReplays, { readonly brand: unique symbol }>()('ErrorReplays', {
-  reason: Schema.Literals(['not_found', 'head', 'store']),
+  reason: Schema.Literals(['not_found', 'head', 'forgotten', 'store']),
   key: Schema.String,
   cause: Schema.optionalKey(Schema.Defect()),
 }) {}
@@ -150,7 +154,7 @@ export class Replays extends Context.Service<
      * with the new label, and what it said before comes back, so it can be undone.
      */
     readonly label: (name: string, said: TSaid) => Effect.Effect<TSaid, ErrorReplays>
-    /** Delete a replay: its chunks, then its head. */
+    /** Delete a replay: its chunks, then its head. What its tab still sends of it is not kept (`forgotten`). */
     readonly forget: (name: string) => Effect.Effect<void, ErrorReplays>
     /**
      * Retention, for a store with no lifecycle rule: every replay whose visit
@@ -249,6 +253,9 @@ const heads_from = Effect.fnUntraced(function* (
   return yield* heads_from(objects, next, rows, now_read, Math.min(wanted, SCAN_MOST - now_read), size, keeps, oldest)
 })
 
+/** What is kept where a replay was forgotten: an object with no body reads as none. */
+const A_BYTE = new ArrayBuffer(1)
+
 /** A visit gone: its chunks, then its head, so one cut short is still listed, to be gone again. How many chunks it had. */
 const gone = Effect.fnUntraced(function* (objects: TReplayObjects, id: typeof ReplayId.Type, name: string) {
   const keys = yield* stored(keys_under(objects, chunks_prefix(id)))
@@ -269,6 +276,11 @@ const plain = (objects: TReplayObjects): Omit<Replays['Service'], 'probe' | 'dra
     // to a gap, where a chunk without its head is only not listed yet.
     yield* stored(objects.put(chunk_key(id, seq), body))
     yield* stored(objects.put(head_key(name), null, { head: said }))
+    // Asked once it is kept, as forgetting says so before it deletes: whichever comes last sees the other.
+    const forgotten = yield* stored(objects.get(forgotten_key(name)))
+    if (Option.isNone(forgotten)) return
+    yield* gone(objects, id, name)
+    return yield* ErrorReplays.make({ reason: 'forgotten', key: forgotten_key(name) })
   }),
 
   list: Effect.fn('replay.store.list')(function* (cursor, size = LIST_PAGE, filter, among = {}) {
@@ -339,6 +351,8 @@ const plain = (objects: TReplayObjects): Omit<Replays['Service'], 'probe' | 'dra
 
   forget: Effect.fn('replay.store.forget')(function* (name) {
     const id = yield* named(name)
+    const at = yield* Clock.currentTimeMillis
+    yield* stored(objects.put(forgotten_key(name), A_BYTE, { at: String(at) } satisfies typeof DrawnMeta.Encoded))
     const chunks = yield* gone(objects, id, name)
     yield* Effect.annotateCurrentSpan({ 'replay.id': id, 'replay.chunks': chunks })
   }),
@@ -365,7 +379,8 @@ const plain = (objects: TReplayObjects): Omit<Replays['Service'], 'probe' | 'dra
 
 const make = (objects: TReplayObjects): Replays['Service'] => {
   const readers = plain(objects)
-  const probes = plain(objects_under(objects, PROBES))
+  const under_probe = objects_under(objects, PROBES)
+  const probes = plain(under_probe)
   return {
     ...readers,
     // Retention covers the probe's leftovers (a probe that died before it read back) and the reports.
@@ -373,6 +388,7 @@ const make = (objects: TReplayObjects): Replays['Service'] => {
       const went = yield* readers.sweep(before)
       const probed = yield* probes.sweep(before)
       const heard = yield* stored(sweep_drawn(objects, before))
+      yield* stored(sweep_drawn(objects, before, FORGOTTEN))
       return went + probed + heard
     }),
     probe: {
@@ -380,7 +396,9 @@ const make = (objects: TReplayObjects): Replays['Service'] => {
       take: Effect.fn('replay.probe.take')(function* (name) {
         const opened = yield* probes.open(name)
         const chunks = yield* Effect.forEach(opened.chunks, (seq) => probes.chunk(name, seq), { concurrency: AT_ONCE })
-        yield* probes.forget(name)
+        // Its tab is gone too, so nothing of it is still to come, and nothing is left.
+        const id = yield* named(name)
+        yield* gone(under_probe, id, name)
         yield* Effect.annotateCurrentSpan({ 'replay.chunks': chunks.length })
         return { replay: opened.replay, chunks }
       }),

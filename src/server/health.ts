@@ -81,27 +81,28 @@ export const keep_drawn = Effect.fn('replay.drawn.keep')(function* (
   yield* objects.put(drawn_key(visit, report), null, { at: String(at) } satisfies typeof DrawnMeta.Encoded)
 })
 
-/** Every report kept, as the bucket hands them over. */
-const drawn_kept = (objects: TReplayObjects) => listed(objects, { prefix: DRAWN, include: ['customMetadata'] })
+/** Everything kept under `prefix` with its time, as the bucket hands it over. */
+const timed = (objects: TReplayObjects, prefix: string) => listed(objects, { prefix, include: ['customMetadata'] })
 
 /** How many reports were heard since `since`. One whose time does not read is not counted, and said on the span. */
 export const count_drawn = Effect.fn('replay.drawn.count')(function* (
   objects: TReplayObjects,
   since: number,
 ): Effect.fn.Return<number, ErrorBucket> {
-  const reports = yield* Stream.runCollect(drawn_kept(objects))
+  const reports = yield* Stream.runCollect(timed(objects, DRAWN))
   const times = Arr.getSomes(Arr.map(reports, heard_at))
   const heard = Arr.filter(times, (at) => at >= since).length
   yield* Effect.annotateCurrentSpan({ 'replay.undrawn': heard, 'replay.unread': reports.length - times.length })
   return heard
 })
 
-/** Retention: every report heard before `before` goes, and every one whose time does not read. How many went. */
+/** Retention: every report (or whatever else `prefix` keeps with its time) from before `before` goes, and every one whose time does not read. How many went. */
 export const sweep_drawn = Effect.fn('replay.drawn.sweep')(function* (
   objects: TReplayObjects,
   before: number,
+  prefix: string = DRAWN,
 ): Effect.fn.Return<number, ErrorBucket> {
-  const old = yield* drawn_kept(objects).pipe(
+  const old = yield* timed(objects, prefix).pipe(
     Stream.filter((object) => !Option.exists(heard_at(object), (at) => at >= before)),
     Stream.map((object) => object.key),
     Stream.runCollect,
