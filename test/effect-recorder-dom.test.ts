@@ -333,6 +333,36 @@ describe('the capture, on Effect’s clock', () => {
     }).pipe(Effect.scoped),
   )
 
+  it.effect('says how large a part left out has become, though another could not be measured before it', () =>
+    Effect.gen(function* () {
+      const told: Array<(entries: ReadonlyArray<{ readonly target: Element }>) => void> = []
+      vi.stubGlobal(
+        'ResizeObserver',
+        class {
+          constructor(then: (typeof told)[number]) {
+            told.push(then)
+          }
+          observe() {}
+          unobserve() {}
+          disconnect() {}
+        },
+      )
+      document.body.innerHTML = '<p data-replay-block></p><p data-replay-block></p>'
+      const [odd = assert.fail(), chat = assert.fail()] = document.querySelectorAll('p')
+      const made = kept()
+      const missed: Array<unknown> = []
+      yield* capture({ ...options(made.emit), missed: (cause) => void missed.push(cause) })
+      Object.defineProperty(odd, 'getBoundingClientRect', { value: () => assert.fail('not to be measured') })
+      told[0]?.([{ target: odd }])
+      yield* TestClock.adjust(100)
+      Object.defineProperty(chat, 'getBoundingClientRect', { value: () => ({ width: 320, height: 480 }) })
+      told[0]?.([{ target: chat }])
+      yield* TestClock.adjust(100)
+      assert.include(json(made.of(DOM_SOURCE.Mutation)), '320px')
+      assert.include(String(missed[0]), 'not to be measured')
+    }).pipe(Effect.scoped, Effect.ensuring(Effect.sync(() => vi.unstubAllGlobals()))),
+  )
+
   it.effect('says a box is ticked, whatever was sent of it in the middle of the page’s own change', () =>
     Effect.gen(function* () {
       document.body.innerHTML = '<style>h1 { color: red; }</style><p></p><input id="box" type="checkbox">'
