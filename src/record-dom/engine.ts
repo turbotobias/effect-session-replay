@@ -10,6 +10,7 @@
  * **Nothing beats on a page where nothing happens**: a chunk's timer is started by its first event,
  * and one mark every {@link ALIVE_MS} says a still page is there.
  *
+ * @see ./watched.machine.ts — which visit is recorded, and what may be sent of it
  * @see ./watch.ts — the page watched
  */
 // effect-allow-file(no-loop, no-let, no-nullish-compare, no-listener, no-try, no-promise, prefer-schema): a visitor's page loads it with no Effect: 12 kB less than with it (scripts/cost.mjs --payload; docs/effect-rules.md, hot paths)
@@ -32,14 +33,17 @@ import {
   tags_of,
 } from '../domain/plain'
 import { choice_in } from '../gate'
+import { start } from '../host'
 import { chunk_path, type TDomMask, type TShareNow, type TShareSeam, type TStorySeam } from '../seams/defaults'
 import { gather_story } from '../story/gather'
 import { STORY_NONE, story_counted, summary_of, type TStoryMark } from '../story/mark'
+import { start_apart } from './apart'
 import { packer } from './pack'
 import { kept_text, new_id, selectors, text_kept } from './page'
 import type { DomChunk, DomVisit } from './shapes'
 import { is_touch, on_touch } from './touch'
 import { watch, type TLater, type TWatch } from './watch'
+import { Watched, type Event as TWatchedEvent } from './watched.written'
 
 export { cut_path } from '../story/mark'
 
@@ -255,16 +259,21 @@ export type TEngine = {
   readonly stop: () => void
 }
 
-/** One visit being recorded on this page. */
+/** One visit recorded on this page: what it gathers, beside its machine. */
 type TCurrent = {
   visit: TDomVisit
   events: Array<TDomEvent>
   /** The page its events are of, as they last said (`PAGE_TAG`): none before the first. */
   on: string
-  over: boolean
   /** Its page watched: none before its picture is taken. */
   page: TWatch | null
 }
+
+/** The first event of a chunk: the chunk goes in {@link FLUSH_MS}. */
+const GATHERED: TWatchedEvent = { _tag: 'Gathered', ms: FLUSH_MS }
+
+/** A script turned the page to a private one. */
+const TURNED: TWatchedEvent = { _tag: 'Turned' }
 
 /** A frame of what was drawn on a canvas. */
 const is_frame = (event: TDomEvent): boolean => event.type === DOM_EVENT.IncrementalSnapshot && data_field(event, 'source') === DOM_SOURCE.Canvas
@@ -295,20 +304,48 @@ export const record_dom = (options: TEngineOptions): TEngine => {
     },
   })
 
-  /** The visit this page records now, if any. */
+  /** What the visit last named has gathered: read by {@link recorded}, which asks the machine whether it is recorded. */
   let current: TCurrent | null = null
-  /** Recording has ended for this page. */
-  let closed = false
-  /** A chunk's timer runs. */
-  let going = false
   /** Was a person here before the recorder: asked of the first visit, which is theirs. */
   let touched = options.touched
-  /** What takes the ear for a person's touch off the page. */
-  let unhear = () => {}
+  /** The visit recorded, as was last seen: the address may have changed since ({@link standing}). */
+  const recorded = (): TCurrent | null => (watched.state._tag === 'Held' || watched.state._tag === 'Proved' ? current : null)
 
-  /** The visit with what it is now: its page named, its size, its tags. */
-  const updated = (visit: TDomVisit, events: number, last: number): TDomVisit => {
-    const { tags: _, ...head } = head_opened(visit.head, options.here())
+  /** What a private page left on the page, for as long as that stands. */
+  const apart = start_apart()
+  /** The address asked of last, and whether it is a private page's: asked of the product once an address. */
+  let address = { here: '', is_private: false }
+  const is_private = (): boolean => {
+    const here = options.here()
+    if (here !== address.here) address = { here, is_private: options.private.test(here) }
+    return address.is_private
+  }
+  /** When a private page was last left: what began before then is of that page. */
+  let left = Number.NEGATIVE_INFINITY
+  /**
+   * The visit recorded on the page they are on now, if any. A script may have turned it since: to a private page, and what
+   * they did before it goes, but nothing of it does; or out of one, and the visit begins again with a picture, as what
+   * changed meanwhile was not kept.
+   */
+  const standing = (): TCurrent | null => {
+    const was = recorded()
+    if (is_private()) {
+      if (was !== null) {
+        go(was, false)
+        watched.send(TURNED)
+      }
+      return null
+    }
+    if (watched.state._tag !== 'Private') return was
+    left = now()
+    end()
+    sync()
+    return recorded()
+  }
+
+  /** The visit with what it is now: the page its events are of named, its size, its tags. Never the page they are on: that may be private. */
+  const updated = (visit: TDomVisit, on: string, events: number, last: number): TDomVisit => {
+    const { tags: _, ...head } = head_opened(visit.head, on)
     const said = tags_of(options.tags())
     return {
       ...visit,
@@ -334,23 +371,18 @@ export const record_dom = (options: TEngineOptions): TEngine => {
     return `${mask.cut(as_json(events.filter((event) => !is_frame(event)))).slice(0, -1)},${as_json(frames).slice(1)}`
   }
 
-  /** What `was` gathered, taken as one chunk to go — or nothing, and why it is kept or dropped. */
+  /** What `was` gathered, taken as one chunk to go; nothing before a person is seen, nor once it is no longer recorded. */
   const take = (was: TCurrent): TDomChunk | null => {
-    if (was.over || was.events.length === 0) return null
+    if (watched.state._tag !== 'Proved' || recorded() !== was || was.events.length === 0) return null
     // Unshared in this tab, or another visit began: this one is not sent to.
     if (!names(share.now(), was.visit)) {
-      end(false)
-      return null
-    }
-    // No person seen yet: held, and dropped if none ever is.
-    if (!was.visit.proved) {
-      if (was.events.length > HOLD_EVENTS) end(false)
+      end()
       return null
     }
     const events = was.events
     was.events = []
     const seq = was.visit.seq
-    const visit = updated(was.visit, events.length, events.at(-1)?.timestamp ?? now())
+    const visit = updated(was.visit, was.on, events.length, events.at(-1)?.timestamp ?? now())
     was.visit = { ...visit, seq: seq + 1 }
     keep(was.visit)
     return { url: chunk_path(options.base, visit.id, seq), head: head_header(visit.head), body: worded(events) }
@@ -363,7 +395,8 @@ export const record_dom = (options: TEngineOptions): TEngine => {
     if (!as_is) {
       was.visit = { ...was.visit, head: { ...was.visit.head, bytes: was.visit.head.bytes + bytes } }
       // Another visit may have begun while this was gzipped: the tab keeps that one.
-      if (current === null || current === was) keep(was.visit)
+      const now_is = recorded()
+      if (now_is === null || now_is === was) keep(was.visit)
     }
     try {
       const { status } = await options.fetch(chunk.url, {
@@ -373,8 +406,7 @@ export const record_dom = (options: TEngineOptions): TEngine => {
         keepalive: leaving && bytes <= KEEPALIVE_BYTES,
       })
       if (status === 410) {
-        was.over = true
-        if (current === was) end(false)
+        watched.send({ _tag: 'CalledOver', visit: was.visit.id })
         return sent
       }
       return status >= 200 && status < 300 ? sent : { ...sent, failed: { reason: 'refused', status } }
@@ -399,95 +431,95 @@ export const record_dom = (options: TEngineOptions): TEngine => {
     )
   }
 
+  /** What `was` gathered goes as one chunk, if there is any. */
+  const go = (was: TCurrent, leaving: boolean) => {
+    const chunk = take(was)
+    if (chunk !== null) options.sending(() => send(was, chunk, leaving))
+  }
+
   /** Send what is gathered: started before this returns, so a closing page's last chunk is on its way before the page is gone. */
   const flush = (leaving: boolean): void => {
-    const was = current
-    if (was === null) return
+    const was = recorded()
+    if (was === null || watched.state._tag !== 'Proved') return
     was.page?.settle(leaving)
-    const go = () => {
-      const chunk = take(was)
-      if (chunk !== null) options.sending(() => send(was, chunk, leaving))
-    }
     // A closing page's last chunk goes as it is when it is small: a canvas's frames, which are not, go after it.
-    const frames = leaving && was.visit.proved ? was.events.filter(is_frame) : []
+    const frames = leaving ? was.events.filter(is_frame) : []
     if (frames.length > 0) {
       was.events = was.events.filter((event) => !is_frame(event))
-      go()
-      was.events.push(...frames)
+      go(was, leaving)
+      was.events = [...frames, ...was.events]
     }
-    go()
+    go(was, leaving)
   }
-  /** The chunk that gathers from now on goes in {@link FLUSH_MS}. */
-  const go_soon = () => {
-    if (going) return
-    going = true
-    later(FLUSH_MS, () => {
-      going = false
-      flush(false)
-    })
-  }
+  /** Record this visit no more, and drop what it has not sent. */
+  const end = () => void watched.send({ _tag: 'Ended' })
 
-  /** Stop recording this visit; with `last`, what is unsent goes first. */
-  function end(last: boolean): void {
-    if (current === null) return
-    const was = current
-    if (last) flush(true)
-    current = null
-    was.over = true
-    was.page?.stop()
-  }
-
-  /** Start recording `visit` on this page. */
-  const begin = (visit: TDomVisit): void => {
-    const started: TCurrent = { visit, events: [], on: '', over: false, page: null }
-    current = started
-    keep(visit)
+  /** Record the visit last named on this page, until the answer is called: its page's picture, then its changes. */
+  const begin = (started: TCurrent): (() => void) => {
+    keep(started.visit)
     const { personal, blocked } = mask
     try {
       const emit = (event: TDomEvent) => {
-        if (started.over) return
-        // A page they came to, before anything of it: a script may turn the page with no new picture.
+        if (current !== started || standing() !== started) return
         // As the head names it, so a list's page is found in its visits.
-        const path = options.here().slice(0, PATH_KEPT)
+        const path = address.here.slice(0, PATH_KEPT)
+        const first = started.events.length === 0
+        // A page they came to, before anything of it: a script may turn the page with no new picture.
         if (path !== started.on) {
           started.on = path
           started.events.push({ type: DOM_EVENT.Custom, data: { tag: PAGE_TAG, payload: { path } }, timestamp: event.timestamp })
         }
         started.events.push(event)
-        if (event.timestamp - started.visit.head.started > MAX_MS) end(true)
-        else if (started.events.length >= FLUSH_EVENTS) flush(false)
-        else go_soon()
+        if (event.timestamp - started.visit.head.started > MAX_MS) {
+          flush(true)
+          end()
+        } else if (watched.state._tag === 'Held') {
+          if (started.events.length > HOLD_EVENTS) end()
+        } else if (started.events.length >= FLUSH_EVENTS) flush(false)
+        else if (first) watched.send(GATHERED)
       }
-      // A big page's rest goes at once, as its picture did: a person who leaves soon would take it along.
-      const whole = () => {
-        if (started.visit.proved) flush(false)
-      }
-      started.page = watch(
-        { emit, personal, blocked, canvas: options.canvas, seen: () => started.visit.proved, now, missed: options.missed, whole },
+      const page = watch(
+        {
+          emit,
+          personal,
+          blocked,
+          canvas: options.canvas,
+          seen: () => watched.state._tag === 'Proved',
+          now,
+          missed: options.missed,
+          apart,
+          heard: (records) => {
+            const opened = apart.read(records, is_private())
+            return current === started && standing() === started ? opened : null
+          },
+          // A big page's rest goes at once, as its picture did: a person who leaves soon would take it along.
+          whole: () => flush(false),
+        },
         later,
       )
+      started.page = page
+      return page.stop
     } catch (cause) {
-      current = null
-      started.over = true
-      return options.not_captured({ personal, blocked, canvas: options.canvas, cause })
+      end()
+      options.not_captured({ personal, blocked, canvas: options.canvas, cause })
+      return () => {}
     }
-    // Ended while its picture was taken: too long a visit.
-    if (started.over) return started.page.stop()
-    if (started.visit.proved) return
-    if (touched()) prove(started)
-    else unhear = on_touch(heard)
-    touched = () => false
   }
 
   /** Ask the product which visit to record, and record it: what it says now, against what is recorded. */
   const sync = (): void => {
-    if (closed) return
+    if (watched.state._tag === 'Closed') return
     const said = share.now()
-    if (said._tag === 'Off' || choice_in(document.cookie, options.cookie) === 'off' || options.private.test(options.here())) return end(false)
-    if (current !== null && names(said, current.visit)) return
+    if (said._tag === 'Off' || choice_in(document.cookie, options.cookie) === 'off') return end()
+    // Left, it begins again.
+    if (is_private()) return void standing()
+    const was = recorded()
+    if (was !== null && names(said, was.visit)) return
     const visit = visit_next(said, visit_read(kept_text(window, options.visit_key)), now(), fresh)
-    end(false)
-    if (visit !== undefined && Predicate.isFunction(globalThis.CompressionStream)) begin(visit)
+    end()
+    if (visit === undefined || !Predicate.isFunction(globalThis.CompressionStream)) return
+    current = { visit, events: [], on: '', page: null }
+    watched.send({ _tag: 'Named', visit: visit.id, proved: visit.proved })
   }
 
   /**
@@ -495,39 +527,72 @@ export const record_dom = (options: TEngineOptions): TEngine => {
    * event while this page records it. A mark on a page that records nothing is dropped.
    */
   const story_mark = (mark: TStoryMark, kept: boolean) => {
-    const was = current
-    if (was === null || was.over) return
+    const was = standing()
+    // A request a private page made, answered since.
+    if (was === null || (mark.k === 'request' && mark.at - mark.ms < left)) return
     was.visit = { ...was.visit, head: { ...was.visit.head, story: story_counted(was.visit.head.story ?? STORY_NONE, mark) } }
     keep(was.visit)
     if (kept) was.page?.custom(STORY_TAG, mark)
   }
 
   /** A person is here: the visit is theirs from now on, and what was held goes. */
-  function prove(was: TCurrent): void {
+  const prove = () => {
+    const was = recorded()
+    if (was === null) return
     was.visit = { ...was.visit, proved: true }
     keep(was.visit)
     flush(false)
   }
-  /** A person's own input, heard until the visit is somebody's, and no longer. */
-  function heard(event: Event): void {
-    if (current !== null && !current.visit.proved) {
-      if (!options.person(event) || !is_touch(event)) return
-      prove(current)
-    }
-    unhear()
-  }
+
+  const watched = start(Watched, {
+    start: { _tag: 'None' },
+    now,
+    later,
+    work: {
+      watch: () => (current === null ? undefined : begin(current)),
+      // A person's own input, heard until the visit is somebody's, and no longer.
+      hear: (_, answer) => {
+        const before = touched()
+        touched = () => false
+        if (before) return answer({ _tag: 'Touched' })
+        return on_touch((event) => {
+          if (options.person(event) && is_touch(event)) answer({ _tag: 'Touched' })
+        })
+      },
+    },
+    tell: ({ _tag }) => {
+      switch (_tag) {
+        case 'Prove':
+          return prove()
+        case 'Flush':
+          return flush(false)
+      }
+    },
+  })
 
   const hidden = () => {
     if (document.visibilityState === 'hidden') flush(true)
   }
   const leaving = () => flush(true)
+  /**
+   * Back from the back-forward cache: where another page recorded in the visit meanwhile, this one begins again as a
+   * page newly come does, from the number that one left, with a picture of its own.
+   */
+  const back = ({ persisted }: PageTransitionEvent) => {
+    const was = recorded()
+    const kept = persisted ? visit_read(kept_text(window, options.visit_key)) : undefined
+    if (was === null || kept === undefined || (kept.id === was.visit.id && kept.seq === was.visit.seq)) return
+    end()
+    sync()
+  }
   /** A still page in view says it is still there, at once; one that does something says it with the rest. */
   const alive = () => {
-    if (closed) return
+    if (watched.state._tag === 'Closed') return
     later(ALIVE_MS, alive)
-    if (current === null || current.page === null || document.visibilityState !== 'visible') return
-    const still = current.events.length === 0
-    current.page.custom(ALIVE_TAG, {})
+    const was = recorded()
+    if (was === null || document.visibilityState !== 'visible') return
+    const still = was.events.length === 0
+    was.page?.custom(ALIVE_TAG, {})
     if (still) flush(false)
   }
 
@@ -540,6 +605,7 @@ export const record_dom = (options: TEngineOptions): TEngine => {
         path: options.here,
         own: [`${options.base}/replay/`],
         unnamed: selectors([mask.personal, mask.blocked]),
+        unsaid: apart.near,
         cut: options.story.cut,
         trusted: options.person,
         emit: story_mark,
@@ -548,21 +614,22 @@ export const record_dom = (options: TEngineOptions): TEngine => {
   later(ALIVE_MS, alive)
   document.addEventListener('visibilitychange', hidden)
   window.addEventListener('pagehide', leaving)
+  window.addEventListener('pageshow', back)
 
   return {
     flush,
     sync,
-    visit: () => current?.visit,
-    pending: () => current?.events.length ?? 0,
+    visit: () => recorded()?.visit,
+    pending: () => recorded()?.events.length ?? 0,
     stop: () => {
-      if (closed) return
+      if (watched.state._tag === 'Closed') return
+      window.removeEventListener('pageshow', back)
       window.removeEventListener('pagehide', leaving)
       document.removeEventListener('visibilitychange', hidden)
-      unhear()
       unheard()
       untold?.()
-      end(true)
-      closed = true
+      flush(true)
+      watched.send({ _tag: 'Close' })
     },
   }
 }

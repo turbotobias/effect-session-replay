@@ -56,8 +56,8 @@ export class ErrorReplayViewer extends Data.TaggedError('ErrorReplayViewer')<{
 }> {}
 
 /** Why there is no list, as the page says it. */
-export const denied = ({ status }: ErrorReplayViewer): string =>
-  status === 403 ? 'Not signed in: the server’s watch said no.' : 'The replays could not be read.'
+export const denied = ({ status }: ErrorReplayViewer): string => (status === 403 ? 'Not signed in: the server’s watch said no.' : UNREAD)
+export const UNREAD = 'The replays could not be read.'
 
 /** Why an ask got nothing, said in the page's console. */
 const told = <A>(effect: Effect.Effect<A, ErrorReplayViewer>) =>

@@ -7,6 +7,7 @@ import { SqliteClient } from '@effect/sql-sqlite-node'
 import { assert, describe, it, layer } from '@effect/vitest'
 import * as Arr from 'effect/Array'
 import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
 import * as Layer from 'effect/Layer'
 import * as Num from 'effect/Number'
 import * as Option from 'effect/Option'
@@ -328,6 +329,20 @@ describe('Replays', () => {
     }).pipe(Effect.provide(Replays.layerTest())),
   )
 
+  it.effect('a replay forgotten while its tab still sends stays forgotten', () =>
+    Effect.gen(function* () {
+      const replays = yield* Replays
+      yield* replays.put({ name, seq: 0, body: bytes(1), head: HEAD })
+      yield* replays.forget(name)
+      const late = yield* Effect.exit(replays.put({ name, seq: 1, body: bytes(2), head: { ...HEAD, chunks: 2 } }))
+      const { replays: rows } = yield* replays.list(null)
+      assert.deepStrictEqual(rows, [], 'not back in the list')
+      const opened = yield* Effect.flip(replays.open(name))
+      assert.strictEqual(opened.reason, 'not_found')
+      assert.isTrue(Exit.isFailure(late), 'and its tab is told')
+    }).pipe(Effect.provide(Replays.layerTest())),
+  )
+
   it.effect('a name that is not one names nothing; a bucket that fails is `store`', () =>
     Effect.gen(function* () {
       const replays = yield* Replays
@@ -503,6 +518,26 @@ describe('MarksStore', () => {
       yield* gives(store.open(id), { seqs: [], format: 'rrweb' })
       assert.strictEqual((yield* Effect.flip(store.probe.take(id))).reason, 'not_found')
       assert.isTrue(Schema.is(MarksChunks)({ seqs: [0], format: 'tt1' }))
+    }).pipe(Effect.provide(MarksStore.layerTest())),
+  )
+
+  it.effect('a visit forgotten while its tab still sends stays forgotten', () =>
+    Effect.gen(function* () {
+      const store = yield* MarksStore
+      yield* store.put({ id, seq: 0, body: bytes(1), format: 'tt1' })
+      yield* store.forget(id)
+      const late = yield* Effect.exit(store.put({ id, seq: 1, body: bytes(2), format: 'tt1' }))
+      yield* gives(store.open(id), { seqs: [], format: 'rrweb' })
+      assert.isTrue(Exit.isFailure(late), 'and the door is told')
+    }).pipe(Effect.provide(MarksStore.layerTest())),
+  )
+
+  it.effect('says of a chunk whether it is the first kept of its visit', () =>
+    Effect.gen(function* () {
+      const store = yield* MarksStore
+      const kept = (seq: number) => store.put({ id, seq, body: bytes(1), format: 'tt1' })
+      yield* gives(kept(2), { first: true })
+      yield* gives(kept(3), { first: false })
     }).pipe(Effect.provide(MarksStore.layerTest())),
   )
 

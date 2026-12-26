@@ -25,6 +25,7 @@ import type { TDomEvent } from '../domain/dom'
 import { contacts_masked, masked_text } from '../domain/mask'
 import {
   DomEventsJson,
+  FORGOTTEN,
   HEAD_HEADER,
   MAX_CHUNK_BYTES,
   MAX_SEQ,
@@ -458,7 +459,7 @@ const sql_checks = Effect.fnUntraced(function* (
     const chunk = yield* chunk_of(replays, name, 1)
     yield* replays.forget(name)
     const page = yield* Effect.promise(() => bucket.list({ prefix: '' }))
-    const left = Arr.filter(page.objects, ({ key }) => key.includes(SQL_ID))
+    const left = Arr.filter(page.objects, ({ key }) => key.includes(SQL_ID) && !Str.startsWith(FORGOTTEN)(key))
     // A visit that ended in 1970: the sweep finds it, and no visit of the product's.
     const old = { ...kept, started: 1, last: 1 }
     yield* replays.put({ name: replay_name(1, SQL_ID), seq: 0, body: BYTES.slice().buffer, head: old })

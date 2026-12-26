@@ -29,13 +29,13 @@ import {
 } from '../src/record'
 import { ReplayIdentity } from '../src/seams'
 import { sample_seams } from '../src/testing'
-import { fake_worker, gunzip, kept_log, until } from './recorders'
+import { fake_worker, gunzip, kept_log, until, type TAnswer } from './recorders'
 
 const decode_chunk = Schema.decodeEffect(LogChunkJson)
 const decode_head = Schema.decodeUnknownEffect(Schema.fromJsonString(ReplayHead))
 
 /** The Worker, faked: each chunk, its head and what it carries, read back as the Worker reads them. */
-const worker = (answer?: () => number) => {
+const worker = (answer?: () => TAnswer) => {
   const { sent, layer } = fake_worker(answer)
   const chunks = () => Arr.filter(sent, ({ url }) => /^\/api\/replay\/[0-9a-f]{32}\/\d+$/.test(url.pathname))
   /** The first chunk, once it came: a gzip is off the test's clock. */
@@ -48,7 +48,10 @@ const worker = (answer?: () => number) => {
     const chunk = yield* decode_chunk(text)
     return { path: came.url.pathname, head, chunk }
   })
-  return { sent, layer, first, count: () => chunks().length }
+  /** The number of each chunk, in the order they came. */
+  const numbers = () => Arr.map(chunks(), ({ url }) => Number(url.pathname.replace(/^.*\//, '')))
+  const forgets = () => Arr.filter(sent, ({ url }) => url.pathname.endsWith('/forget')).length
+  return { sent, layer, first, count: () => chunks().length, numbers, forgets }
 }
 
 const tab_of = () => {
@@ -112,6 +115,7 @@ describe('the recorder, on Effect’s clock', () => {
       window.dispatchEvent(new Event('scroll'))
       window.dispatchEvent(new Event('scroll'))
       assert.strictEqual(recording.pending().side, before + 1, 'the first at once')
+      state.now += 1_000
       yield* TestClock.adjust(1_000)
       assert.strictEqual(recording.pending().side, before + 2, 'and where it rested')
     }).pipe(Effect.scoped, Effect.provide(fake.layer))
@@ -146,6 +150,62 @@ describe('a page going while a chunk is on its way', () => {
       yield* until(() => fake.count() > 1)
       const texts = yield* Effect.forEach(fake.sent, (each) => gunzip(each.body), { concurrency: 1 })
       assert.deepStrictEqual(Arr.map(texts, (text) => text.includes('"Press"')), [false, true])
+    }).pipe(Effect.scoped, Effect.provide(fake.layer))
+  })
+})
+
+const press = () => window.dispatchEvent(new PointerEvent('pointerdown', { clientX: 7, clientY: 8 }))
+const texts_of = (sent: ReturnType<typeof fake_worker>['sent']) => Effect.forEach(sent, (each) => gunzip(each.body), { concurrency: 1 })
+
+describe('a page going while its own beat’s chunk is on its way', () => {
+  it.effect('loses neither that chunk nor what it gathered since', () => {
+    const fake = worker()
+    return Effect.gen(function* () {
+      const { tab } = tab_of()
+      const scope = yield* Scope.make()
+      yield* start_recording({ tab }).pipe(Effect.provide(seams), Scope.provide(scope))
+      yield* TestClock.adjust(FLUSH_MS)
+      assert.strictEqual(fake.count(), 0, 'still being gzipped')
+      press()
+      yield* Scope.close(scope, Exit.void)
+      yield* until(() => fake.count() > 1)
+      const texts = yield* texts_of(fake.sent)
+      assert.deepStrictEqual(Arr.map(texts, (text) => text.includes('"Press"')), [false, true])
+      assert.deepStrictEqual(fake.numbers(), [0, 1])
+    }).pipe(Effect.scoped, Effect.provide(fake.layer))
+  })
+})
+
+describe('a chunk’s number', () => {
+  it.effect('is never the next page’s too, when this one went before it heard its chunk had landed', () => {
+    const fake = worker(() => 'waits')
+    return Effect.gen(function* () {
+      const { tab } = tab_of()
+      const one = yield* start_recording({ tab }).pipe(Effect.provide(seams))
+      yield* Effect.forkScoped(one.flush(true), { startImmediately: true })
+      yield* until(() => fake.count() === 1)
+      const two = yield* start_recording({ tab }).pipe(Effect.provide(seams))
+      yield* Effect.forkScoped(two.flush(false), { startImmediately: true })
+      yield* until(() => fake.count() === 2)
+      assert.deepStrictEqual(fake.numbers(), [0, 1])
+    }).pipe(Effect.scoped, Effect.provide(fake.layer))
+  })
+
+  it.effect('is never one another page has used, once this one is back from the back-forward cache', () => {
+    const fake = worker()
+    return Effect.gen(function* () {
+      const { tab } = tab_of()
+      const one = yield* start_recording({ tab }).pipe(Effect.provide(seams))
+      yield* one.flush(true)
+      const two = yield* start_recording({ tab }).pipe(Effect.provide(seams), Effect.scoped)
+      yield* until(() => fake.count() === 2)
+      assert.strictEqual(two.pending().side, 0)
+      window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }))
+      press()
+      yield* one.flush(false)
+      assert.deepStrictEqual(fake.numbers(), [0, 1, 2])
+      const [, , last = ''] = yield* texts_of(fake.sent)
+      assert.include(last, '"Page"', 'and it says which page they are on again')
     }).pipe(Effect.scoped, Effect.provide(fake.layer))
   })
 })
@@ -188,6 +248,50 @@ describe('what did not reach the Worker', () => {
       assert.strictEqual(error.reason, 'status 500')
       assert.include(path, error.visit ?? 'none')
       document.cookie = 'sample_replay=; Max-Age=0; Path=/'
+    }).pipe(Effect.scoped, Effect.provide(Layer.merge(fake.layer, log.layer)))
+  })
+})
+
+describe('the owner’s visit', () => {
+  const tidy = Effect.addFinalizer(() => Effect.sync(() => void (document.cookie = 'sample_replay=; Max-Age=0; Path=/')))
+
+  it.effect('is deleted when all the tab knows of its first chunk is that nothing answered', () => {
+    const answers: { now: TAnswer } = { now: 'lost' }
+    const fake = worker(() => answers.now)
+    const log = kept_log()
+    return Effect.gen(function* () {
+      yield* tidy
+      const { tab } = tab_of()
+      const recording = yield* start_recording({ tab }).pipe(Effect.provide(seams))
+      yield* recording.flush(false)
+      assert.strictEqual(fake.count(), 1, 'it may have landed')
+      answers.now = 204
+      recording.told(true)
+      yield* until(() => fake.forgets() > 0)
+      assert.strictEqual(fake.forgets(), 1)
+    }).pipe(Effect.scoped, Effect.provide(Layer.merge(fake.layer, log.layer)))
+  })
+
+  it.effect('is deleted, and their browser marked, when sending had been given up before they signed in', () => {
+    const answers: { now: TAnswer } = { now: 204 }
+    const fake = worker(() => answers.now)
+    const log = kept_log()
+    return Effect.gen(function* () {
+      yield* tidy
+      const { tab } = tab_of()
+      const recording = yield* start_recording({ tab }).pipe(Effect.provide(seams))
+      yield* recording.flush(false)
+      answers.now = 503
+      press()
+      yield* recording.flush(false)
+      yield* recording.flush(false)
+      yield* recording.flush(false)
+      assert.deepStrictEqual(recording.pending(), { frames: 0, side: 0 }, 'given up')
+      answers.now = 204
+      recording.told(true)
+      yield* until(() => fake.forgets() > 0)
+      assert.include(document.cookie, 'sample_replay=off')
+      assert.strictEqual(fake.forgets(), 1)
     }).pipe(Effect.scoped, Effect.provide(Layer.merge(fake.layer, log.layer)))
   })
 })

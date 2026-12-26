@@ -23,6 +23,7 @@ import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 
 import type { TDrawnReport } from '../domain/drawn'
+import { forgotten_key } from '../domain/shape'
 import { MARKS_FORMAT, MARKS_MAX_CHUNKS, type TMarksFormat } from '../marks/format'
 import { marks_chunk_key, marks_prefix, marks_seq_of } from '../marks/visit'
 import { ReplayStorage, type TReplayBucket } from '../seams'
@@ -39,7 +40,7 @@ import {
   type TReplayObjects,
 } from '../server/bucket'
 import { count_drawn, keep_drawn, PROBES } from '../server/health'
-import { ErrorReplays, unanswered } from '../server/store'
+import { ErrorReplays, known_of, noted, unanswered, type TChunkKept } from '../server/store'
 import { memory_bucket } from '../testing/bucket'
 
 /** A marks visit's format, as a store reads it off its chunks. */
@@ -58,7 +59,7 @@ export type TMarksPut = (input: {
   readonly seq: number
   readonly body: ArrayBuffer
   readonly format: typeof MARKS_FORMAT | undefined
-}) => Effect.Effect<void, ErrorReplays>
+}) => Effect.Effect<TChunkKept, ErrorReplays>
 
 export class MarksStore extends Context.Service<
   MarksStore,
@@ -69,7 +70,7 @@ export class MarksStore extends Context.Service<
     readonly open: (id: string) => Effect.Effect<TMarksChunks, ErrorReplays>
     /** One chunk's bytes, gzipped as kept. */
     readonly chunk: (id: string, seq: number) => Effect.Effect<ArrayBuffer, ErrorReplays>
-    /** Delete a visit's chunks; how many went. */
+    /** Delete a visit's chunks; how many went. What its tab still sends of it is not kept (`forgotten`). */
     readonly forget: (id: string) => Effect.Effect<number, ErrorReplays>
     /**
      * The nightly probe's visits, kept apart under `probe/` (`../server/health.ts`):
@@ -117,11 +118,28 @@ const chunks_of = (objects: TReplayObjects, id: string): Effect.Effect<Array<TBu
 /** Nothing kept at `key`. */
 const not_found = (key: string): ErrorReplays => ErrorReplays.make({ reason: 'not_found', key })
 
+/** A visit's chunks gone; how many there were. */
+const gone = Effect.fnUntraced(function* (objects: TReplayObjects, id: string) {
+  const kept = yield* chunks_of(objects, id)
+  yield* stored(
+    delete_all(
+      objects,
+      Arr.map(kept, (object) => object.key),
+    ),
+  )
+  return kept.length
+})
+
 /** A store's own work over a bucket: what a reader's visits and the probe's both are. */
 const plain = (objects: TReplayObjects): Omit<MarksStore['Service'], 'probe' | 'drawn' | 'undrawn'> => ({
   put: Effect.fn('replay.marks_store.put')(function* ({ id, seq, body, format }) {
     yield* Effect.annotateCurrentSpan({ 'replay.id': id, 'replay.seq': seq, 'replay.bytes': body.byteLength })
-    yield* stored(objects.put(marks_chunk_key(id, seq), body, Predicate.isUndefined(format) ? undefined : { format }))
+    const [own, note] = [marks_chunk_key(id, seq), forgotten_key(id)]
+    yield* stored(objects.put(own, body, Predicate.isUndefined(format) ? undefined : { format }))
+    const { first, forgotten } = yield* known_of(objects, { own, prefix: marks_prefix(id), note, seq })
+    if (!forgotten) return { first }
+    yield* gone(objects, id)
+    return yield* ErrorReplays.make({ reason: 'forgotten', key: note })
   }),
 
   open: Effect.fn('replay.marks_store.open')(function* (id) {
@@ -145,20 +163,16 @@ const plain = (objects: TReplayObjects): Omit<MarksStore['Service'], 'probe' | '
   }),
 
   forget: Effect.fn('replay.marks_store.forget')(function* (id) {
-    const kept = yield* chunks_of(objects, id)
-    yield* Effect.annotateCurrentSpan({ 'replay.id': id, 'replay.chunks': kept.length })
-    yield* stored(
-      delete_all(
-        objects,
-        Arr.map(kept, (object) => object.key),
-      ),
-    )
-    return kept.length
+    yield* stored(noted(objects, forgotten_key(id)))
+    const chunks = yield* gone(objects, id)
+    yield* Effect.annotateCurrentSpan({ 'replay.id': id, 'replay.chunks': chunks })
+    return chunks
   }),
 })
 
 const make = (objects: TReplayObjects): MarksStore['Service'] => {
-  const probes = plain(objects_under(objects, PROBES))
+  const under_probe = objects_under(objects, PROBES)
+  const probes = plain(under_probe)
   return {
     ...plain(objects),
     probe: {
@@ -168,7 +182,8 @@ const make = (objects: TReplayObjects): MarksStore['Service'] => {
         yield* Effect.annotateCurrentSpan({ 'replay.chunks': seqs.length })
         if (seqs.length === 0) return yield* not_found(marks_prefix(id))
         const chunks = yield* Effect.forEach(seqs, (seq) => probes.chunk(id, seq), { concurrency: AT_ONCE })
-        yield* probes.forget(id)
+        // Its tab is gone too, so nothing of it is still to come, and nothing is left.
+        yield* gone(under_probe, id)
         return { format, chunks }
       }),
     },

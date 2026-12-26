@@ -226,6 +226,25 @@ describe('the marks recorder', () => {
     }).pipe(Effect.provide(fake.layer))
   })
 
+  it.effect('says no path of a private page a script turned to, though they left it and came back', () => {
+    const fake = fake_worker()
+    return Effect.gen(function* () {
+      const { state, tab } = tab_of('/en/me')
+      const recording = yield* start_marks({ tab }).pipe(Effect.provide(seams({ value: false })))
+      state.path = '/console/replays'
+      window.dispatchEvent(new Event('pagehide'))
+      state.now += 1_000
+      window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }))
+      state.path = '/en/work'
+      window.dispatchEvent(new PointerEvent('pointerdown', { clientX: 7, clientY: 8 }))
+      recording.flush(false)
+      yield* until(() => fake.sent.length >= 1)
+      for (const { url } of fake.sent) assert.notInclude(url.search, 'console')
+      assert.notInclude(sessionStorage.getItem(MARKS_VISIT_KEY) ?? '', 'console')
+      recording.stop()
+    }).pipe(Effect.provide(fake.layer))
+  })
+
   it.effect('says where the pointer came to rest before it stops', () => {
     const fake = fake_worker()
     return Effect.gen(function* () {

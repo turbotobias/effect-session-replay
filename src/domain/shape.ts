@@ -418,6 +418,10 @@ export const head_key = (name: string): string => `heads/${name}`
 /** Where the heads are. */
 export const HEADS = 'heads/'
 
+/** Where it is written that a replay was forgotten, so that a chunk still on its way does not bring it back. */
+export const forgotten_key = (name: string): string => `${FORGOTTEN}${name}`
+export const FORGOTTEN = 'forgotten/'
+
 /** Where a replay's chunks are. */
 export const chunks_prefix = (id: string): string => `chunks/${id}/`
 

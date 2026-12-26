@@ -107,7 +107,7 @@ export class ReplayMarksVisits extends Context.Service<
 /* ── Events: a marks visit begun ─────────────────────────────────────────── */
 
 /**
- * Told once a marks visit's first chunk is kept (its `seq` 0, after
+ * Told once a marks visit's first chunk is kept (its `seq` 0, or the first that came, after
  * `ReplayMarksVisits.kept`): what the product does with a new visit (turbotobias
  * tells its owner, through Desk). By default nothing. Never fails: what it
  * cannot do it keeps to itself, and what may wait it does after the answer.

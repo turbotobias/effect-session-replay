@@ -193,7 +193,15 @@ export const marks_chunk_route = Effect.gen(function* () {
     yield* store.probe.put(chunk).pipe(Effect.catchTag('ErrorReplays', unavailable))
     return KEPT
   }
-  yield* store.put(chunk).pipe(Effect.catchTag('ErrorReplays', unavailable))
+  const put = yield* store.put(chunk).pipe(
+    Effect.asSome,
+    Effect.catchTag('ErrorReplays', (error) => (error.reason === 'forgotten' ? Effect.succeedNone : unavailable(error))),
+  )
+  // Forgotten while its reader was still there: as though kept, so the tab does not try again, and nothing is told.
+  if (Option.isNone(put)) {
+    yield* Effect.annotateCurrentSpan({ 'replay.forgotten': true })
+    return KEPT
+  }
   const ours = yield* ReplayOurs
   const said = yield* ours.who(request, { robot_network: robot_network(cf_of(request).asn) })
   yield* Effect.annotateCurrentSpan({ 'replay.who': `${said.who}/${said.why}` })
@@ -201,7 +209,7 @@ export const marks_chunk_route = Effect.gen(function* () {
   const visits = yield* ReplayMarksVisits
   yield* visits.kept(kept).pipe(Effect.catchTag('ErrorMarksVisits', visits_down))
   // A visit's first chunk, kept: the product hears of it once (the id is the key).
-  if (address.seq === 0) {
+  if (put.value.first) {
     yield* Effect.logDebug('replay marks visit begun').pipe(Effect.annotateLogs({ 'replay.id': address.id }))
     const events = yield* ReplayMarksEvents
     yield* events.begun(kept)

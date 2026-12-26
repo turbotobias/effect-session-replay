@@ -18,10 +18,21 @@ enum News: Sendable {
 enum Answer: Sendable, Equatable {
   case status(Int)
   case unreachable
+
+  /// Nobody answered, or neither yes nor no: it can be asked again.
+  var isUnknown: Bool {
+    switch self {
+    case .status(408), .status(429), .status(500...), .unreachable: true
+    case .status: false
+    }
+  }
 }
 
 /// The visit, off the main thread: what the main thread saw, made into the wire's events, gathered into chunks
 /// and sent one at a time.
+///
+/// How far it is, what is on its way and what is due is one state (`Visit`, `swift/Machines/visit.machine.ts`), which
+/// `hear` alone moves: after each `await` the visit may be another, and what was let go of meanwhile is not heard.
 ///
 /// A visit is in memory alone. Its id is made here, sent with its chunks and never kept, so nothing on the phone
 /// or the server says that two visits are one person's.
@@ -47,21 +58,17 @@ actor Reel {
     var weight = 400_000
     /// What waits for a server that does not answer, in bytes: past it the oldest is dropped.
     var waiting = 2_000_000
-    /// Away for longer than this is another visit.
-    var gapMs = 30 * 60 * 1_000
     /// No visit is longer.
     var mostMs = 2 * 60 * 60 * 1_000
     var retry: Duration = .seconds(20)
     /// The most one chunk may be, gzipped, and still be taken: the server's own limit is 2 MB.
     var chunk = 1_900_000
-    /// Refused this often on end, a visit is no longer tried.
-    var refusals = 3
     /// How long after each try that nobody answered a visit is asked to be forgotten again.
     var forget: [Duration] = [.seconds(2), .seconds(10), .seconds(60), .seconds(300), .seconds(900), .seconds(3_600)]
   }
 
   private struct Chunk {
-    let seq: Int
+    let seq: Int64
     let head: String
     let body: Data
   }
@@ -73,15 +80,19 @@ actor Reel {
   private let allowed: Allowed
   private let log = Logger(subsystem: "effect-session-replay", category: "recorder")
 
+  private var visit = Visit.State.resting(far: Visit.Far(next: .new, made: 0, refused: 0, left: nil, flush: nil))
+  /// What is under way for it. An answer to another number is to what was let go of.
+  private var doing: (work: Visit.Work, number: Int)?
+  private var asked = 0
+  /// The one timer, for when the visit is due.
+  private var alarm: (at: Int64, task: Task<Void, Never>)?
+  /// The clock of what is due counts from here: it goes on while the phone sleeps, and nobody sets it.
+  private let born = ContinuousClock.now
+  /// Who waits for nothing to be under way.
+  private var idle: [@Sendable () -> Void] = []
+
   private var id = ""
   private var head: Head
-  private var begun = false
-  /// Nothing more of this visit is wanted: it is too long, or the server said so.
-  private(set) var over = false
-  private var stopped = false
-  private var forgotten = false
-  private var refused = 0
-  private var seq = 0
   private var page = Page()
   private var sheet: Sheet?
   private var path = "/"
@@ -89,18 +100,18 @@ actor Reel {
   private var whole = true
   private var events: [String] = []
   private var weight = 0
-  private var leftAt: Int?
   private var queue: [Chunk] = []
-  private var sending = false
-  private var woken = false
-  /// Who waits for the line to be empty, or given up on for now.
-  private var idle: [@Sendable () -> Void] = []
-  private var timer: Task<Void, Never>?
-  private var again: Task<Void, Never>?
   /// All that was sent, for the costs a recorder says of itself.
   private(set) var sentBytes = 0
   /// What waits for the server to answer.
   var waitingBytes: Int { queue.reduce(0) { $0 + $1.body.count } }
+  /// Nothing more of this visit is wanted: it is too long, the server said so, or it was stopped.
+  var over: Bool {
+    switch visit.far?.next {
+    case .on, .new: false
+    case .over, nil: true
+    }
+  }
 
   init(_ fixed: Fixed, limits: Limits = Limits(), allowed: @escaping Allowed = { true }, send: @escaping Send) {
     self.fixed = fixed
@@ -110,44 +121,141 @@ actor Reel {
     head = Head(started: 0, last: 0, width: 0, height: 0, signedIn: fixed.signedIn, about: fixed.about, tags: fixed.tags)
   }
 
+  /// Returns at once, but for a visit that is to be forgotten: then when it is, or was given up on.
   func take(_ news: News) async {
-    if stopped {
-      // Stopped first, and asked to be forgotten after.
-      if case .stop(true) = news, !forgotten { await forget() }
-      return
-    }
-    if over {
-      switch news {
-      case .back, .stop: break
-      case .away(let at, let done):
-        leftAt = at
-        return done()
-      case .look, .screen, .event: return
-      }
-    }
+    hear(news)
+    settle()
+    if case .stop(forgotten: true) = news, visit.isBusy { await withCheckedContinuation { done in idle.append { done.resume() } } }
+  }
+
+  private func hear(_ news: News) {
     switch news {
     case .look(let seen, let pixels, let at): look(seen, pixels, at)
     case .screen(let name, let at):
       path = Words.cutPath(name)
-      if let sheet, begun { opened(sheet, at) }
-    case .event(let event):
-      if begun { add(event) }
+      if let sheet, visit.goesOn { opened(sheet, at) }
+    case .event(let event): add(event)
     case .away(let at, let done):
-      if begun { add(WireEvent(at: at, what: .alive)) }
-      leftAt = at
-      flush()
+      add(WireEvent(at: at, what: .alive))
+      pack()
       // Not waited for here: what comes next is a new screen to look at, and where it may be tapped.
       idle.append(done)
-      wake()
-    case .back(let at): back(at)
-    case .stop(let forgotten): await stop(forgotten)
+      hear(.away(at: Int64(at)))
+    case .back(let at): hear(.back(at: Int64(at)))
+    case .stop(let forgotten): hear(.stop(forget: forgotten))
     }
   }
+
+  /* ── The visit ──────────────────────────────────────────────────────────── */
+
+  /// Where the visit moves, by what happened or, with none, by the clock alone. What was due by now comes first, and all
+  /// it tells is done in the state that leaves: what happened only came late to it.
+  private func hear(_ event: Visit.Event?) {
+    let now = Int64((ContinuousClock.now - born) / .milliseconds(1))
+    var told: [Visit.Command] = []
+    Visit.wake(&visit, now: now) { told.append($0) }
+    run(told)
+    guard let event else { return }
+    told = []
+    Visit.step(&visit, event, now: now) { told.append($0) }
+    run(told)
+  }
+
+  /// What the visit tells, done in order.
+  private func run(_ told: [Visit.Command]) {
+    for one in told {
+      switch one {
+      case .begin(let at): begin(Int(at))
+      case .pack: pack()
+      case .sent(let seq):
+        sentBytes += queue.first { $0.seq == seq }?.body.count ?? 0
+        queue.removeAll { $0.seq == seq }
+      case .drop(let but): drop(but: but)
+      case .whole: again()
+      case .returned(let at, let away): add(WireEvent(at: Int(at), what: .mark(.away(at: Int(at), ms: Int(away)))))
+      case .clear: clear()
+      }
+    }
+  }
+
+  /// Once all is said: what is under way, and the timer, made what the visit now asks for, and who waited told.
+  private func settle() {
+    let wanted = Visit.work(visit).first
+    if doing?.work != wanted {
+      doing = nil
+      if let wanted { start(wanted) }
+    }
+    let due = Visit.due(visit)
+    if alarm?.at != due {
+      alarm?.task.cancel()
+      alarm = due.map { at in (at, Task { await ring(at) }) }
+    }
+    if visit.isBusy { return }
+    let rested = idle
+    idle = []
+    for one in rested { one() }
+  }
+
+  private func ring(_ at: Int64) async {
+    try? await Task.sleep(until: born + .milliseconds(at), clock: .continuous)
+    if Task.isCancelled { return }
+    alarm = nil
+    hear(nil)
+    settle()
+  }
+
+  /// In a task of its own, which nothing calls off: what is let go of on its way may still arrive.
+  private func start(_ work: Visit.Work) {
+    asked += 1
+    let number = asked
+    doing = (work, number)
+    Task {
+      guard doing?.number == number else { return }
+      let answer = await does(work)
+      guard doing?.number == number else { return }
+      doing = nil
+      hear(answer)
+      settle()
+    }
+  }
+
+  private func does(_ work: Visit.Work) async -> Visit.Event {
+    switch work {
+    case .ask: return await allowed() ? .allowed : .denied
+    case .send(let seq):
+      // Stopped as it was about to go: it does not.
+      guard let chunk = queue.first(where: { $0.seq == seq }) else { return .refused }
+      let answer = await send(request("replay/\(id)/\(seq)", head: chunk.head), chunk.body)
+      switch answer {
+      case .status(200..<300): return queue.first { $0.seq > seq }.map { .taken(next: $0.seq) } ?? .through
+      case .status(410): return .gone
+      case _ where answer.isUnknown:
+        log.info("chunk \(seq) waits: \(String(describing: answer), privacy: .public)")
+        return .unheard(wait: Reel.ms(limits.retry))
+      case .status, .unreachable:
+        log.error("chunk \(seq) refused: \(String(describing: answer), privacy: .public)")
+        return .refused
+      }
+    case .forget(let tries):
+      let answer = await send(request("replay/\(id)/forget?started=\(head.started)", head: nil), Data())
+      switch answer {
+      case .status(200..<300): return .settled
+      case _ where answer.isUnknown && tries < limits.forget.count: return .unforgotten(wait: Reel.ms(limits.forget[Int(tries)]))
+      case .status, .unreachable:
+        log.error("a visit was not forgotten: \(String(describing: answer), privacy: .public)")
+        return .settled
+      }
+    }
+  }
+
+  private static func ms(_ time: Duration) -> Int64 { max(1, Int64(time / .milliseconds(1))) }
 
   /* ── What was seen ──────────────────────────────────────────────────────── */
 
   private func look(_ seen: Sheet, _ pixels: [Pixels], _ at: Int) {
-    if !begun { begin(at) }
+    guard let far = visit.far else { return }
+    if far.next == .new { hear(.looked(at: Int64(at))) }
+    guard visit.goesOn else { return }
     for one in pixels { page.learn(number: one.number, hash: one.hash, css: one.address) }
     if whole || sheet.map({ $0.width != seen.width || $0.height != seen.height }) ?? true {
       if whole || sheet == nil { opened(seen, at) } else { add(WireEvent(at: at, what: .screen(path: path, width: seen.width, height: seen.height))) }
@@ -171,29 +279,23 @@ actor Reel {
   private func begin(_ at: Int) {
     id = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
     head = Head(started: at, last: at, width: 0, height: 0, signedIn: fixed.signedIn, about: fixed.about, tags: fixed.tags)
-    seq = 0
-    page = Page()
     sheet = nil
     whole = true
-    events = []
-    weight = 0
-    refused = 0
-    begun = true
+    // Its elements and pictures are numbered from the start: nothing in it says that another came before.
+    page = Page()
   }
 
   /// What waits, let go of, but for one that may be on its way: the next look is said whole.
-  private func drop() {
-    queue.removeSubrange((sending ? min(1, queue.count) : 0)...)
+  private func drop(but seq: Int64?) {
+    queue.removeAll { $0.seq != seq }
     events = []
     weight = 0
     whole = true
   }
 
-  /// A chunk will never arrive: what waits behind it changes a page nobody has, so it goes too, and the page is said
-  /// whole again.
-  private func lost() {
-    drop()
-    guard let sheet, begun, !over else { return }
+  /// A chunk will never arrive: what waited behind it changed a page nobody has, and the page is said whole again.
+  private func again() {
+    guard let sheet else { return }
     whole = false
     // As it was when last heard of: it has not changed since.
     let at = head.last
@@ -201,37 +303,19 @@ actor Reel {
     add(WireEvent(at: at, what: .page(page.whole(sheet))))
   }
 
-  /// The server would not have it, or it is more than one may be. Tried so often, and no more: a page too heavy once is
-  /// too heavy again.
-  private func turnedDown() {
-    refused += 1
-    if refused >= limits.refusals {
-      over = true
-      drop()
-    } else {
-      lost()
-    }
-  }
-
-  private func back(_ at: Int) {
-    let away = leftAt.map { max(0, at - $0) }
-    leftAt = nil
-    guard let away else { return }
-    if away > limits.gapMs {
-      // Another visit: the next look begins it.
-      begun = false
-      over = false
-      queue = []
-    } else if begun, !over {
-      add(WireEvent(at: at, what: .mark(.away(at: at, ms: away))))
-    }
+  private func clear() {
+    events = []
+    weight = 0
+    queue = []
+    sheet = nil
+    page = Page()
   }
 
   private func add(_ event: WireEvent) {
+    guard visit.goesOn else { return }
     if event.at - head.started > limits.mostMs {
-      flush()
-      over = true
-      return
+      pack()
+      return hear(.full)
     }
     if case .mark(let mark) = event.what { head.story.count(mark) }
     head.events += 1
@@ -239,21 +323,15 @@ actor Reel {
     let text = event.json.text()
     events.append(text)
     weight += text.utf8.count
-    if weight >= limits.weight { return flush() }
-    guard timer == nil else { return }
-    timer = Task { [limits] in
-      try? await Task.sleep(for: limits.every)
-      if !Task.isCancelled { self.flush() }
-    }
+    if weight >= limits.weight { return pack() }
+    if visit.far?.flush == nil { hear(.gathered(wait: Reel.ms(limits.every))) }
   }
 
   /* ── Sent ───────────────────────────────────────────────────────────────── */
 
-  /// What was gathered, made a chunk of and put in line.
-  private func flush() {
-    timer?.cancel()
-    timer = nil
-    guard begun, !events.isEmpty else { return }
+  /// What was gathered, made a chunk of and put in line. One too heavy once is too heavy again: it is never sent.
+  private func pack() {
+    guard let far = visit.far, visit.goesOn, !events.isEmpty else { return }
     let body = Data(("[" + events.joined(separator: ",") + "]").utf8)
     let many = events.count
     events = []
@@ -262,112 +340,15 @@ actor Reel {
       let packed = try Gzip.pack(body)
       guard packed.count <= limits.chunk else {
         log.error("a chunk of \(many) events is too heavy: \(packed.count) bytes")
-        return turnedDown()
+        return hear(.heavy)
       }
       head.bytes += packed.count
-      queue.append(Chunk(seq: seq, head: head.header, body: packed))
-      seq += 1
-      if seq > 4_999 { over = true }
+      queue.append(Chunk(seq: far.made, head: head.header, body: packed))
+      hear(.packed(much: queue.count > 1 && waitingBytes > limits.waiting))
     } catch {
       log.error("a chunk of \(many) events was not packed: \(String(describing: error), privacy: .public)")
-      return turnedDown()
+      hear(.heavy)
     }
-    if queue.count > 1, waitingBytes > limits.waiting { drop() }
-    wake()
-  }
-
-  /// The line set going, once: a second start would ask again at once what was not answered.
-  private func wake() {
-    guard !sending, !woken else { return }
-    woken = true
-    Task { await self.pump() }
-  }
-
-  /// Everything in line sent, in turn, until one is not answered.
-  private func pump() async {
-    woken = false
-    guard !sending else { return }
-    sending = true
-    defer {
-      sending = false
-      for one in idle { one() }
-      idle = []
-    }
-    again?.cancel()
-    again = nil
-    while let next = queue.first {
-      let to = id
-      guard await allowed() else {
-        // No longer: what was not sent never is.
-        queue = []
-        return drop()
-      }
-      guard to == id, queue.first?.seq == next.seq else { continue }
-      let answer = await send(request("replay/\(to)/\(next.seq)", head: next.head), next.body)
-      // Another visit began, or this one was stopped, while it was on its way.
-      guard to == id, queue.first?.seq == next.seq else { continue }
-      switch answer {
-      case .status(200..<300):
-        sentBytes += next.body.count
-        refused = 0
-        queue.removeFirst()
-      case .status(410):
-        over = true
-        queue = []
-      case .status(429), .status(500...), .unreachable:
-        log.info("chunk \(next.seq) waits: \(String(describing: answer), privacy: .public)")
-        return wait()
-      case .status(let status):
-        // Refused for good: what came after it is built on it.
-        log.error("chunk \(next.seq) refused: \(status)")
-        queue = []
-        turnedDown()
-      }
-    }
-  }
-
-  private func wait() {
-    again = Task { [limits] in
-      try? await Task.sleep(for: limits.retry)
-      if !Task.isCancelled { self.tryAgain() }
-    }
-  }
-
-  /// In a task of its own: the one that waited is over, and what it sent would be called off with it.
-  private func tryAgain() {
-    again = nil
-    wake()
-  }
-
-  private func stop(_ forgotten: Bool) async {
-    stopped = true
-    over = true
-    timer?.cancel()
-    again?.cancel()
-    timer = nil
-    again = nil
-    events = []
-    queue = []
-    sheet = nil
-    page = Page()
-    if forgotten { await forget() }
-  }
-
-  /// The visit deleted from the server too, if any of it went there.
-  private func forget() async {
-    forgotten = true
-    guard begun, seq > 0 else { return }
-    // One that is on its way would arrive after it was forgotten, and be kept: it is waited for.
-    if sending { await withCheckedContinuation { done in idle.append { done.resume() } } }
-    for pause in limits.forget + [.zero] {
-      switch await send(request("replay/\(id)/forget?started=\(head.started)", head: nil), Data()) {
-      case .status(200..<300): return
-      case .status(429), .status(500...), .unreachable: break
-      case .status(let status): return log.error("a visit was not forgotten: \(status)")
-      }
-      if pause != .zero { try? await Task.sleep(for: pause) }
-    }
-    log.error("a visit was not forgotten: nobody answered")
   }
 
   private func request(_ way: String, head: String?) -> URLRequest {
@@ -401,6 +382,26 @@ actor Reel {
       } catch {
         return .unreachable
       }
+    }
+  }
+}
+
+extension Visit.State {
+  /// How far it has come: none once it was stopped.
+  fileprivate var far: Visit.Far? {
+    switch self {
+    case .resting(let far), .asking(let far, _), .sending(let far, _), .waiting(let far, _, _): far
+    case .stopping, .stopped, .forgetting, .pausing, .ended: nil
+    }
+  }
+
+  fileprivate var goesOn: Bool { far?.next == .on }
+
+  /// Something is under way that an app is not closed for, if it can be helped.
+  fileprivate var isBusy: Bool {
+    switch self {
+    case .asking, .sending, .stopping, .forgetting, .pausing: true
+    case .resting, .waiting, .stopped, .ended: false
     }
   }
 }

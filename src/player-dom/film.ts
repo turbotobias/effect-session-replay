@@ -5,7 +5,10 @@
  * an empty one as large as the canvas was, then what was drawn on it (`../canvas/screen.ts`).
  */
 // effect-allow-file(no-let, no-nullish-compare, no-promise): the player's work per frame of a film (docs/effect-rules.md, "Hot paths")
-import { screen, type TFilm, type TScreenOptions } from '../canvas/screen'
+import { screen, type TCause, type TFilm, type TScreenOptions } from '../canvas/screen'
+import type { TCanvasKey } from '../domain/canvas'
+import { start } from '../host'
+import { Showing, type Event } from './film.written'
 
 /** An empty picture as large as a canvas is: its `width` and `height`, or a browser's own 300 by 150. */
 export const empty_picture = (width: string | null, height: string | null): string => {
@@ -25,50 +28,63 @@ export type TShowing = { readonly show: (film: TFilm) => void; readonly close: (
  * newest that waits is shown.
  */
 export const showing = (page: Document, shown: (content: string) => void, failed: TScreenOptions['failed']): TShowing => {
-  let address = ''
-  let closed = false
-  let busy = false
-  let next: (() => Promise<void>) | null = null
-
-  const turn = () => {
-    const now = next
-    next = null
-    busy = now !== null
-    if (now !== null) void now().catch((cause) => closed || failed(cause)).then(turn)
+  /** Where the picture shown now is; and why the last that could not be shown was not. */
+  let address: string | null = null
+  let why: TCause
+  const broke = (cause: TCause): Event => {
+    why = cause
+    return { _tag: 'Broke' }
   }
-  const one = screen({
-    failed,
-    draw: (picture, { width, alpha }) => {
-      next = () => {
-        const scale = picture.width / width
-        return picture.convertToBlob(alpha === true ? { type: 'image/webp', quality: 0.9 } : { type: 'image/jpeg', quality: 0.92 }).then((blob) => {
-          const made = URL.createObjectURL(blob)
-          const ready = page.createElement('img')
-          ready.src = made
-          return ready.decode().then(
-            () => {
-              if (closed) return URL.revokeObjectURL(made)
-              // Drawn at the canvas's own size, not the film's.
-              shown(`image-set(url("${made}") ${scale}x)`)
-              URL.revokeObjectURL(address)
-              address = made
-            },
-            (cause) => {
-              URL.revokeObjectURL(made)
-              if (!closed) failed(cause)
-            },
-          )
-        })
+  /** A picture at an address of its own, once the page has it ready. */
+  const ready = (picture: OffscreenCanvas, { width, alpha }: TCanvasKey): Promise<Event> => {
+    const scale = picture.width / width
+    return picture
+      .convertToBlob(alpha === true ? { type: 'image/webp', quality: 0.9 } : { type: 'image/jpeg', quality: 0.92 })
+      .then((blob) => {
+        const image = page.createElement('img')
+        const made = URL.createObjectURL(blob)
+        image.src = made
+        return image.decode().then(
+          (): Event => ({ _tag: 'Ready', address: made, scale }),
+          (cause) => {
+            URL.revokeObjectURL(made)
+            return broke(cause)
+          },
+        )
+      })
+      .catch(broke)
+  }
+  /** Makes what was drawn last. */
+  let make = () => {}
+
+  const making = start(Showing, {
+    start: { _tag: 'Idle' },
+    tell: (command) => {
+      switch (command._tag) {
+        case 'Make':
+          return make()
+        case 'Show':
+          // Drawn at the canvas's own size, not the film's.
+          shown(`image-set(url("${command.address}") ${command.scale}x)`)
+          if (address !== null) URL.revokeObjectURL(address)
+          address = command.address
+          return
+        case 'Drop':
+          return URL.revokeObjectURL(command.address)
+        case 'Say':
+          return failed(why)
+        case 'End':
+          one.close()
+          if (address !== null) URL.revokeObjectURL(address)
       }
-      if (!busy) turn()
     },
   })
-  return {
-    show: one.show,
-    close: () => {
-      closed = true
-      one.close()
-      URL.revokeObjectURL(address)
+  const one = screen({
+    failed,
+    draw: (picture, key) => {
+      make = () => void ready(picture, key).then(making.send)
+      making.send({ _tag: 'Drew' })
     },
-  }
+  })
+  return { show: one.show, close: () => void making.send({ _tag: 'Close' }) }
 }

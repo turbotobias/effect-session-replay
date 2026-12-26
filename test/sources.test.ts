@@ -324,6 +324,7 @@ describe('the table over a bucket', () => {
     return Effect.gen(function* () {
       yield* TestClock.setTime(T0)
       const replays = yield* keep(Arr.makeBy(SOURCES_MOST + 3, (at) => ({ ago: at * 1_000, over: { referrer: at === SOURCES_MOST + 1 ? 'too.old' : 'www.google.com' } })))
+      asked.splice(0)
       const table = yield* replays.sources()
       assert.deepStrictEqual(table.covers, { read: SOURCES_MOST, whole: false, since: T0 - (SOURCES_MOST - 1) * 1_000 })
       assert.strictEqual(table.all.visits, SOURCES_MOST)

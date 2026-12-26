@@ -428,6 +428,25 @@ describe('viewing', () => {
     }),
   )
 
+  it.effect('says a visit nobody can draw as one that could not be read, waits no longer for it, and logs why', () => {
+    const said: Array<string> = []
+    // Thousands of parts, each in the one before: no browser makes such a page, and anybody can post one.
+    const deep = `${'{"type":2,"id":1,"tagName":"div","childNodes":['.repeat(20_000)}${']}'.repeat(20_000)}`
+    const page = `[{"type":4,"timestamp":${T},"data":{"href":"https://a.test/","width":390,"height":844}},{"type":2,"timestamp":${T + 1},"data":{"node":${deep}}}]`
+    return Effect.gen(function* () {
+      const { fetch } = routes({ instead: (path) => (path === `/${NAME}/0` ? Promise.resolve(new Response(page)) : undefined) })
+      const root = mounted()
+      const viewer = yield* viewing(root, { fetch, link: false })
+      yield* Effect.promise(() => viewer.refresh())
+      yield* Effect.promise(() => viewer.open(NAME))
+      const { find } = drawn_in(root)
+      assert.include(find('.screen').textContent, 'could not be read')
+      assert.notStrictEqual(find('.row').getAttribute('aria-busy'), 'true')
+      assert.lengthOf(said, 1)
+      viewer.destroy()
+    }).pipe(Effect.scoped, Effect.provide(Logger.layer([Logger.make(({ message }) => void said.push(String(message)))])))
+  })
+
   it.effect('keeps playing the chunks that read, and says one that does not as it is followed, once', () =>
     Effect.gen(function* () {
       const { fetch, chunks } = routes({
@@ -495,6 +514,290 @@ describe('viewing', () => {
       yield* settle
       assert.strictEqual(paths().length, before)
       assert.strictEqual(root.shadowRoot?.childNodes.length, 0)
+    }),
+  )
+})
+
+describe('what the stage and the list say, whatever comes when', () => {
+  const forget = 'button[title="Delete this visit for good"]'
+  const forgets = (paths: ReadonlyArray<string>) => Arr.filter(paths, (one) => one.endsWith('/forget'))
+  /** The viewer with its confirmations and alerts heard, and a visit opened. */
+  const opened = Effect.fnUntraced(function* (options: Parameters<typeof routes>[0], name = NAME) {
+    const alerts: Array<string> = []
+    const confirms = { asked: 0 }
+    window.confirm = () => {
+      confirms.asked += 1
+      return true
+    }
+    window.alert = (said?: unknown) => void alerts.push(String(said))
+    const { fetch, paths } = routes(options)
+    const root = mounted()
+    const viewer = yield* viewing(root, { fetch, link: false })
+    yield* Effect.promise(() => viewer.refresh())
+    yield* Effect.promise(() => viewer.open(name))
+    return { viewer, paths, alerts, confirms, ...drawn_in(root) }
+  })
+
+  it.effect('forgets no visit that is off the stage: none while the next to follow is waited for', () =>
+    Effect.gen(function* () {
+      const replays: Array<TReplay> = [replay(NAME)]
+      const { viewer, paths, confirms, find, all } = yield* opened({ replays })
+      replays.pop()
+      const following = viewer.follow()
+      yield* settle
+      assert.strictEqual(find('.screen').textContent, 'Waiting for a visit…')
+      click(find(forget))
+      yield* settle
+      assert.deepStrictEqual([forgets(paths()), confirms.asked], [[], 0])
+      assert.lengthOf(
+        Arr.filter(all('.row'), (row) => row.hasAttribute('aria-current')),
+        0,
+      )
+      viewer.destroy()
+      yield* Effect.promise(() => following)
+    }),
+  )
+
+  it.effect('goes on waiting for the next visit, though the last one is forgotten meanwhile', () =>
+    Effect.gen(function* () {
+      const gone = Promise.withResolvers<Response>()
+      const replays: Array<TReplay> = [replay(NAME)]
+      const { viewer, paths, find } = yield* opened({
+        replays,
+        chunks: { [NAME]: [FRAME_VISIT], [OTHER]: [FRAME_VISIT] },
+        instead: (path) => (path === `/${NAME}/forget` ? gone.promise : undefined),
+      })
+      click(find(forget))
+      yield* settle
+      replays.pop()
+      const following = viewer.follow()
+      yield* settle
+      gone.resolve(new Response(null, { status: 204 }))
+      yield* settle
+      assert.strictEqual(find('.screen').textContent, 'Waiting for a visit…')
+      replays.push(replay(OTHER))
+      yield* TestClock.adjust(1_500)
+      yield* settle
+      assert.include(paths(), `/${OTHER}`)
+      yield* Effect.promise(() => following)
+      assert.isTrue(find('button.live').classList.contains('on'))
+      viewer.destroy()
+    }),
+  )
+
+  it.effect('leaves another visit opened meanwhile on the stage, once the one before is forgotten', () =>
+    Effect.gen(function* () {
+      const gone = Promise.withResolvers<Response>()
+      const { viewer, find, shadow } = yield* opened({
+        replays: [replay(NAME), replay(OTHER)],
+        chunks: { [NAME]: [FRAME_VISIT], [OTHER]: [FRAME_VISIT] },
+        instead: (path) => (path === `/${NAME}/forget` ? gone.promise : undefined),
+      })
+      click(find(forget))
+      yield* settle
+      yield* Effect.promise(() => viewer.open(OTHER))
+      gone.resolve(new Response(null, { status: 204 }))
+      yield* settle
+      assert.isNotNull(shadow?.querySelector('.fit'))
+      assert.strictEqual(find('.row[aria-current]').dataset['name'], OTHER)
+      viewer.destroy()
+    }),
+  )
+
+  it.effect('asks once to forget a visit, however often it is pressed until it is answered', () =>
+    Effect.gen(function* () {
+      const answers: Array<PromiseWithResolvers<Response>> = []
+      const { viewer, paths, alerts, confirms, find } = yield* opened({
+        instead: (path) => {
+          if (!path.endsWith('/forget')) return undefined
+          const answer = Promise.withResolvers<Response>()
+          answers.push(answer)
+          return answer.promise
+        },
+      })
+      click(find(forget))
+      yield* settle
+      assert.deepStrictEqual([find(forget).textContent, find(forget).getAttribute('aria-busy')], ['Forgetting…', 'true'])
+      click(find(forget))
+      yield* settle
+      Arr.forEach(answers, (answer) => answer.resolve(new Response(null, { status: 204 })))
+      yield* settle
+      assert.deepStrictEqual([forgets(paths()).length, confirms.asked, alerts], [1, 1, []])
+      assert.deepStrictEqual([find(forget).textContent, find(forget).getAttribute('aria-busy')], ['Forget', 'false'])
+      assert.strictEqual(find('.screen').textContent, 'Forgotten.')
+      viewer.destroy()
+    }),
+  )
+
+  it.effect('says a visit could not be forgotten when that was refused; when no answer came, that it is not known, and asks the list', () =>
+    Effect.gen(function* () {
+      const refused = yield* opened({ instead: (path) => (path.endsWith('/forget') ? Promise.resolve(new Response('no', { status: 403 })) : undefined) })
+      click(refused.find(forget))
+      yield* settle
+      assert.deepStrictEqual(refused.alerts, ['This visit could not be forgotten.'])
+      assert.isNotNull(refused.shadow?.querySelector('.fit'))
+      refused.viewer.destroy()
+
+      // Forgotten by the server, whose answer was cut off on its way.
+      const replays: Array<TReplay> = [replay(NAME)]
+      const cut = yield* opened({
+        replays,
+        instead: (path) => {
+          if (!path.endsWith('/forget')) return undefined
+          replays.pop()
+          return Promise.reject(new TypeError('Failed to fetch'))
+        },
+      })
+      click(cut.find(forget))
+      yield* settle
+      assert.lengthOf(cut.alerts, 1)
+      assert.notInclude(cut.alerts[0], 'could not be forgotten')
+      assert.lengthOf(cut.all('.row'), 0)
+      cut.viewer.destroy()
+    }),
+  )
+
+  /** A list of two pages, the second answered when told to. */
+  const paged = () => {
+    const more: Array<PromiseWithResolvers<Response>> = []
+    const first = { replays: [replay(NAME)], cursor: 'on' }
+    const second = () => Response.json({ replays: [replay(OTHER)], cursor: null })
+    return {
+      more,
+      answer: () => Arr.forEach(more, (one) => one.resolve(second())),
+      instead: (path: string) => {
+        if (path === '') return Promise.resolve(Response.json(first))
+        if (path !== '?cursor=on') return undefined
+        const answer = Promise.withResolvers<Response>()
+        more.push(answer)
+        return answer.promise
+      },
+    }
+  }
+  const names = (rows: ReadonlyArray<HTMLElement>) => Arr.map(rows, (row) => row.dataset['name'])
+
+  it.effect('lists what comes next once, however often More is pressed', () =>
+    Effect.gen(function* () {
+      const { more, answer, instead } = paged()
+      const { viewer, find, all } = yield* opened({ instead })
+      assert.strictEqual(find('.top .muted').textContent, '1+')
+      click(find('.more'))
+      yield* settle
+      assert.deepStrictEqual([find('.more').textContent, find('.more').getAttribute('aria-busy')], ['Loading…', 'true'])
+      click(find('.more'))
+      yield* settle
+      answer()
+      yield* settle
+      assert.lengthOf(more, 1)
+      assert.deepStrictEqual(names(all('.row')), [NAME, OTHER])
+      assert.strictEqual(find('.top .muted').textContent, '2')
+      viewer.destroy()
+    }),
+  )
+
+  it.effect('adds nothing to a list asked for since More was pressed on the one before', () =>
+    Effect.gen(function* () {
+      const { answer, instead } = paged()
+      const { viewer, find, all } = yield* opened({ instead })
+      click(find('.more'))
+      yield* settle
+      yield* Effect.promise(() => viewer.refresh())
+      answer()
+      yield* settle
+      assert.deepStrictEqual(names(all('.row')), [NAME])
+      assert.deepStrictEqual([find('.more').textContent, find('.top .muted').textContent], ['More', '1+'])
+      viewer.destroy()
+    }),
+  )
+
+  it.effect('keeps the list and offers More again, when what comes next could not be read', () =>
+    Effect.gen(function* () {
+      const { more, instead } = paged()
+      const { viewer, find, all, alerts } = yield* opened({ instead })
+      click(find('.more'))
+      yield* settle
+      more[0]?.resolve(new Response('no', { status: 500 }))
+      yield* settle
+      assert.deepStrictEqual([names(all('.row')), alerts], [[NAME], ['The replays could not be read.']])
+      click(find('.more'))
+      yield* settle
+      assert.lengthOf(more, 2)
+      more[1]?.resolve(Response.json({ replays: [replay(OTHER)], cursor: null }))
+      yield* settle
+      assert.deepStrictEqual(names(all('.row')), [NAME, OTHER])
+      viewer.destroy()
+    }),
+  )
+
+  it.effect('counts no visits beside a list that could not be read', () =>
+    Effect.gen(function* () {
+      const down = { is: false }
+      const { viewer, find } = yield* opened({ instead: (path) => (path === '' && down.is ? Promise.resolve(new Response('no', { status: 500 })) : undefined) })
+      assert.strictEqual(find('.top .muted').textContent, '1')
+      down.is = true
+      yield* Effect.promise(() => viewer.refresh())
+      assert.strictEqual(find('.list').textContent, 'The replays could not be read.')
+      assert.strictEqual(find('.top .muted').textContent, '')
+      viewer.destroy()
+    }),
+  )
+
+  it.effect('opens the visit opened last, though the one before answers after it, and says each row busy while its visit is read', () =>
+    Effect.gen(function* () {
+      const late = Promise.withResolvers<Response>()
+      const { viewer, find, all } = yield* opened(
+        {
+          replays: [replay(NAME), replay(OTHER)],
+          chunks: { [NAME]: [FRAME_VISIT], [OTHER]: [FRAME_VISIT] },
+          instead: (path) => (path === `/${NAME}` ? late.promise : undefined),
+        },
+        OTHER,
+      )
+      const [first] = all('.row')
+      const slow = viewer.open(NAME)
+      yield* settle
+      assert.deepStrictEqual([find('.row[aria-busy=true]').dataset['name'], find('.screen').textContent], [NAME, 'Loading…'])
+      yield* Effect.promise(() => viewer.open(OTHER))
+      late.resolve(Response.json({ replay: replay(NAME), chunks: [] }))
+      yield* settle
+      yield* Effect.promise(() => slow)
+      assert.strictEqual(find('.row[aria-current]').dataset['name'], OTHER)
+      assert.notStrictEqual(first?.getAttribute('aria-busy'), 'true')
+      assert.lengthOf(all('.fit'), 1)
+      viewer.destroy()
+    }),
+  )
+
+  it.effect('draws a visit afresh when it is opened again, and leaves its newest moment for its start', () =>
+    Effect.gen(function* () {
+      const { viewer, paths, all, find } = yield* opened({})
+      yield* Effect.promise(() => viewer.follow(NAME))
+      assert.isTrue(find('button.live').classList.contains('on'))
+      click(find('.row'))
+      yield* settle
+      assert.strictEqual(times(paths(), `/${NAME}/0`), 3)
+      assert.lengthOf(all('.fit'), 1)
+      assert.isFalse(find('button.live').classList.contains('on'))
+      const before = paths().length
+      yield* TestClock.adjust(6_000)
+      yield* settle
+      // Said once, of the one there: this page draws no picture.
+      assert.deepStrictEqual(paths().slice(before), [`/${NAME}/drawn`], 'one opened by hand is not followed')
+      viewer.destroy()
+    }),
+  )
+
+  it.effect('asks for nothing and draws nothing once it is destroyed', () =>
+    Effect.gen(function* () {
+      const { viewer, paths, shadow } = yield* opened({})
+      viewer.destroy()
+      const before = paths().length
+      yield* Effect.promise(() => viewer.open(NAME))
+      yield* Effect.promise(() => viewer.refresh())
+      yield* Effect.promise(() => viewer.follow())
+      yield* TestClock.adjust(15_000)
+      yield* settle
+      assert.deepStrictEqual([paths().length, shadow?.childNodes.length], [before, 0])
     }),
   )
 })

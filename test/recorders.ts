@@ -8,7 +8,7 @@ import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Logger from 'effect/Logger'
 import * as Schedule from 'effect/Schedule'
-import { HttpClient, HttpClientResponse } from 'effect/http'
+import { HttpClient, HttpClientError, HttpClientResponse } from 'effect/http'
 
 const in_real_time = Effect.provideService(Clock.Clock, Clock.Clock.defaultValue())
 
@@ -42,16 +42,22 @@ export const wired = (text: string): unknown =>
 
 export type TAsked = { readonly url: URL; readonly headers: Readonly<Record<string, string | undefined>>; readonly body: Uint8Array }
 
-/** The Worker, faked: every request kept, each given `answer`'s status. */
-export const fake_worker = (answer: () => number = () => 204) => {
+/** What becomes of a request the Worker has taken: the status it answers, an answer lost on its way back, or none yet. */
+export type TAnswer = number | 'lost' | 'waits'
+
+/** The Worker, faked: every request kept, each given `answer`. */
+export const fake_worker = (answer: () => TAnswer = () => 204) => {
   const sent: Array<TAsked> = []
   const layer = Layer.succeed(
     HttpClient.HttpClient,
     HttpClient.make((request, url) =>
-      Effect.sync(() => {
+      Effect.suspend(() => {
         const body = request.body._tag === 'Uint8Array' ? request.body.body : new Uint8Array(0)
         sent.push({ url, headers: request.headers, body })
-        return HttpClientResponse.fromWeb(request, new Response(null, { status: answer() }))
+        const status = answer()
+        if (status === 'waits') return Effect.never
+        if (status === 'lost') return Effect.fail(new HttpClientError.HttpClientError({ reason: new HttpClientError.TransportError({ request }) }))
+        return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null, { status })))
       }),
     ),
   )
@@ -63,3 +69,9 @@ export const kept_log = () => {
   const said: Array<unknown> = []
   return { said, layer: Logger.layer([Logger.make(({ message }) => void said.push(...Arr.ensure(message)))]) }
 }
+
+/** Which events answer a machine's work, for `check`: a move on one that wants the very same work again is one nobody would answer. */
+export const answered_by =
+  (events: Readonly<Record<string, ReadonlyArray<string>>>) =>
+  (work: { readonly _tag: string }, event: { readonly _tag: string }): boolean =>
+    events[work._tag]?.includes(event._tag) === true

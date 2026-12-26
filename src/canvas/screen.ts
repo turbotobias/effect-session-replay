@@ -12,6 +12,8 @@
 import * as Predicate from 'effect/Predicate'
 
 import { CANVAS_CODECS, colours_in, type TCanvasCodec, type TCanvasFrame, type TCanvasKey } from '../domain/canvas'
+import { start } from '../host'
+import { Screen } from './screen.written'
 
 /** A frame, how it is read, and the one it is drawn over; none before one that stands by itself. */
 export type TFilm = { readonly before: TFilm | null; readonly n: number; readonly bytes: string; readonly key: TCanvasKey }
@@ -47,10 +49,12 @@ export type TScreen = {
 export type TScreenOptions = {
   /** A picture, ready: the canvas it is on is the screen's, and drawn over by the next. */
   readonly draw: (picture: OffscreenCanvas, key: TCanvasKey) => void
-  /** This browser cannot read it. */
-  // effect-allow(no-unknown): whatever the browser threw, carried to the log and never read
-  readonly failed: (cause: unknown) => void
+  /** This browser cannot read it: said once, and again only once it has read another. */
+  readonly failed: (cause: TCause) => void
 }
+/** What went wrong. */
+// effect-allow(no-unknown): whatever the browser threw, carried to the log and never read
+export type TCause = unknown
 
 /** What a film can be seen through, put back: its lower half is how much there is of the colours in its upper. */
 const seen_through = (pen: OffscreenCanvasRenderingContext2D, width: number, height: number): ImageData => {
@@ -68,13 +72,9 @@ const seen_through = (pen: OffscreenCanvasRenderingContext2D, width: number, hei
   return picture
 }
 
-/** Is a film read as another is, by one decoder? */
-const same_reading = (one: TCanvasKey, other: TCanvasKey): boolean =>
-  one.codec === other.codec &&
-  one.colours?.matrix === other.colours?.matrix &&
-  one.colours?.primaries === other.colours?.primaries &&
-  one.colours?.transfer === other.colours?.transfer &&
-  one.colours?.fullRange === other.colours?.fullRange
+/** How a film is read: two whose texts are the same are read by one decoder. */
+const read_by = ({ codec, colours }: TCanvasKey): string =>
+  [codec, colours?.matrix, colours?.primaries, colours?.transfer, colours?.fullRange].join(' ')
 
 /** A screen for one canvas's film. In a browser with no video decoder it says so once, and draws nothing. */
 export const screen = ({ draw, failed }: TScreenOptions): TScreen => {
@@ -83,16 +83,12 @@ export const screen = ({ draw, failed }: TScreenOptions): TScreen => {
   /** Where a film that can be seen through is read back. */
   let read: OffscreenCanvasRenderingContext2D | null = null
   let decoder: VideoDecoder | null = null
-  let key: TCanvasKey | null = null
-  /** The last frame given to the decoder, and its number there: the only one drawn when it comes out. */
+  /** What was asked for last, and the number its frame has in the decoder: the only one drawn when it comes out. */
   let last: TFilm | null = null
   let given = 0
+  /** Why it could not be read, for whom it is said to. */
+  let why: TCause
 
-  const close = () => {
-    if (decoder !== null && decoder.state !== 'closed') decoder.close()
-    decoder = null
-    last = null
-  }
   const drawn = (frame: VideoFrame, { key }: TFilm) => {
     const { displayWidth: width, displayHeight: whole } = frame
     const height = key.alpha === true ? whole / 2 : whole
@@ -113,55 +109,75 @@ export const screen = ({ draw, failed }: TScreenOptions): TScreen => {
     } else pen.drawImage(frame, 0, 0)
     draw(picture, key)
   }
-  const opened = (of: TCanvasKey): VideoDecoder => {
-    close()
-    const made = new VideoDecoder({
-      output: (frame) => {
-        try {
-          if (decoder === made && last !== null && frame.timestamp === given) drawn(frame, last)
-        } catch (cause) {
-          failed(cause)
-        } finally {
-          frame.close()
-        }
-      },
-      error: (cause) => {
-        if (decoder !== made) return
-        close()
-        failed(cause)
-      },
-    })
-    made.configure({ codec: of.codec, optimizeForLatency: true, ...(of.colours === undefined ? {} : { colorSpace: of.colours }) })
-    key = of
-    return made
+  const output = (frame: VideoFrame) => {
+    try {
+      if (last === null || frame.timestamp !== given) return
+      drawn(frame, last)
+      if (reading.state._tag === 'Retrying') reading.send({ _tag: 'Drew' })
+    } catch (cause) {
+      failed(cause)
+    } finally {
+      frame.close()
+    }
   }
+  /** A decoder for films read as this one is; the answer closes it. */
+  const opened = ({ codec, colours }: TCanvasKey, broke: (cause: TCause) => void): (() => void) => {
+    let made: VideoDecoder | null = null
+    try {
+      made = new VideoDecoder({ output, error: broke })
+      made.configure({ codec, optimizeForLatency: true, ...(colours === undefined ? {} : { colorSpace: colours }) })
+      decoder = made
+    } catch (cause) {
+      broke(cause)
+    }
+    return () => {
+      if (made !== null && made.state !== 'closed') made.close()
+      if (decoder === made) decoder = null
+    }
+  }
+  /** Is it read, and how (`./screen.machine.ts`)? */
+  const reading = start(Screen, {
+    start: { _tag: 'Shut' },
+    tell: () => failed(why),
+    work: {
+      decode: (_, answer) =>
+        last === null
+          ? undefined
+          : opened(last.key, (cause) => {
+              why = cause
+              answer({ _tag: 'Broke' })
+            }),
+    },
+  })
 
   return {
     show: (film) => {
       if (film === last) return
+      const { state } = reading
+      const by = read_by(film.key)
+      // What a decoder has read is read on from; for another, it is all read again.
+      const on = (state._tag === 'Reading' || state._tag === 'Retrying') && state.by === by
       const frames: Array<TFilm> = []
-      let at: TFilm | null = film
-      for (; at !== null && at !== last; at = at.before) frames.push(at)
+      for (let at: TFilm | null = film; at !== null && !(on && at === last); at = at.before) frames.push(at)
+      last = film
+      if (!on) reading.send({ _tag: 'Ask', by })
       try {
-        // Each of these follows what was read last, or begins with one that stands by itself: read on.
-        if (decoder === null || decoder.state === 'closed' || key === null || !same_reading(key, film.key)) {
-          if (at !== null) for (; at !== null; at = at.before) frames.push(at)
-          decoder = opened(film.key)
-        }
         for (const { n, bytes } of frames.reverse()) {
+          // None in this browser, which was said.
+          if (decoder === null) return
           given += 1
           const data = Uint8Array.from(atob(bytes), (letter) => letter.charCodeAt(0))
           decoder.decode(new EncodedVideoChunk({ type: n === 0 ? 'key' : 'delta', timestamp: given, data }))
         }
-        last = film
       } catch (cause) {
-        close()
-        // Asked for again, it is not tried again.
-        last = film
-        failed(cause)
+        why = cause
+        reading.send({ _tag: 'Broke' })
       }
     },
-    close,
+    close: () => {
+      last = null
+      reading.send({ _tag: 'Close' })
+    },
   }
 }
 

@@ -165,4 +165,61 @@ describe('where visits come from, in the viewer', () => {
       assert.include(refused.find('.sources .empty').textContent, 'Not signed in')
     }),
   )
+
+  it.effect('says nothing of what was counted, when the next could not be', () =>
+    Effect.gen(function* () {
+      const door = { open: true }
+      const { find, all, choose } = yield* shown({ fetch: routes({}, () => (door.open ? Response.json(answer([])) : new Response('no', { status: 500 }))).fetch })
+      assert.include(find('.sources .notes').textContent, 'Counted from all 5 visits')
+      door.open = false
+      yield* choose('Time', '7')
+      assert.strictEqual(find('.sources .table').textContent, 'The replays could not be read.')
+      assert.strictEqual(find('.sources .notes').textContent, '')
+      assert.lengthOf(all('.sources table'), 0)
+      door.open = true
+      yield* choose('Time', '30')
+      assert.include(find('.sources .notes').textContent, 'Counted from all 5 visits')
+    }),
+  )
+
+  it.effect('lists the visits a line was counted of, though another time is being counted', () =>
+    Effect.gen(function* () {
+      const slow = Promise.withResolvers<Response>()
+      const { asked, fetch } = routes()
+      const { find, press, choose } = yield* shown({ fetch: (input, init) => (input.includes('/sources?days=7') ? slow.promise : fetch(input, init)) })
+      yield* choose('Time', '7')
+      assert.strictEqual(find('.sources').getAttribute('aria-busy'), 'true')
+      yield* press('tr[data-from="search:Google"] th button')
+      assert.strictEqual(asked.at(-1), '?days=30&from=search:Google')
+      slow.resolve(Response.json(answer([])))
+      yield* settle
+      assert.strictEqual(find('.sources').getAttribute('aria-busy'), 'false')
+      yield* press('tr[data-from="search:Google"] th button')
+      assert.strictEqual(asked.at(-1), '?days=7&from=search:Google')
+    }),
+  )
+
+  it.effect('offers More again, when a page with none of a line’s visits came and the one after it did not', () =>
+    Effect.gen(function* () {
+      const door = { open: false }
+      const { fetch } = routes({
+        '?days=30&from=search:Google': { replays: [replay(2)], cursor: 'a' },
+        '?days=30&from=search:Google&cursor=a': { replays: [], cursor: 'b' },
+        '?days=30&from=search:Google&cursor=b': { replays: [replay(3)], cursor: null },
+      })
+      const alerts: Array<string> = []
+      window.alert = (said?: unknown) => void alerts.push(String(said))
+      const { all, press } = yield* shown({
+        fetch: (input, init) => (input.endsWith('cursor=b') && !door.open ? Promise.resolve(new Response('no', { status: 503 })) : fetch(input, init)),
+      })
+      yield* press('tr[data-from="search:Google"] th button')
+      yield* press('.more')
+      assert.deepStrictEqual(alerts, ['The replays could not be read.'])
+      assert.deepStrictEqual(words(all('.more')), ['More'])
+      door.open = true
+      yield* press('.more')
+      assert.deepStrictEqual(Arr.map(all('.row'), (row) => row.dataset['name']), Arr.map([2, 3], name_of))
+      assert.lengthOf(all('.more'), 0)
+    }),
+  )
 })

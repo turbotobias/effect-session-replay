@@ -9,6 +9,7 @@ import { not_recorded, tab_now } from '../gate'
 import type { RecordOptions } from '../record-dom/shapes'
 import { hear_touch } from '../record-dom/touch'
 import { DEFAULT_ENDPOINT, DOM_MASK, OWN_VISIT, rules_of } from '../seams/defaults'
+import { late } from './late'
 
 /** What `record` can be told; every part has a default (`RecordOptions`, `../record-dom/shapes.ts`). */
 export type TRecordOptions = typeof RecordOptions.Type
@@ -30,16 +31,18 @@ const warn = <A>(what: string, why: A) => console.warn(`replay: ${what}`, why)
  * the gate turns away fetches nothing more; on a server (no `document`) it does nothing.
  */
 export const record = (options: TRecordOptions = {}): (() => void) => {
-  let stop = () => {}
-  let stopped = false
   // A server's global has no `document`, whatever its types say.
-  if (globalThis.document === undefined || not_recorded(tab_now(), rules_of(options)) !== null) return stop
+  if (globalThis.document === undefined || not_recorded(tab_now(), rules_of(options)) !== null) return () => {}
   // Somebody may tap and leave before the recorder has come: that they did is heard from now.
   const early = hear_touch()
-  void import('../record-dom/engine')
-    .then(({ DOM_VISIT_KEY, cut_path, record_dom }) => {
-      if (stopped) return
-      const page = record_dom({
+  const page = late<typeof import('../record-dom/engine')>(
+    (come) =>
+      void import('../record-dom/engine')
+        .then(come)
+        .catch((cause) => warn('this page is not recorded', cause))
+        .finally(early.stop),
+    ({ DOM_VISIT_KEY, cut_path, record_dom }) =>
+      record_dom({
         ...rules_of(options),
         base: options.endpoint ?? DEFAULT_ENDPOINT,
         here: () => location.pathname,
@@ -59,13 +62,8 @@ export const record = (options: TRecordOptions = {}): (() => void) => {
         sending: (send) => void send().then((sent) => sent.failed && warn('a chunk was not sent', sent)),
         not_captured: (why) => warn('this page is not recorded', why),
         missed: (cause) => warn('a change was not recorded', cause),
-      })
-      stop = page.stop
-    })
-    .catch((cause) => warn('this page is not recorded', cause))
-    .finally(early.stop)
-  return () => {
-    stopped = true
-    stop()
-  }
+      }).stop,
+  )
+  page.ask()
+  return page.stop
 }

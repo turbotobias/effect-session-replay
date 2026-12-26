@@ -119,7 +119,7 @@ A product implements the core by providing Layers; the compiler names whatever i
 | `ReplayTransport` | **Where the tab sends:** the ingest's base path, which the product mounts the `ingest` group under, and the `HttpClient` | `Context.Service`, plus `HttpClient` | `/api` (so `/api/replay/:id/:seq`) |
 | `ReplayPages` | **How the product names its screens:** where the tab is (`here`), which screens are never recorded (`private`), and what the console calls a screen (`label`) | `Context.Service` | The path; `/admin`, `/orders`, `/settings`, the shop … |
 | `ReplayWords` | **The player's words**, in each language the console speaks: a missing key is a type error | `Context.Reference`, English by default | English |
-| `ReplayEvents` | **A visit begun:** told once, after its first chunk is kept | `Context.Reference`, default does nothing | Yes's `session_replay` event, unless from Google's network (D419) |
+| `ReplayEvents` | **A visit begun:** told once, as the first of its chunks is kept, whatever its number | `Context.Reference`, default does nothing | Yes's `session_replay` event, unless from Google's network (D419) |
 | `ReplayOurs` | **Whose visit it is** (v0.15.0): a person's, the owner's, an agent's, a test's or a robot's, and what said so; kept with the visit, which is left out of every count of people | `Context.Reference`, default by what the browser says of itself; `ours_layer` reads the owner's signed marks | `ours_layer`, its admin session |
 | `ReplayShare` | **Which visit the DOM recorder records** (v0.2.0): its own, the product's by its id (a reader who ticked "share my visit"), or none; and when the product changes its mind | `Context.Reference`, default its own | — (Keawloon: the chat's box) |
 | `ReplayMask` | **What a DOM recording never shows:** the reader's own details (`personal`), the parts left out (`blocked`), the keys cut from each chunk's JSON (`cut`) | `Context.Reference`, default `[data-replay-mask]`, `[data-replay-block]`, nothing cut | — |
@@ -611,8 +611,37 @@ running on WebAssembly and it uses a canvas for display and it's just blank … 
 - **It gives way.** Past 2 % of the page's thread, or an encoder that is behind, frames are let go by. A still canvas costs
   nothing, but one a worker draws on, which nothing can hear: that is looked at once a second.
 
+**What a private page put there is kept back while it stands** (v0.16.0, `record-dom/apart.ts`). A router says the next address
+before the page of the one before is gone, and some of that page stays for good: a name in the header, a part the next page is
+drawn in. So the address alone does not say what may be sent. What came while it was private is marked; marked, a part goes as its
+size, a text as stars, and what the next page puts or changes there is its own. Waiting until all of it is gone would end the
+recording of everybody who signs in on a private page.
+
 **Somebody who taps before the recorder has loaded is a person** (`record-dom/touch.ts`). `record()` hears a first touch from
 the page's first moment, and keeps only that there was one.
+
+## What is a state machine
+
+Values that decide what each other may be are one machine, said with [Interlock](https://github.com/turbotobias/interlock) (v0.16.0; how, and what
+stays plain: docs/effect-rules.md). Each has a test that goes through every state it can reach.
+
+| Machine | What it decides |
+| --- | --- |
+| `browser/late` | A recorder's second part: asked for, run once, stopped once, also while it is on its way |
+| `record/sends` | A log's chunks: one on its way at a time, tried again, given up, the owner's forgotten |
+| `record-dom/watched` | Which visit a page records: held until a person is seen, private, called over, closed |
+| `record-dom/pack` | Who gzips a big chunk: a worker while it answers, or the page |
+| `record-dom/parts` | A big page's picture in parts, and of which moment each is |
+| `record-dom/styles` | When the styles a script adopted are read again |
+| `record-dom/rest`, `record-dom/throttle` | What is said once, a while after; what is said at most so often |
+| `record-marks/marking` | A page's marks, from the first to the last |
+| `story/reaction` | Did the page answer a tap? |
+| `canvas/sight`, `canvas/film` | How drawing on a canvas comes to be seen; its frames, and how long its encoder is kept |
+| `canvas/screen` | A canvas's film read back: its decoder, and a second try |
+| `player-dom/line`, `player-dom/film` | The player: still, playing, live, stuck, gone; a film's picture made |
+| `viewer/stage`, `viewer/list`, `viewer/forget` | The visit on the stage, the list and its next page, a visit forgotten |
+| `viewer/board`, `viewer/heat` | Numbers counted, a page's map: only ever of what is chosen |
+| `swift/Machines`: `visit`, `vigil`, `press` | An iPhone app's visit and its chunks; when to look next; a finger |
 
 ## Rules for anyone changing the core
 
@@ -625,6 +654,7 @@ the page's first moment, and keeps only that there was one.
   tag.
 - **Never write an Effect API from memory:** `node_modules/effect/AGENTS.md`, `ai-docs/src/`, `dist/*.d.ts`;
   `@effect/ui`'s own `AGENTS.md`.
+- **Two values that limit each other are a machine**, and a fault found in one is a law its test gets.
 - **Every change:**
   - passes the core's tests, and every product's own tests on it (`release.mjs`);
   - keeps the log and the wire additive;

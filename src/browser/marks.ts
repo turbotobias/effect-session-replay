@@ -12,6 +12,7 @@
 import { not_recorded, tab_now } from '../gate'
 import type { RecordMarksOptions } from '../record-marks/shapes'
 import { rules_of } from '../seams/defaults'
+import { late } from './late'
 
 /** What `record_marks` can be told; every part has a default (`RecordMarksOptions`, `../record-marks/shapes.ts`). */
 export type TRecordMarksOptions = typeof RecordMarksOptions.Type
@@ -22,17 +23,15 @@ export type TRecordMarksOptions = typeof RecordMarksOptions.Type
  * nothing.
  */
 export const record_marks = (options: TRecordMarksOptions = {}): (() => void) => {
-  let stop = () => {}
-  let stopped = false
   // A server's global has no `document`, whatever its types say.
-  if (globalThis.document === undefined || not_recorded(tab_now(), rules_of(options)) !== null) return stop
-  void import('./marks-page')
-    .then(({ mark_this_page }) => {
-      if (!stopped) stop = mark_this_page(options)
-    })
-    .catch((cause) => console.warn('replay: this page is not recorded', cause))
-  return () => {
-    stopped = true
-    stop()
-  }
+  if (globalThis.document === undefined || not_recorded(tab_now(), rules_of(options)) !== null) return () => {}
+  const page = late<typeof import('./marks-page')>(
+    (come) =>
+      void import('./marks-page')
+        .then(come)
+        .catch((cause) => console.warn('replay: this page is not recorded', cause)),
+    ({ mark_this_page }) => mark_this_page(options),
+  )
+  page.ask()
+  return page.stop
 }

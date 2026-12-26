@@ -1,0 +1,187 @@
+// @effect-diagnostics globalTimers:off preferEffectNumber:off preferEffectRecord:off preferEffectArray:off here there is no Effect
+/**
+ * Runs a machine written with `imports: false` where there is no Effect: a page, a plugin, a script.
+ * It keeps the state, one timer, the commands in the order they were told, and work for as long as
+ * its state asks for it. It imports nothing: a project may keep a copy.
+ */
+export interface Tagged {
+  readonly _tag: string
+}
+
+export interface Told<in C, in R> {
+  readonly tell: (command: C) => void
+  readonly refuse: (refusal: R) => void
+}
+
+export interface Written<S, E, C, R, W> {
+  readonly step: (state: S, event: E, now: number, sink: Told<C, R>) => S
+  readonly wake?: (state: S, now: number, sink: Told<C, R>) => S
+  readonly soon?: (state: S) => number
+  readonly work?: (state: S) => ReadonlyArray<W>
+}
+
+type Stop = () => void
+
+interface Clock {
+  /** The time deadlines are in: `Date.now`, unless said. */
+  readonly now?: () => number
+  /** Calls `then` once, after `ms`. One that cannot be stopped is not heard when it is late. */
+  readonly later?: (ms: number, then: () => void) => Stop | void
+}
+
+/** Told `never` by a machine that has none, or nothing at all by one whose file does not name them. */
+type None<T> = [T] extends [never] ? true : unknown extends T ? true : false
+
+type Telling<C> = None<C> extends true ? unknown : { readonly tell: (command: C) => void }
+
+type Working<W, E> =
+  None<W> extends true
+    ? unknown
+    : {
+        readonly work: {
+          readonly [K in W extends Tagged ? W['_tag'] : never]: (
+            input: Extract<W, { readonly _tag: K }>,
+            /** Says what came of it. Nothing is heard of work that was stopped. */
+            answer: (event: E) => void,
+          ) => Stop | void
+        }
+      }
+
+export type Host<S, E, C, W> = Clock & { readonly start: S } & Telling<C> & Working<W, E>
+
+export interface Hosted<S, E, R> {
+  readonly state: S
+  /** The state is the next one before any command is run. Answers with the refusal, or `null`. */
+  readonly send: (event: E) => R | null
+}
+
+interface AnyHost extends Clock {
+  readonly start: unknown
+  readonly tell?: (command: unknown) => void
+  readonly work?: Readonly<
+    Record<string, (input: Tagged, answer: (event: unknown) => void) => Stop | void>
+  >
+}
+
+interface Running {
+  readonly work: Tagged
+  stop: Stop | void
+}
+
+/** The longest a browser's timer takes. */
+const FARTHEST = 2 ** 31 - 1
+
+const timer = (ms: number, then: () => void): Stop => {
+  const id = setTimeout(then, ms)
+  return () => clearTimeout(id)
+}
+
+const same = (left: Tagged, right: Tagged): boolean => {
+  const a = Object.entries(left)
+  const b = new Map(Object.entries(right))
+  return a.length === b.size && a.every(([key, value]) => b.get(key) === value)
+}
+
+export function start<S, E, C, R, W>(
+  machine: Written<S, E, C, R, W>,
+  host: Host<NoInfer<S>, NoInfer<E>, NoInfer<C>, W>,
+): Hosted<S, E, R>
+export function start(
+  machine: Written<unknown, unknown, unknown, unknown, Tagged>,
+  { start: from, tell, work = {}, now = Date.now, later = timer }: AnyHost,
+): Hosted<unknown, unknown, unknown> {
+  const told: Array<unknown> = []
+  let state: unknown
+  let refused: unknown = null
+  let telling = false
+  let running: ReadonlyArray<Running> = []
+  let rings = Number.POSITIVE_INFINITY
+  let unset: Stop | void
+  let latest = Number.NEGATIVE_INFINITY
+
+  /** Never earlier than it was: a clock that is set back holds no deadline up. */
+  const clock = () => (latest = Math.max(latest, now()))
+
+  const sink: Told<unknown, unknown> = {
+    tell: (command) => void told.push(command),
+    refuse: (refusal) => {
+      refused = refusal
+    },
+  }
+
+  const arm = () => {
+    const at = machine.soon?.(state) ?? Number.POSITIVE_INFINITY
+    // One that rings too early asks again; moving it at every event would cost more.
+    if (at >= rings && at !== Number.POSITIVE_INFINITY) return
+    unset?.()
+    unset = undefined
+    rings = at
+    if (at === Number.POSITIVE_INFINITY) return
+    const wait = Math.max(0, at - clock())
+    unset = later(Math.min(wait, FARTHEST), () => ring(at, wait <= FARTHEST))
+  }
+
+  /** `whole`: all of the wait is over, whatever the clock says. */
+  const ring = (set: number, whole: boolean) => {
+    if (set !== rings) return
+    if (whole) latest = Math.max(latest, set)
+    rings = Number.POSITIVE_INFINITY
+    unset = undefined
+    const next = machine.wake?.(state, clock(), sink) ?? state
+    if (next === state) arm()
+    go(next)
+  }
+
+  const begin = (wanted: Tagged) => {
+    const one: Running = { work: wanted, stop: undefined }
+    running = [...running, one]
+    one.stop = work[wanted._tag]?.(wanted, (event) => {
+      if (running.includes(one)) send(event)
+    })
+    if (!running.includes(one)) one.stop?.()
+  }
+
+  const settle = (next: unknown) => {
+    const wanted = machine.work?.(next) ?? []
+    const left = running.filter((one) => !wanted.some((work) => same(work, one.work)))
+    running = running.filter((one) => !left.includes(one))
+    for (const one of left) one.stop?.()
+    for (const work of wanted) {
+      if (state !== next) return
+      if (!running.some((one) => same(work, one.work))) begin(work)
+    }
+  }
+
+  const go = (next: unknown) => {
+    if (next !== state) {
+      state = next
+      arm()
+      if (machine.work !== undefined) settle(next)
+    }
+    if (telling) return
+    telling = true
+    try {
+      while (told.length > 0) tell?.(told.shift())
+    } finally {
+      telling = false
+    }
+  }
+
+  const send = (event: unknown) => {
+    // What was due by now first, and all it tells, in the state it left: the event only came late to it.
+    go(machine.wake?.(state, clock(), sink) ?? state)
+    refused = null
+    const next = machine.step(state, event, clock(), sink)
+    const refusal = refused
+    go(next)
+    return refusal
+  }
+
+  go(machine.wake?.(from, clock(), sink) ?? from)
+  return {
+    get state() {
+      return state
+    },
+    send,
+  }
+}

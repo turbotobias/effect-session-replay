@@ -21,6 +21,9 @@
  * `HttpClient` and no Schema (`./ask.ts`).
  *
  * @see ./ask.ts — what it asks the routes
+ * What limits what is said by machines, each written out beside its `*.machine.ts` and run by `../host.ts`: the list, the
+ * visit on the stage, one being forgotten, a board of numbers and the heatmap.
+ *
  * @see ./stage.ts — the visit open: its player, its controls, its following
  * @see ./heat.ts, ../sources/draw.ts, ../funnel/draw.ts — what fills the stage's place: the heatmaps, the sources, the funnel
  * @see ./parts.ts — what it draws
@@ -29,8 +32,8 @@ import * as Arr from 'effect/Array'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
+import { identity, pipe } from 'effect/Function'
 import * as Option from 'effect/Option'
-import * as Predicate from 'effect/Predicate'
 import * as Record from 'effect/Record'
 import * as Ref from 'effect/Ref'
 import * as Result from 'effect/Result'
@@ -39,13 +42,16 @@ import * as Str from 'effect/String'
 
 import type { TReplay, TReplayList } from '../domain/shape'
 import { FUNNEL_STYLE, funnel_board } from '../funnel/draw'
+import { start as run_machine } from '../host'
 import { SOURCES_STYLE, sources_board } from '../sources/draw'
 import { had_problem } from '../story'
-import { asking, denied, type ErrorReplayViewer, type TAskOptions } from './ask'
+import { asking, denied, UNREAD, type ErrorReplayViewer, type TAskOptions } from './ask'
 import { busy_while, edge, heard_on, place } from './edge'
+import { Forget, type Event as TForget } from './forget.written'
 import { heating } from './heat'
+import { List, type Event as TListed } from './list.written'
 import { blank, el, row_of } from './parts'
-import { FOLLOW_MS, staging } from './stage'
+import { staging } from './stage'
 import { NARROW, STYLE } from './style'
 
 export { ErrorReplayViewer, type TAskProblem } from './ask'
@@ -92,8 +98,11 @@ export type TViewer = {
   readonly destroy: () => void
 }
 
-const WAITING = 'Waiting for a visit…'
 const NONE = 'No visits yet. Open a recorded page and click around.'
+/** Forgetting a visit got no answer to go by. */
+const UNSURE = 'No answer came: the list shows whether this visit is still there.'
+/** From this status on it is the server that failed, however far it had come. */
+const FAILED = 500
 
 /** What can fill the stage's place, each by its button beside the list. */
 const VIEWS = { sources: 'Sources', funnel: 'Funnel', heatmap: 'Heatmap' } as const
@@ -117,7 +126,7 @@ const pending =
 const working = Effect.fnUntraced(function* (root: HTMLElement, options: TViewerOptions, scope: Scope.Closeable) {
   const links = options.link !== false
   const ask = asking(options)
-  const { run, start, settled, listening } = yield* edge
+  const { run, start, settled, listening, timing } = yield* edge
 
   const problems_only = el('input', { type: 'checkbox', 'aria-label': 'Only visits with a problem' })
   const again = el('button', { class: 'small', type: 'button' }, 'Refresh')
@@ -130,7 +139,11 @@ const working = Effect.fnUntraced(function* (root: HTMLElement, options: TViewer
   /** Which visits the list has, when not all of them. */
   const which = el('div', { class: 'which', role: 'status', hidden: '' })
   const forget = el('button', { class: 'small', type: 'button', title: 'Delete this visit for good' }, 'Forget')
-  const stage = yield* staging(ask, listening, forget)
+  const stage = yield* staging(ask, { listening, timing }, forget, {
+    relist: Effect.suspend(() => refresh),
+    opened: (name) => opened(name),
+    changed: () => settle_rows(),
+  })
   const shadow = root.shadowRoot ?? root.attachShadow({ mode: 'open' })
   /** The visits the list has: the steps they said are those a funnel starts with. */
   const seen = yield* Ref.make<ReadonlyArray<TReplay>>([])
@@ -154,27 +167,21 @@ const working = Effect.fnUntraced(function* (root: HTMLElement, options: TViewer
   shadow.replaceChildren(el('style', {}, STYLE + SOURCES_STYLE + FUNNEL_STYLE), app)
   yield* Effect.addFinalizer(() => Effect.sync(() => shadow.replaceChildren()))
 
-  /** The visit open, by its name. */
-  const opened = yield* Ref.make(Option.none<string>())
-  /** Where the list is asked for: again, and the ask before is called off. */
-  const listing = yield* place
-
-  /** The rows as they stand: the visit open said so, and only those holding what was typed shown. */
-  const settle_rows = Effect.gen(function* () {
-    const name = yield* Ref.get(opened)
+  /** The rows as they stand: the visit open said so, and busy while it is read, and only those holding what was typed shown. */
+  const settle_rows = () => {
+    const open = stage.open()
     const words = Str.toLowerCase(Str.trim(find.value))
     list.querySelectorAll<HTMLElement>('[data-name]').forEach((row) => {
       row.hidden = !(row.dataset['find'] ?? '').includes(words)
-      if (Option.contains(name, row.dataset['name'])) row.setAttribute('aria-current', 'true')
+      const own = Option.filter(open, ({ name }) => name === row.dataset['name'])
+      if (Option.isSome(own)) row.setAttribute('aria-current', 'true')
       else row.removeAttribute('aria-current')
+      row.setAttribute('aria-busy', String(Option.exists(own, ({ loading }) => loading)))
     })
-  })
+  }
 
   /** The visits the list has, when a view named them; all of them otherwise. */
   const narrowed = yield* Ref.make(Option.none<TSome>())
-  /** How the list goes on past the visits it has. */
-  const further = yield* Ref.make<Effect.Effect<void>>(Effect.void)
-
   /** The visits, newest first: those with a problem, when only those are wanted, and those `query` names. */
   const every = (cursor: Option.Option<string>, query: Readonly<Record<string, string>> = {}) =>
     ask.list({ ...(problems_only.checked ? { story: 'problem' } : {}), ...query, ...Record.getSomes({ cursor }) })
@@ -186,45 +193,84 @@ const working = Effect.fnUntraced(function* (root: HTMLElement, options: TViewer
    * The list asked for, from `cursor` on, and drawn after those it has. A view's visits are looked for among all of
    * its time's, so a page that found none asks for the next.
    */
-  const more_rows: (some: Option.Option<TSome>, cursor: Option.Option<string>, had: number) => Effect.Effect<void, ErrorReplayViewer> = Effect.fnUntraced(
+  const more_rows: (some: Option.Option<TSome>, cursor: Option.Option<string>, had: number) => Effect.Effect<TListed, ErrorReplayViewer> = Effect.fnUntraced(
     function* (some, cursor, had) {
       const listed = yield* Option.match(some, { onNone: () => every(cursor), onSome: ({ asked }) => asked(cursor) })
       const has = had + listed.replays.length
       const now = yield* Clock.currentTimeMillis
       if (had === 0) list.replaceChildren()
-      if (Option.isNone(some) && Option.isNone(cursor)) yield* Ref.set(seen, listed.replays)
+      if (Option.isNone(some) && Option.isNone(cursor)) {
+        yield* Ref.set(seen, listed.replays)
+        // A funnel opened before had no steps to start with.
+        if (app.dataset['view'] === 'funnel') funnel.named()
+      }
+      const next = Option.fromNullOr(listed.cursor)
+      count.textContent = `${has}${Option.isSome(next) ? '+' : ''}`
+      // More stays until there is something to put in its place: the page after this one may not come.
+      if (listed.replays.length === 0 && Option.isSome(some) && Option.isSome(next)) return yield* more_rows(some, next, has)
       list.querySelector('.more')?.remove()
       Arr.forEach(listed.replays, (replay) => list.appendChild(row_of(replay, now)))
-      yield* settle_rows
-      const next = Option.map(Option.fromNullOr(listed.cursor), (at) => more_rows(some, Option.some(at), has))
-      count.textContent = `${has}${Option.isSome(next) ? '+' : ''}`
-      if (Option.isNone(next)) return has === 0 ? blank(list, Option.isSome(some) ? 'No such visits.' : NONE) : undefined
-      if (listed.replays.length === 0 && Option.isSome(some)) return yield* next.value
-      yield* Ref.set(further, Effect.catch(next.value, (error) => Effect.sync(() => window.alert(denied(error)))))
+      settle_rows()
+      if (Option.isNone(next)) {
+        if (has === 0) blank(list, Option.isSome(some) ? 'No such visits.' : NONE)
+        return { _tag: 'All' }
+      }
       list.appendChild(el('button', { class: 'more', type: 'button' }, 'More'))
+      return { _tag: 'Some', had: has, cursor: next.value }
     },
   )
 
-  /** The list asked for again, and drawn. */
-  const relist = Effect.fn('replay.viewer.refresh')(function* () {
+  /** No list, and why. */
+  const unlisted = (why: string): TListed => {
+    count.textContent = ''
+    blank(list, why)
+    return { _tag: 'Broke' }
+  }
+  /** No more of it, and why: what is listed stays. */
+  const no_more = (why: string): TListed => {
+    window.alert(why)
+    return { _tag: 'Broke' }
+  }
+  /** The list asked for from its start, and drawn. */
+  const listed = Effect.fn('replay.viewer.refresh')(function* () {
     const some = yield* Ref.get(narrowed)
-    yield* more_rows(some, Option.none(), 0).pipe(
+    return yield* more_rows(some, Option.none(), 0).pipe(
       pending(again, 'Loading…', 'Refresh'),
-      Effect.catch((error) => Effect.sync(() => blank(list, denied(error)))),
+      Effect.catch((error) => Effect.sync(() => pipe(error, denied, unlisted))),
     )
   })
-  const refresh = listing(relist())
+  /** What comes after the rows it has, which stay when that cannot be read. */
+  const listed_on = Effect.fnUntraced(function* (had: number, cursor: string) {
+    const some = yield* Ref.get(narrowed)
+    const button = Option.fromNullishOr(list.querySelector<HTMLElement>('.more'))
+    return yield* more_rows(some, Option.some(cursor), had).pipe(
+      Option.match(button, { onNone: () => identity, onSome: (more) => pending(more, 'Loading…', 'More') }),
+      Effect.catch((error) => Effect.sync(() => pipe(error, denied, no_more))),
+    )
+  })
+  const listing = yield* place
+  const visits = run_machine(List, {
+    start: { _tag: 'Unasked' },
+    work: {
+      list: (_, answer) => listing.begin(listed(), answer, () => unlisted(UNREAD)),
+      more: ({ had, cursor }, answer) => listing.begin(listed_on(had, cursor), answer, () => no_more(UNREAD)),
+    },
+  })
+  /** The list asked for again, until it is drawn or asked for once more. */
+  const refresh = Effect.suspend(() => {
+    visits.send({ _tag: 'Ask' })
+    return listing.answered
+  })
 
+  /** The view in the stage's place, or the stage back. */
+  const put = (view: Option.Option<TView>) => {
+    Arr.forEach(buttons, (button) => button.setAttribute('aria-pressed', String(Option.contains(view, button.dataset['view']))))
+    Option.match(view, { onNone: () => app.removeAttribute('data-view'), onSome: (one) => app.setAttribute('data-view', one) })
+  }
   /** A view in the stage's place, counted afresh each time it is shown; or the stage back. */
   const show_view = (view: Option.Option<TView>): Effect.Effect<void> => {
-    Arr.forEach(buttons, (button) => button.setAttribute('aria-pressed', String(Option.contains(view, button.dataset['view']))))
-    return Option.match(view, {
-      onNone: () => Effect.sync(() => app.removeAttribute('data-view')),
-      onSome: (one) => {
-        app.setAttribute('data-view', one)
-        return counted[one]
-      },
-    })
+    put(view)
+    return Option.match(view, { onNone: () => Effect.void, onSome: (one) => counted[one] })
   }
   /** No line of a view said to be the one listed, but in the view `kept`. */
   const unmarked = (kept: Option.Option<TView>) => {
@@ -239,7 +285,7 @@ const working = Effect.fnUntraced(function* (root: HTMLElement, options: TViewer
       which.replaceChildren(el('span', {}, some.said), el('button', { class: 'small', type: 'button' }, 'All visits'))
       which.hidden = false
       // Beside the list where there is room; in its place where there is not.
-      if (window.matchMedia(NARROW).matches) yield* show_view(Option.none())
+      if (window.matchMedia(NARROW).matches) put(Option.none())
       yield* refresh
     })
   const show_all = Effect.gen(function* () {
@@ -249,55 +295,46 @@ const working = Effect.fnUntraced(function* (root: HTMLElement, options: TViewer
     yield* refresh
   })
 
-  /** A visit drawn on the stage, in the stage's Scope: its row said open, and its name kept in the address. */
-  const drawn = Effect.fnUntraced(function* (name: string, follows: boolean) {
-    yield* show_view(Option.none())
-    yield* Ref.set(opened, Option.some(name))
-    yield* settle_rows
+  /** A visit on its way to the stage: no view in its place, its row said open, and its name kept in the address. */
+  const opened = (name: string) => {
+    put(Option.none())
+    settle_rows()
     if (links && (location.hash === '' || Option.isSome(linked()))) history.replaceState(history.state, '', `#replay=${encodeURIComponent(name)}`)
-    const row = Option.fromNullishOr(list.querySelector('[aria-current]'))
-    const draw = stage.draw(name, follows)
-    yield* Option.match(row, { onNone: () => draw, onSome: (one) => busy_while(one)(draw) })
-  })
+  }
 
   const open = Effect.fn('replay.viewer.open')(function* (name: string) {
     yield* Effect.annotateCurrentSpan({ name })
-    yield* stage.show(drawn(name, false))
+    yield* stage.show({ _tag: 'Open', name })
+  })
+  /** The visit named followed, or the newest, once there is one. */
+  const follow = Effect.fn('replay.viewer.follow')(function* (name: Option.Option<string>) {
+    yield* stage.show(Option.match(name, { onNone: () => ({ _tag: 'FollowNewest' }), onSome: (one) => ({ _tag: 'Follow', name: one }) }))
   })
 
-  /** The newest visit, once there is one: asked for every {@link FOLLOW_MS} until then, the stage saying why there is none (not `Effect.retry`, 0.3 kB gzipped more: scripts/cost.mjs). */
-  const newest: Effect.Effect<string> = Effect.gen(function* () {
-    const listed = yield* Effect.result(ask.list({}))
-    const first = Result.isSuccess(listed) ? listed.success.replays[0] : undefined
-    if (Predicate.isNotUndefined(first)) return first.name
-    stage.say(Result.isFailure(listed) ? denied(listed.failure) : WAITING)
-    yield* Effect.sleep(FOLLOW_MS)
-    return yield* newest
+  /** A visit forgotten for good: done, refused for certain, or not known, when no answer came or a server failed at it. */
+  const forgot = Effect.fn('replay.viewer.forget')(function* (name: string): Effect.fn.Return<TForget> {
+    const gone = yield* ask.forget(name).pipe(pending(forget, 'Forgetting…', 'Forget'), Effect.result)
+    if (Result.isSuccess(gone)) return { _tag: 'Done' }
+    const { reason, status } = gone.failure
+    return { _tag: reason === 'refused' && status < FAILED ? 'Refused' : 'Unknown' }
   })
-
-  const followed = Effect.fn('replay.viewer.follow')(function* (name: Option.Option<string>) {
-    stage.say(WAITING)
-    const which = yield* Option.match(name, { onNone: () => newest, onSome: Effect.succeed })
-    yield* refresh
-    yield* drawn(which, true)
+  const forgetting = yield* place
+  const forgets = run_machine(Forget, {
+    start: { _tag: 'Idle' },
+    tell: (command) => {
+      if (command._tag === 'Refused') return window.alert('This visit could not be forgotten.')
+      if (command._tag === 'Gone') stage.gone(command.name)
+      else window.alert(UNSURE)
+      visits.send({ _tag: 'Ask' })
+    },
+    work: { forget: ({ name }, answer) => forgetting.begin(forgot(name), answer, (): TForget => ({ _tag: 'Unknown' })) },
   })
-  // On the stage from the start, so opening a visit meanwhile ends the wait for one.
-  const follow = (name: Option.Option<string>) => stage.show(followed(name))
-
-  /** The open visit forgotten for good, once asked: the list drawn again without it. */
-  const forget_opened = Effect.fn('replay.viewer.forget')(function* () {
-    const name = yield* Ref.get(opened)
-    if (Option.isNone(name) || !window.confirm('Delete this visit for good?')) return
-    const gone = yield* ask.forget(name.value).pipe(pending(forget, 'Forgetting…', 'Forget'), Effect.result)
-    if (Result.isFailure(gone)) return window.alert('This visit could not be forgotten.')
-    // Another may have been opened meanwhile: it stays.
-    const now = yield* Ref.get(opened)
-    if (Option.contains(now, name.value)) {
-      yield* stage.show(Effect.sync(() => stage.say('Forgotten.')))
-      yield* Ref.set(opened, Option.none())
-    }
-    yield* refresh
-  })
+  /** The visit open forgotten, once asked; another is not, while one is being forgotten. */
+  const forget_open = () => {
+    const on_stage = stage.open()
+    if (forgets.state._tag === 'Asking' || Option.isNone(on_stage) || !window.confirm('Delete this visit for good?')) return
+    forgets.send({ _tag: 'Ask', name: on_stage.value.name })
+  }
 
   yield* listening(list, 'click', (event) =>
     heard_on(event, '[data-name]').pipe(
@@ -306,9 +343,8 @@ const working = Effect.fnUntraced(function* (root: HTMLElement, options: TViewer
     ),
   )
   yield* listening(list, 'click', (event) =>
-    Option.match(heard_on(event, '.more'), {
-      onNone: () => Effect.void,
-      onSome: (more) => further.pipe(Ref.get, Effect.flatMap(pending(more, 'Loading…', 'More'))),
+    Effect.sync(() => {
+      if (Option.isSome(heard_on(event, '.more'))) visits.send({ _tag: 'More' })
     }),
   )
   yield* listening(views, 'click', (event) =>
@@ -320,8 +356,8 @@ const working = Effect.fnUntraced(function* (root: HTMLElement, options: TViewer
   yield* listening(which, 'click', (event) => (Option.isSome(heard_on(event, 'button')) ? show_all : Effect.void))
   yield* listening(problems_only, 'change', () => refresh)
   yield* listening(again, 'click', () => refresh)
-  yield* listening(find, 'input', () => settle_rows)
-  yield* listening(forget, 'click', () => forget_opened())
+  yield* listening(find, 'input', () => Effect.sync(settle_rows))
+  yield* listening(forget, 'click', () => Effect.sync(forget_open))
 
   start(refresh)
   if (links) Option.map(linked(), (name) => start(open(name)))

@@ -31,11 +31,11 @@ import {
   unzipped,
   type TDomEvent,
 } from '../src/player-dom'
-import { start_dom_recording, visit_for, visit_kept, type TDomOptions, type TDomVisit } from '../src/record-dom'
+import { DOM_VISIT_KEY, start_dom_recording, visit_for, visit_kept, type TDomOptions, type TDomVisit } from '../src/record-dom'
 import { capture_dom } from '../src/record-dom/capture'
 import { gzipped } from '../src/record-dom/tab'
-import { ReplayMask, ReplayShare, ReplayTags, type TShareNow } from '../src/seams'
-import { SAMPLE_MASK, sample_seams } from '../src/testing'
+import { ReplayMask, ReplayPages, ReplayShare, ReplayTags, type TShareNow } from '../src/seams'
+import { SAMPLE_MASK, SAMPLE_RULES, sample_seams } from '../src/testing'
 import { json, until, wait } from './recorders'
 
 beforeAll(() => {
@@ -54,11 +54,12 @@ const read = (body: RequestInit['body']) =>
 type TSent = { readonly url: string; readonly init: RequestInit }
 
 /** A page recorded with the sample's seams, sharing `share`'s visit; what it sent, and how the Worker answers. */
-const recorded = (options: { readonly share: () => TShareNow; readonly answer?: () => number } & TDomOptions) => {
+const recorded = (options: { readonly share: () => TShareNow; readonly answer?: () => number; readonly here?: () => string } & TDomOptions) => {
   const sent: Array<TSent> = []
   const listeners: Array<() => void> = []
   const seams = Layer.mergeAll(
     sample_seams(),
+    ReplayPages.layer({ private: SAMPLE_RULES.private, here: options.here ?? (() => '/') }),
     Layer.succeed(ReplayShare, {
       now: options.share,
       heard: (then) => {
@@ -221,6 +222,180 @@ describe('the DOM recorder', () => {
       share = { _tag: 'Shared', id: 'e'.repeat(32), started }
       tell()
       assert.strictEqual(Option.map(recording.visit(), (visit) => visit.id).pipe(Option.getOrUndefined), 'e'.repeat(32))
+    }).pipe(Effect.scoped),
+  )
+
+  it.live('never begins again, whatever the product says, a visit the Worker called over', () =>
+    Effect.gen(function* () {
+      sessionStorage.clear()
+      page('<p>Shared</p>')
+      const started = yield* Clock.currentTimeMillis
+      let share: TShareNow = { _tag: 'Shared', id: ID, started }
+      const { start, sent, tell } = recorded({ share: () => share, answer: () => 410 })
+      const recording = yield* start
+      touch()
+      yield* until(() => sent.length === 1 && Option.isNone(recording.visit()))
+      tell()
+      assert.isTrue(Option.isNone(recording.visit()), 'the same visit is still over')
+      yield* a_moment
+      assert.lengthOf(sent, 1, 'and its page is not sent again')
+      share = { _tag: 'Shared', id: 'e'.repeat(32), started }
+      tell()
+      assert.isTrue(Option.isSome(recording.visit()), 'another is another')
+    }).pipe(Effect.scoped),
+  )
+
+  it.live('takes the visit up where another page left it, once back from the back-forward cache', () =>
+    Effect.gen(function* () {
+      sessionStorage.clear()
+      page('<p>One</p>')
+      const first = recorded({ share: () => ({ _tag: 'Own' }) })
+      const one = yield* first.start
+      touch()
+      yield* sends(first.sent, 1)
+      window.dispatchEvent(new Event('pagehide'))
+      const back = () => window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }))
+      const as_left = one.visit()
+      back()
+      assert.strictEqual(Option.getOrThrow(one.visit()), Option.getOrThrow(as_left), 'nothing else recorded meanwhile: it goes on')
+      const second = recorded({ share: () => ({ _tag: 'Own' }) })
+      yield* second.start.pipe(Effect.scoped)
+      yield* sends(second.sent, 1)
+      const before = first.sent.length
+      back()
+      page('<p>Back again</p>')
+      yield* a_moment
+      one.flush(false)
+      yield* sends(first.sent, before + 1)
+      const numbers = Arr.map([...first.sent, ...second.sent], ({ url }) => url)
+      assert.strictEqual(new Set(numbers).size, numbers.length, Arr.join(numbers, ' '))
+      const text = yield* read(first.sent[before]?.init.body)
+      assert.isTrue(Arr.some(events_in(text), (event) => event.type === DOM_EVENT.FullSnapshot), 'with a picture of its own page')
+    }).pipe(Effect.scoped),
+  )
+
+  it.live('records nothing of a private page a script turned to, and a new picture of the next', () =>
+    Effect.gen(function* () {
+      sessionStorage.clear()
+      page('<p>Shop</p>')
+      const at = { path: '/shop' }
+      const { start, sent } = recorded({ share: () => ({ _tag: 'Own' }), here: () => at.path })
+      const recording = yield* start
+      touch()
+      yield* sends(sent, 1)
+      const turned = (path: string, html: string) => {
+        at.path = path
+        page(html)
+        return a_moment
+      }
+      yield* turned('/account', '<p>What they owe</p>')
+      yield* turned('/account/plan', '<p>What they pay</p>')
+      assert.strictEqual(recording.pending(), 0)
+      assert.isTrue(Option.isNone(recording.visit()), 'nothing is recorded there')
+      window.dispatchEvent(new Event('pagehide'))
+      yield* turned('/shop/shoes', '<p>Shoes</p>')
+      recording.flush(false)
+      // Its head names the page.
+      yield* until(() => Arr.some(sent, ({ init }) => new Headers(init.headers).get(HEAD_HEADER)?.includes('/shop/shoes') ?? false))
+      const texts = yield* Effect.forEach(sent, ({ init }) => read(init.body), { concurrency: 1 })
+      const next = Arr.findFirst(texts, (text) => text.includes('Shoes')).pipe(Option.map(events_in), Option.getOrThrow)
+      assert.isTrue(Arr.some(next, (event) => event.type === DOM_EVENT.FullSnapshot), 'the next, as it is')
+      for (const never of ['/account', 'What they']) assert.notInclude(Arr.join(texts, ''), never)
+    }).pipe(Effect.scoped),
+  )
+
+  it.live('says nowhere that a private page was opened, though a tap that led there is told as it opens', () =>
+    Effect.gen(function* () {
+      sessionStorage.clear()
+      page('<a>Account</a>')
+      const at = { path: '/shop' }
+      const { start, sent } = recorded({ share: () => ({ _tag: 'Own' }), here: () => at.path })
+      yield* start
+      touch()
+      yield* sends(sent, 1)
+      document.querySelector('a')?.dispatchEvent(new PointerEvent('click', { bubbles: true, clientX: 1, clientY: 1 }))
+      at.path = '/account/reset/a-key'
+      page('<p>What they owe</p>')
+      yield* sends(sent, 2)
+      window.dispatchEvent(new Event('pagehide'))
+      yield* a_moment
+      for (const { init } of sent) assert.notInclude(new Headers(init.headers).get(HEAD_HEADER), 'account')
+      const kept = sessionStorage.getItem(DOM_VISIT_KEY) ?? ''
+      assert.include(kept, '/shop')
+      assert.notInclude(kept, 'a-key')
+    }).pipe(Effect.scoped),
+  )
+
+  it.live('leaves out what a private page put there until it is gone, though the address says the next page already', () =>
+    Effect.gen(function* () {
+      sessionStorage.clear()
+      page('<header><b>Shop</b> <i>Sign in</i></header><main><h1>Shop</h1><img alt="A shoe" src="/shoe.png"></main>')
+      const at = { path: '/shop' }
+      const { start, sent } = recorded({ share: () => ({ _tag: 'Own' }), here: () => at.path })
+      const recording = yield* start
+      touch()
+      yield* sends(sent, 1)
+      const [heading, name, main, image] = Arr.map(['h1', 'i', 'main', 'img'], (selector) => document.querySelector(selector))
+      const owed = document.createElement('section')
+      owed.innerHTML = '<p>Owes 1,234,567</p><ul><li>Kari</li></ul>'
+      // The router: the address, then the page, some of it in the parts that were there.
+      at.path = '/account'
+      heading?.firstChild?.replaceWith('Account of Kari')
+      for (const text of name?.childNodes ?? []) text.nodeValue = 'Kari Nordmann'
+      image?.setAttribute('src', '/codes/kari.png')
+      image?.setAttribute('alt', 'The code of Kari')
+      main?.append(owed)
+      yield* a_moment
+      owed.append(Object.assign(document.createElement('p'), { textContent: 'Paid by Kari' }))
+      yield* a_moment
+      // Away from it: the address says so first, and the page stands until the next has come.
+      at.path = '/shop/shoes'
+      document.body.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 5, clientY: 5 }))
+      const bar = document.body.appendChild(Object.assign(document.createElement('div'), { textContent: 'Loading the shoes' }))
+      yield* a_moment
+      // The next, in the same parts, the private page's own among them.
+      bar.remove()
+      heading?.firstChild?.replaceWith('Shoes')
+      image?.setAttribute('src', '/boot.png')
+      image?.setAttribute('alt', 'A boot')
+      owed.querySelector('p')?.remove()
+      owed.append(Object.assign(document.createElement('p'), { textContent: 'Boots, brown' }))
+      yield* a_moment
+      const before = sent.length
+      recording.flush(false)
+      yield* sends(sent, before + 1)
+      const chunks = yield* Effect.forEach(sent, ({ init }) => read(init.body), { concurrency: 1 })
+      const texts = Arr.join(chunks, '')
+      for (const never of ['Kari', 'kari', '1,234', '/account']) assert.notInclude(texts, never)
+      for (const shown of ['Loading the shoes', 'Shoes', '/boot.png', 'A boot', 'Boots, brown', '**** ********']) assert.include(texts, shown)
+    }).pipe(Effect.scoped),
+  )
+
+  it.live('goes on after a private page, though the product was heard from while it was open', () =>
+    Effect.gen(function* () {
+      sessionStorage.clear()
+      page('<p>Shop</p>')
+      const at = { path: '/shop' }
+      const { start, sent, tell } = recorded({ share: () => ({ _tag: 'Own' }), here: () => at.path })
+      const recording = yield* start
+      touch()
+      yield* sends(sent, 1)
+      at.path = '/account'
+      tell()
+      assert.isTrue(Option.isNone(recording.visit()))
+      page('<p>What they owe</p>')
+      yield* a_moment
+      at.path = '/shop/shoes'
+      page('<p>Shoes</p>')
+      yield* a_moment
+      assert.isTrue(Option.isSome(recording.visit()))
+      const before = sent.length
+      recording.flush(false)
+      yield* sends(sent, before + 1)
+      const chunks = yield* Effect.forEach(sent, ({ init }) => read(init.body), { concurrency: 1 })
+      const texts = Arr.join(chunks, '')
+      assert.include(texts, 'Shoes')
+      assert.notInclude(texts, 'What they owe')
     }).pipe(Effect.scoped),
   )
 

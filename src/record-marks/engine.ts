@@ -10,17 +10,20 @@
  * **Nothing beats on a page where nothing happens**: the first mark after a chunk starts the wait for
  * the next, and one more look after each chunk hears whether they wrote in the chat meanwhile.
  *
+ * @see ./marking.machine.ts — recording, its looks, and how it ends
  * @see ./kept.ts — the visit read back from the tab
  */
 // effect-allow-file(no-listener, no-let, no-nullish-compare, no-try, prefer-schema): a visitor's page loads it with no Effect: 65 kB less than with it (scripts/cost.mjs --payload; docs/effect-rules.md, hot paths)
 // @effect-diagnostics preferEffectArray:off preferEffectString:off the same
 import * as Predicate from 'effect/Predicate'
 
+import { start } from '../host'
 import { new_tally } from '../marks/count'
 import type { TMarkEvent, TMarkOf } from '../marks/format'
 import { MARKS_FORMAT, MARKS_MAX_CHUNKS, MAX_RECORDING_MS, marks_path } from '../marks/plain'
 import type { MarksClient, TMarksSummary } from '../marks/visit'
 import { kept_text, new_id, selectors, text_kept } from '../record-dom/page'
+import { throttled } from '../record-dom/throttle'
 import type { TLater } from '../record-dom/watch'
 import type { TStorySeam } from '../seams/defaults'
 import type { TMarksBlocks, TMarksTags } from '../seams/marks'
@@ -28,6 +31,7 @@ import { gather_story, spaced_text } from '../story/gather'
 import { STORY_NONE, story_counted, type TStoryMark } from '../story/mark'
 import { describe_client } from './client'
 import { marks_visit_read, type TMarksVisit } from './kept'
+import { Marking, type Event as TMarkingEvent } from './marking.written'
 
 // What the page's own half needs of the recorder's chunk (`../browser/marks.ts`): one file to fetch.
 export { gzipped } from '../record-dom/page'
@@ -50,6 +54,9 @@ export const IDLE_MS = 3000
 const PATHS_MOST = 50
 /** A field: what is clicked in it names nothing, whatever the product says. */
 const FIELDS = 'input, textarea, select, [contenteditable=""], [contenteditable="true"]'
+
+/** Something waits to go: looked at in {@link MARKS_FLUSH_MS}. */
+const MARKED: TMarkingEvent = { _tag: 'Marked', ms: MARKS_FLUSH_MS }
 
 /** Where the tab keeps its visit, when the product names nowhere else (turbotobias: `tt-replay`). */
 export const MARKS_VISIT_KEY = 'effect-session-replay-marks'
@@ -126,31 +133,15 @@ const label_of = (element: Element): string => element.getAttribute('aria-label'
 const inside = (element: Element, selector: string): boolean => selector !== '' && element.closest(selector) !== null
 const element_of = (node: Node | null): Element | null => (node instanceof Element ? node : (node?.parentElement ?? null))
 
-/** `then` at most every `ms`, and once more after the last call, for where it came to rest. */
-const throttled = (now: () => number, later: TLater, ms: number, then: () => void) => {
-  let last = Number.NEGATIVE_INFINITY
-  let waiting = false
-  const go = () => {
-    waiting = false
-    last = now()
-    then()
-  }
-  return () => {
-    const wait = last + ms - now()
-    if (wait <= 0) return go()
-    if (waiting) return
-    waiting = true
-    later(wait, go)
-  }
-}
-
 /**
  * Record this page, as a new visit or the next page of one, until `stop`: or say why nothing is
  * recorded on it.
  */
 export const mark_page = (options: TMarksEngineOptions): TMarksRecording | TMarksRefused => {
   const { win, doc, here, tags, visit_key: key, later } = options
-  if (options.private.test(here())) return 'private'
+  /** Is nothing recorded where they are? A script may turn to a private page, too. */
+  const is_private = () => options.private.test(here())
+  if (is_private()) return 'private'
 
   const read_visit = () => marks_visit_read(kept_text(win, key))
   const begins = options.now()
@@ -175,19 +166,20 @@ export const mark_page = (options: TMarksEngineOptions): TMarksRecording | TMark
   let tally = new_tally(visit.tally)
   let paths = [...visit.paths]
   let events: Array<TMarkEvent> = []
-  let recording = true
-  /** Is the wait for the next chunk running? */
-  let going = false
   /** The pointer's last mark, and where it went since: marked once its time is up. */
   let pointer_at = Number.NEGATIVE_INFINITY
   let pointer: TPointer | null = null
   const now = () => Math.max(0, options.now() - visit.startedAt)
 
   const save = () =>
-    void text_kept(win, key, as_json({ ...visit, at: options.now(), paths, tally: tally.state(), stopped: visit.stopped || !recording }))
+    void text_kept(
+      win,
+      key,
+      as_json({ ...visit, at: options.now(), paths, tally: tally.state(), stopped: marking.state._tag !== 'Recording' }),
+    )
 
   const keep = (event: TMarkEvent) => {
-    if (!recording) return
+    if (marking.state._tag === 'Stopped' || is_private()) return
     events.push(event)
     tally.add(event)
     if (event.t > MAX_RECORDING_MS) return stop()
@@ -227,12 +219,13 @@ export const mark_page = (options: TMarksEngineOptions): TMarksRecording | TMark
   }
 
   const mark_chat = () => {
-    if (visit.openedChat) return
+    if (visit.openedChat || is_private()) return
     visit = { ...visit, openedChat: true }
     push({ k: 'chat', t: now() })
   }
   /** Before a chunk goes: how far down they got, and whether they wrote in the chat. */
   const before_sending = () => {
+    if (is_private()) return
     mark_depth()
     if (visit.wrote || visit.chattedBefore || !tags.wrote()) return
     visit = { ...visit, wrote: true }
@@ -247,7 +240,7 @@ export const mark_page = (options: TMarksEngineOptions): TMarksRecording | TMark
 
   /** A mark of the visit's story: counted, and kept as the marks' own kind. */
   const story_mark = (mark: TStoryMark, kept_mark: boolean) => {
-    if (!recording) return
+    if (marking.state._tag !== 'Recording' || is_private()) return
     visit = { ...visit, story: story_counted(visit.story ?? STORY_NONE, mark) }
     if (!kept_mark) return
     const t = Math.max(0, mark.at - visit.startedAt)
@@ -300,6 +293,7 @@ export const mark_page = (options: TMarksEngineOptions): TMarksRecording | TMark
   }
 
   function flush(leaving: boolean): void {
+    if (marking.state._tag === 'Stopped') return
     settle_pointer()
     if (events.length === 0) return save()
     if (visit.seq >= MARKS_MAX_CHUNKS) return stop()
@@ -309,30 +303,67 @@ export const mark_page = (options: TMarksEngineOptions): TMarksRecording | TMark
     save()
     options.send(chunk)
   }
-  /**
-   * What is gathered goes in {@link MARKS_FLUSH_MS}, what they did before it marked. A look that found
-   * something is followed by one more; one that found nothing is the last, until the next mark.
-   */
+  /** What is gathered goes in {@link MARKS_FLUSH_MS}: asked at each mark, so the machine is only where nothing waits yet. */
   function go_soon(): void {
-    if (going || !recording) return
-    going = true
-    later(MARKS_FLUSH_MS, () => {
-      going = false
-      if (!recording) return
-      before_sending()
-      settle_pointer()
-      if (events.length === 0) return
-      flush(false)
-      go_soon()
-    })
+    if (marking.state._tag === 'Recording' && marking.state.looks === null) marking.send(MARKED)
+  }
+  /**
+   * What they did meanwhile marked, and the chunk sent. A look that found something is followed by one more; one that
+   * found nothing is the last, until the next mark.
+   */
+  const look = () => {
+    before_sending()
+    settle_pointer()
+    // Marking it can be what ended the recording, which sends the rest itself.
+    if (events.length === 0 || marking.state._tag !== 'Recording') return
+    flush(false)
+    go_soon()
+  }
+  /** The last of it marked, and what was gathered goes; nothing after. */
+  const end = () => {
+    mark_depth()
+    settle_pointer()
+    flush(true)
+    save()
+    marking.send({ _tag: 'Ended' })
+  }
+  /** Everything put on the page taken off. */
+  const off = () => {
+    undo
+      .splice(0)
+      .toReversed()
+      .forEach((take_off) => take_off())
+    options.stopped?.()
+  }
+
+  const marking = start(Marking, {
+    start: { _tag: 'Recording', looks: null },
+    now: options.now,
+    later,
+    tell: ({ _tag }) => {
+      switch (_tag) {
+        case 'Look':
+          return look()
+        case 'End':
+          return end()
+        case 'Off':
+          return off()
+      }
+    },
+  })
+  /** At 30 minutes, or as many chunks as the Worker takes: the rest of the visit is not recorded. */
+  function stop(): void {
+    marking.send({ _tag: 'Stop' })
   }
 
   /** The page they are on, as it opens or comes back from the back-forward cache. */
   const opened = () => {
-    const path = here()
-    if (paths.at(-1) !== path && paths.length < PATHS_MOST) paths.push(path.slice(0, 300))
     depth.pct = 0
     depth.marked = 0
+    // A script may have turned to a private page before they left it: its path is not said either.
+    if (is_private()) return
+    const path = here()
+    if (paths.at(-1) !== path && paths.length < PATHS_MOST) paths.push(path.slice(0, 300))
     if (visit.seq === 0 && events.length === 0 && tally.duration() === 0) push({ k: 'start', t: 0, format: MARKS_FORMAT })
     push({
       k: 'page',
@@ -361,13 +392,13 @@ export const mark_page = (options: TMarksEngineOptions): TMarksRecording | TMark
     if (Predicate.isNotNullish(touch)) pointed('touch', touch)
   }
   const on_scroll = throttled(options.now, later, SCROLL_MS, () => {
-    if (!recording) return
+    if (marking.state._tag !== 'Recording') return
     depth.pct = Math.max(depth.pct, seen_pct())
     push({ k: 'scroll', t: now(), x: Math.round(win.scrollX), y: Math.round(win.scrollY) })
   })
   const on_key = throttled(options.now, later, KEY_MS, () => push({ k: 'key', t: now() }))
   const on_resize = throttled(options.now, later, RESIZE_MS, () => {
-    if (recording) push({ k: 'resize', t: now(), w: win.innerWidth, h: win.innerHeight, dh: doc.documentElement.scrollHeight })
+    if (marking.state._tag === 'Recording') push({ k: 'resize', t: now(), w: win.innerWidth, h: win.innerHeight, dh: doc.documentElement.scrollHeight })
   })
 
   const { chat } = options.blocks
@@ -431,7 +462,7 @@ export const mark_page = (options: TMarksEngineOptions): TMarksRecording | TMark
     if (!event.persisted) return
     pointer = null
     const latest = read_visit()
-    if (latest === undefined || latest.id !== visit.id || latest.stopped) return stop()
+    if (latest === undefined || latest.id !== visit.id || latest.stopped) return void marking.send({ _tag: 'Taken' })
     visit = latest
     tally = new_tally(latest.tally)
     paths = [...latest.paths]
@@ -447,25 +478,6 @@ export const mark_page = (options: TMarksEngineOptions): TMarksRecording | TMark
   function listen(target: EventTarget, type: string, heard: (event: Event) => void, how?: AddEventListenerOptions): void {
     target.addEventListener(type, heard, how)
     undo.push(() => target.removeEventListener(type, heard, how))
-  }
-
-  /** At 30 minutes, or as many chunks as the Worker takes: the rest of the visit is not recorded. */
-  function stop(): void {
-    if (!recording) return
-    mark_depth()
-    settle_pointer()
-    // Marking what was left can be what ended it: at 30 minutes, or at a full chunk.
-    if (!recording) return
-    recording = false
-    visit = { ...visit, stopped: true }
-    // What was gathered goes; nothing after.
-    flush(true)
-    save()
-    undo
-      .splice(0)
-      .toReversed()
-      .forEach((take_off) => take_off())
-    options.stopped?.()
   }
 
   const passive = { passive: true } as const

@@ -410,6 +410,9 @@
     private var numbers = 0
     private var looks = 0
 
+    /// Every picture is read again as it is next seen: whoever was told of them has them no more.
+    func forget() { taken = [:] }
+
     private func picture(_ layer: CALayer, _ frame: CGRect, _ origin: CGPoint, _ mark: Int) -> Part {
       wanted.append((parts.count, layer, frame, mark))
       // Kept back until it is known that its mark ended.

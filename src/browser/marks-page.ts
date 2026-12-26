@@ -8,6 +8,7 @@ import * as Predicate from 'effect/Predicate'
 
 import { BEACON_CHARS, IDLE_MS, MARKS_VISIT_KEY, cut_path, gzipped, mark_page, type TMarksChunk } from '../record-marks/engine'
 import { DEFAULT_ENDPOINT, MARKS_BLOCKS_DEFAULT, rules_of } from '../seams/defaults'
+import { late } from './late'
 import type { TRecordMarksOptions } from './marks'
 
 /** What went wrong, said where a page with no Effect says it. */
@@ -48,31 +49,29 @@ const send = async ({ url, json, leaving }: TMarksChunk) => {
 
 /** Record this page, once it is idle, until the answer is called. */
 export const mark_this_page = (options: TRecordMarksOptions): (() => void) => {
-  let stop = () => {}
-  let stopped = false
-  when_idle(IDLE_MS, () => {
-    if (stopped) return
-    const recording = mark_page({
-      win: window,
-      doc: document,
-      now: Date.now,
-      here: options.here ?? (() => location.pathname),
-      private: rules_of(options).private,
-      base: options.endpoint ?? DEFAULT_ENDPOINT,
-      visit_key: options.visit_key ?? MARKS_VISIT_KEY,
-      blocks: { unnamed: options.block ?? MARKS_BLOCKS_DEFAULT.unnamed, chat: options.chat ?? null },
-      tags: {
-        language: options.language ?? (() => document.documentElement.lang),
-        wrote: options.wrote ?? (() => false),
-      },
-      story: { on: true, cut: options.cut ?? cut_path },
-      later: (ms, then) => void setTimeout(then, ms),
-      send: (chunk) => void send(chunk).catch((cause) => warn('a chunk was not sent', { url: chunk.url, cause })),
-    })
-    if (!Predicate.isString(recording)) stop = recording.stop
-  })
-  return () => {
-    stopped = true
-    stop()
-  }
+  const page = late<void>(
+    (idle) => when_idle(IDLE_MS, idle),
+    () => {
+      const recording = mark_page({
+        win: window,
+        doc: document,
+        now: Date.now,
+        here: options.here ?? (() => location.pathname),
+        private: rules_of(options).private,
+        base: options.endpoint ?? DEFAULT_ENDPOINT,
+        visit_key: options.visit_key ?? MARKS_VISIT_KEY,
+        blocks: { unnamed: options.block ?? MARKS_BLOCKS_DEFAULT.unnamed, chat: options.chat ?? null },
+        tags: {
+          language: options.language ?? (() => document.documentElement.lang),
+          wrote: options.wrote ?? (() => false),
+        },
+        story: { on: true, cut: options.cut ?? cut_path },
+        later: (ms, then) => void setTimeout(then, ms),
+        send: (chunk) => void send(chunk).catch((cause) => warn('a chunk was not sent', { url: chunk.url, cause })),
+      })
+      return Predicate.isString(recording) ? () => {} : recording.stop
+    },
+  )
+  page.ask()
+  return page.stop
 }

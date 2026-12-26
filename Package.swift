@@ -1,4 +1,4 @@
-// swift-tools-version: 6.0
+// swift-tools-version: 6.1
 import PackageDescription
 
 // The recorder for iPhone apps (docs/apps.md): a visit in a native app, sent to the same
