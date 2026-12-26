@@ -44,13 +44,14 @@ import {
   type ReplayTooMany,
   ReplayUnavailable,
 } from '../api'
-import { MAX_CHUNK_BYTES } from '../domain/shape'
+import { MAX_CHUNK_BYTES, robot_network } from '../domain/shape'
 import { MarksAddress } from '../marks/visit'
 import {
   type ErrorMarksVisits,
   ReplayGate,
   ReplayMarksEvents,
   ReplayMarksVisits,
+  ReplayOurs,
   type TMarksAbout,
   type TMarksKept,
 } from '../seams'
@@ -69,6 +70,7 @@ import {
   weighed,
 } from '../server/door'
 import { base64_of, HEALTH_MS } from '../server/health'
+import { cf_of } from '../server/ingest'
 import { LIVE_MS, MarksApi, MarksProbeTaken, MarksRefused } from './api'
 import { MarksStore } from './store'
 
@@ -192,7 +194,10 @@ export const marks_chunk_route = Effect.gen(function* () {
     return KEPT
   }
   yield* store.put(chunk).pipe(Effect.catchTag('ErrorReplays', unavailable))
-  const kept: TMarksKept = { address, bytes: body.byteLength, request }
+  const ours = yield* ReplayOurs
+  const said = yield* ours.who(request, { robot_network: robot_network(cf_of(request).asn) })
+  yield* Effect.annotateCurrentSpan({ 'replay.who': said.who, 'replay.why': said.why })
+  const kept: TMarksKept = { address, bytes: body.byteLength, request, said }
   const visits = yield* ReplayMarksVisits
   yield* visits.kept(kept).pipe(Effect.catchTag('ErrorMarksVisits', visits_down))
   // A visit's first chunk, kept: the product hears of it once (the id is the key).

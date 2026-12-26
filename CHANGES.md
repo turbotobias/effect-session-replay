@@ -3,6 +3,30 @@
 Every change to the core gets a line here (DESIGN.md, "Rules for anyone changing the core"). The log only grows: a console on a newer
 core reads a visit an older one recorded. `adopt.mjs` prints what lies between a product's pin and the new one.
 
+## v0.15.0 — 2026-12-26 · Whose visit it is
+
+The owner: "detection of me or Claude testing during development … make it distinct or hidden or definitely labeled … so that I don't
+pollute analytics … make sure that's reliable across all of these places". Of one product's 216 recorded visits, 86 were an AI agent's
+browser and at least 34 the owner's; none of the agent's had been told apart.
+
+- **Every visit says who made it**: `who` is `person`, `owner`, `claude` (an AI agent at work for the owner), `test` or `robot`, and `why` is
+  what said so. It is decided on the Worker as a chunk comes, and kept in the head beside `bot`. A head from before says nothing, and is a person's.
+- **Ours is recorded, never counted.** Funnels, sources and heatmaps count people, and say how many of ours they left out (`ours`, beside
+  `robots`). An AI agent's own browser (`Claude/20.3…` in its name) is told from its name alone, in every product, with nothing to set.
+- **`effect-session-replay/who`**: `who_of(evidence)`, `is_person`, `is_ours`, `is_proved`, for everything else a product writes down: an error, a
+  message, a sign-up, a payment. Plain code, no Effect. What a request says of itself takes a visit out of a count; only a proof
+  (`is_proved`) may keep a message, a sign-up or a payment untold.
+- **`effect-session-replay/who-mark`**: the owner's mark, `owner.<issued>.<signature>`, signed with a secret the product shares with whoever makes marks.
+  A browser keeps it in the gate's own cookie, set by the server alone, 400 days; an app or a script sends it as `x-ours`. `ours_route` is the
+  product's `GET /ours`, which reads a five-minute ticket and marks the browser; `with_mark` marks one signed in as the owner;
+  `who_asks` reads a request; `ours_layer` gives it all to the core's door.
+- **`Replays.label(name, said)`** relabels a visit kept, and gives back what it said, to undo it.
+- **Seam `ReplayOurs`**, by default the browser's own name. `TMarksKept` carries `said`: a marks product keeps it in its row, and leaves ours
+  out where it counts. Once ours, a visit stays ours: a later chunk that says less takes nothing back.
+- Nothing more is downloaded by a visitor: the gate, `record()`, `record_marks()` and `recording()` weigh what they did.
+- **To do in a product**: provide `ours_layer` with its secret and site; mount `ours_route`; stop dropping the owner's visits (`off` still
+  works, and still records nothing); for marks, two columns, and `said()` on the conformance door.
+
 ## v0.14.1 — 2026-12-24 · A console decodes without the routes
 
 - **`effect-session-replay/funnel-answer` and `/heat-answer`**: the Schemas a console written with Effect decodes a funnel and a heatmap

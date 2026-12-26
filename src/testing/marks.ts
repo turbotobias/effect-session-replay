@@ -34,6 +34,7 @@ import {
 } from '../server-marks/ingest'
 import { mounted, over_seams, refused } from '../server/door'
 import { MarksStore } from '../server-marks/store'
+import { is_ours, type TSaid } from '../who'
 import { memory_bucket } from './bucket'
 import { SAMPLE_BASE, SAMPLE_RULES, sample_seams } from './sample'
 
@@ -49,13 +50,14 @@ export type TSampleVisit = TMarksAbout & {
   readonly paths: ReadonlyArray<string>
   readonly lang: string | null
   readonly agent: string | null
+  readonly said: TSaid
 }
 
 /** The sample's database of visits, in memory, and the `ReplayMarksVisits` over it. */
 export const memory_visits = () => {
   const rows: Record<string, TSampleVisit> = {}
   const visits = ReplayMarksVisits.of({
-    kept: Effect.fn('sample.visits.kept')(function* ({ address, request }: TMarksKept) {
+    kept: Effect.fn('sample.visits.kept')(function* ({ address, request, said }: TMarksKept) {
       const now = yield* Clock.currentTimeMillis
       const row = rows[address.id]
       rows[address.id] = {
@@ -68,6 +70,8 @@ export const memory_visits = () => {
         paths: paths_of(address.paths).length > (row?.paths.length ?? 0) ? paths_of(address.paths) : (row?.paths ?? []),
         lang: row?.lang ?? address.lang ?? null,
         agent: row?.agent ?? request.headers['user-agent'] ?? null,
+        // Ours once is ours: a chunk that says less later takes nothing back.
+        said: Option.getOrElse(Option.filter(Option.fromUndefinedOr(row?.said), ({ who }) => is_ours(who)), () => said),
       }
     }),
     about: (id) => Effect.sync(() => Option.fromUndefinedOr(rows[id])),
@@ -126,6 +130,7 @@ export const sample_marks_door = (
     bucket,
     kept: () => Num.sumAll(Arr.map(Record.values(visits.rows), (row) => row.chunks)),
     told: () => begun.length,
+    said: async () => Option.match(Arr.head(Record.values(visits.rows)), { onNone: () => 'no visit', onSome: ({ said }) => `${said.who}/${said.why}` }),
     rows: visits.rows,
     begun,
   }

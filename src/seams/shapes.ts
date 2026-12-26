@@ -12,6 +12,7 @@ import { HttpServerRequest } from 'effect/http'
 
 import { ReplayHead, ReplayWhere } from '../domain/shape'
 import { MarksAddress } from '../marks/visit'
+import { Said } from '../who/shape'
 
 /* ── The DOM format's seams ──────────────────────────────────────────────── */
 
@@ -84,6 +85,8 @@ export const MarksKept = Schema.Struct({
   bytes: Schema.Int,
   /** The request it came in: the product reads what it keeps of the visitor off it (the browser, the network). */
   request: ServerRequest,
+  /** Who made the visit, and what said so (`ReplayOurs`, v0.15.0): the product keeps it with the visit, and counts people. */
+  said: Said,
 })
 
 /** What the product keeps of a visit that a player needs before its chunks. */

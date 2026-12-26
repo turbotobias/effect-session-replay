@@ -104,11 +104,11 @@ const table_of = (answer: TSourcesAnswer, goal: string) => {
 }
 
 /** What the counts stand on, and what each sign means. */
-const under = ({ covers, robots }: TSourcesAnswer) => [
+const under = ({ covers, robots, ours = 0 }: TSourcesAnswer) => [
   el(
     'p',
     {},
-    `${with_count(covers.whole ? WORDS.whole : WORDS.newest, covers.read)}${robots > 0 ? ` ${with_count(WORDS.robots, robots)}` : ''}`,
+    `${with_count(covers.whole ? WORDS.whole : WORDS.newest, covers.read)}${robots > 0 ? ` ${with_count(WORDS.robots, robots)}` : ''}${ours > 0 ? ` ${with_count(WORDS.ours, ours)}` : ''}`,
   ),
   el(
     'dl',

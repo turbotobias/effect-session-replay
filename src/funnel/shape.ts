@@ -89,5 +89,7 @@ export const FunnelAnswer = Schema.Struct({
   until: Moment,
   whole: Schema.Boolean,
   robots: Count,
+  /** Our own visits, left out too: the owner's, an agent's, a test's (v0.15.0). */
+  ours: Schema.optionalKey(Count),
   ...Funnels.fields,
 })

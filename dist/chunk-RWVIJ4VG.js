@@ -5,11 +5,11 @@ import * as Effect14 from "effect/Effect";
 import * as Layer10 from "effect/Layer";
 import * as Option26 from "effect/Option";
 import * as Predicate21 from "effect/Predicate";
-import * as Schema24 from "effect/Schema";
+import * as Schema25 from "effect/Schema";
 import { HttpRouter as HttpRouter2, HttpServerRequest as HttpServerRequest3 } from "effect/http";
 
 // src/api/index.ts
-import * as Schema4 from "effect/Schema";
+import * as Schema5 from "effect/Schema";
 import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiMiddleware, HttpApiSchema } from "effect/http-api";
 
 // src/domain/shape.ts
@@ -18,7 +18,7 @@ import * as Num from "effect/Number";
 import * as Option from "effect/Option";
 import * as Predicate6 from "effect/Predicate";
 import * as Record from "effect/Record";
-import * as Schema2 from "effect/Schema";
+import * as Schema3 from "effect/Schema";
 import * as Str from "effect/String";
 
 // src/domain/canvas.ts
@@ -110,6 +110,47 @@ var StorySummary = Schema.Struct({
   when: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)).pipe(Schema.Array, Schema.check(Schema.isMaxLength(STEPS_KEPT)), Schema.optionalKey)
 });
 
+// src/who/shape.ts
+import * as Schema2 from "effect/Schema";
+var Who = Schema2.Literals(["person", "owner", "claude", "test", "robot"]);
+var Why = Schema2.Literals([
+  "hand",
+  "mark",
+  "session",
+  "account",
+  "shop",
+  "payment",
+  "build",
+  "agent",
+  "automated",
+  "network",
+  "log",
+  "none"
+]);
+var Said = Schema2.Struct({ who: Who, why: Why });
+var Channel = Schema2.Literals(["simulator", "debug", "cable", "testflight", "store"]);
+var Evidence = Schema2.Struct({
+  /** What somebody said by hand of this very thing, before. */
+  hand: Schema2.optional(Who),
+  /** Who the mark it holds was made for, once its signature held (`./mark.ts`). */
+  mark: Schema2.optional(Who),
+  /** Signed in as the owner or as staff. */
+  session: Schema2.optional(Schema2.Boolean),
+  /** Asking for an account that is the owner's or staff's. */
+  account: Schema2.optional(Schema2.Boolean),
+  /** In a place made for testing. */
+  shop: Schema2.optional(Schema2.Boolean),
+  /** Paid in the provider's test mode. */
+  payment: Schema2.optional(Schema2.Boolean),
+  channel: Schema2.optional(Channel),
+  /** The browser's own name for itself, `User-Agent`. */
+  agent: Schema2.optional(Schema2.String),
+  /** The names a Chromium browser goes by, `Sec-CH-UA`. */
+  brands: Schema2.optional(Schema2.String),
+  /** The network it came from, as Cloudflare numbers it, is a known robot's (`robot_network`). */
+  robot_network: Schema2.optional(Schema2.Boolean)
+});
+
 // src/domain/plain.ts
 import * as Predicate5 from "effect/Predicate";
 var REPLAY_ID = /^[0-9a-f]{32}$/;
@@ -134,25 +175,25 @@ var clip = (value, most) => {
 };
 
 // src/domain/shape.ts
-var ReplayId = Schema2.String.check(Schema2.isPattern(REPLAY_ID)).pipe(
-  Schema2.brand("ReplayId")
+var ReplayId = Schema3.String.check(Schema3.isPattern(REPLAY_ID)).pipe(
+  Schema3.brand("ReplayId")
 );
-var ChunkSeq = Schema2.Int.check(Schema2.isGreaterThanOrEqualTo(0)).pipe(Schema2.brand("ChunkSeq"));
+var ChunkSeq = Schema3.Int.check(Schema3.isGreaterThanOrEqualTo(0)).pipe(Schema3.brand("ChunkSeq"));
 var REPLAY_NAME = /^(\d{13})-([0-9a-f]{32})$/;
-var Count2 = Schema2.Int.check(Schema2.isGreaterThanOrEqualTo(0));
-var Moment = Schema2.Int.check(Schema2.isGreaterThanOrEqualTo(0));
+var Count2 = Schema3.Int.check(Schema3.isGreaterThanOrEqualTo(0));
+var Moment = Schema3.Int.check(Schema3.isGreaterThanOrEqualTo(0));
 var LANGUAGE = /^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8}){0,6}$/;
 var LANGUAGE_MOST = 35;
 var TIME_ZONE = /^[A-Za-z][A-Za-z0-9_+\-/]{0,63}$/;
-var UtmValue = Schema2.String.check(Schema2.isMinLength(1), Schema2.isMaxLength(UTM_KEPT));
-var Utm = Schema2.Struct({
-  source: Schema2.optionalKey(UtmValue),
-  medium: Schema2.optionalKey(UtmValue),
-  campaign: Schema2.optionalKey(UtmValue),
-  term: Schema2.optionalKey(UtmValue),
-  content: Schema2.optionalKey(UtmValue)
+var UtmValue = Schema3.String.check(Schema3.isMinLength(1), Schema3.isMaxLength(UTM_KEPT));
+var Utm = Schema3.Struct({
+  source: Schema3.optionalKey(UtmValue),
+  medium: Schema3.optionalKey(UtmValue),
+  campaign: Schema3.optionalKey(UtmValue),
+  term: Schema3.optionalKey(UtmValue),
+  content: Schema3.optionalKey(UtmValue)
 });
-var Language = Schema2.String.check(Schema2.isMaxLength(LANGUAGE_MOST), Schema2.isPattern(LANGUAGE));
+var Language = Schema3.String.check(Schema3.isMaxLength(LANGUAGE_MOST), Schema3.isPattern(LANGUAGE));
 var LANGUAGES_KEPT = 5;
 var AD_CLICKS = [
   "gclid",
@@ -165,23 +206,23 @@ var AD_CLICKS = [
   "li_fat_id",
   "twclid"
 ];
-var ReplayFormat = Schema2.Literals(FORMATS);
-var Tags = Schema2.Record(
-  Schema2.String.check(Schema2.isPattern(TAG_NAME)),
-  Schema2.String.check(Schema2.isMinLength(1), Schema2.isMaxLength(TAG_KEPT))
-).check(Schema2.isMaxProperties(TAGS_MOST));
-var Pixels = Schema2.Int.check(Schema2.isBetween({ minimum: 1, maximum: 19999 }));
-var Display = Schema2.Struct({ width: Pixels, height: Pixels });
-var PixelRatio = Schema2.Finite.check(Schema2.isBetween({ minimum: 0.25, maximum: 10 }));
-var TouchPoints = Schema2.Int.check(Schema2.isBetween({ minimum: 0, maximum: 50 }));
-var Cores = Schema2.Int.check(Schema2.isBetween({ minimum: 1, maximum: 1024 }));
-var Memory = Schema2.Finite.check(Schema2.isBetween({ minimum: 0.1, maximum: 1024 }));
-var Connection = Schema2.String.check(Schema2.isPattern(/^[a-z0-9-]{1,10}$/));
-var ReplayHead = Schema2.Struct({
+var ReplayFormat = Schema3.Literals(FORMATS);
+var Tags = Schema3.Record(
+  Schema3.String.check(Schema3.isPattern(TAG_NAME)),
+  Schema3.String.check(Schema3.isMinLength(1), Schema3.isMaxLength(TAG_KEPT))
+).check(Schema3.isMaxProperties(TAGS_MOST));
+var Pixels = Schema3.Int.check(Schema3.isBetween({ minimum: 1, maximum: 19999 }));
+var Display = Schema3.Struct({ width: Pixels, height: Pixels });
+var PixelRatio = Schema3.Finite.check(Schema3.isBetween({ minimum: 0.25, maximum: 10 }));
+var TouchPoints = Schema3.Int.check(Schema3.isBetween({ minimum: 0, maximum: 50 }));
+var Cores = Schema3.Int.check(Schema3.isBetween({ minimum: 1, maximum: 1024 }));
+var Memory = Schema3.Finite.check(Schema3.isBetween({ minimum: 0.1, maximum: 1024 }));
+var Connection = Schema3.String.check(Schema3.isPattern(/^[a-z0-9-]{1,10}$/));
+var ReplayHead = Schema3.Struct({
   started: Moment,
   last: Moment,
-  pages: Schema2.Array(Schema2.String.check(Schema2.isMaxLength(PATH_KEPT))).check(
-    Schema2.isMaxLength(PAGES_NAMED)
+  pages: Schema3.Array(Schema3.String.check(Schema3.isMaxLength(PATH_KEPT))).check(
+    Schema3.isMaxLength(PAGES_NAMED)
   ),
   /** Every page the visit opened, counted, named in `pages` or not. */
   opened: Count2,
@@ -189,99 +230,105 @@ var ReplayHead = Schema2.Struct({
   bytes: Count2,
   width: Count2,
   height: Count2,
-  signed_in: Schema2.Boolean,
-  referrer: Schema2.String.check(Schema2.isMaxLength(PATH_KEPT)),
-  language: Schema2.optionalKey(Language),
-  time_zone: Schema2.optionalKey(Schema2.String.check(Schema2.isPattern(TIME_ZONE))),
-  utm: Schema2.optionalKey(Utm),
-  languages: Schema2.optionalKey(
-    Schema2.Array(Language).check(Schema2.isMinLength(1), Schema2.isMaxLength(LANGUAGES_KEPT))
+  signed_in: Schema3.Boolean,
+  referrer: Schema3.String.check(Schema3.isMaxLength(PATH_KEPT)),
+  language: Schema3.optionalKey(Language),
+  time_zone: Schema3.optionalKey(Schema3.String.check(Schema3.isPattern(TIME_ZONE))),
+  utm: Schema3.optionalKey(Utm),
+  languages: Schema3.optionalKey(
+    Schema3.Array(Language).check(Schema3.isMinLength(1), Schema3.isMaxLength(LANGUAGES_KEPT))
   ),
-  display: Schema2.optionalKey(Display),
-  pixel_ratio: Schema2.optionalKey(PixelRatio),
-  touch_points: Schema2.optionalKey(TouchPoints),
-  dark: Schema2.optionalKey(Schema2.Boolean),
-  reduced_motion: Schema2.optionalKey(Schema2.Boolean),
-  standalone: Schema2.optionalKey(Schema2.Boolean),
-  cores: Schema2.optionalKey(Cores),
-  memory: Schema2.optionalKey(Memory),
-  connection: Schema2.optionalKey(Connection),
-  save_data: Schema2.optionalKey(Schema2.Boolean),
-  ad: Schema2.optionalKey(Schema2.Literals(AD_CLICKS)),
+  display: Schema3.optionalKey(Display),
+  pixel_ratio: Schema3.optionalKey(PixelRatio),
+  touch_points: Schema3.optionalKey(TouchPoints),
+  dark: Schema3.optionalKey(Schema3.Boolean),
+  reduced_motion: Schema3.optionalKey(Schema3.Boolean),
+  standalone: Schema3.optionalKey(Schema3.Boolean),
+  cores: Schema3.optionalKey(Cores),
+  memory: Schema3.optionalKey(Memory),
+  connection: Schema3.optionalKey(Connection),
+  save_data: Schema3.optionalKey(Schema3.Boolean),
+  ad: Schema3.optionalKey(Schema3.Literals(AD_CLICKS)),
   /**
    * The format the chunks are in — Effect UI's message log, or rrweb's events —
    * and the build that recorded them, which the player compares with its own. A
    * head without them is an older recorder's: rrweb too.
    */
-  format: Schema2.optionalKey(ReplayFormat),
-  build: Schema2.optionalKey(Schema2.String.check(Schema2.isMaxLength(BUILD_KEPT))),
+  format: Schema3.optionalKey(ReplayFormat),
+  build: Schema3.optionalKey(Schema3.String.check(Schema3.isMaxLength(BUILD_KEPT))),
   /**
    * The product's own words for whose visit it is (`ReplayTags`): at
    * most eight, each a short name and a value. The Worker tells them to the
    * product's `ReplayVisits`, and keeps on the head only those it says to.
    */
-  tags: Schema2.optionalKey(Tags),
+  tags: Schema3.optionalKey(Tags),
   /**
    * What the visit's story says so far (`effect-session-replay/story`): its errors, requests failed
    * and slow, rage and dead taps, its slowest load and the product's steps reached. What a list
    * filters by.
    */
-  story: Schema2.optionalKey(StorySummary)
+  story: Schema3.optionalKey(StorySummary)
 });
-var BrowserSaid = Schema2.Struct({
+var BrowserSaid = Schema3.Struct({
   /** `navigator.language`. */
-  language: Schema2.String,
+  language: Schema3.String,
   /** The time zone `Intl` resolves. */
-  time_zone: Schema2.String,
+  time_zone: Schema3.String,
   /** `location.search`: read for its tags and an ad click's name, never kept. */
-  search: Schema2.String,
+  search: Schema3.String,
   /** `navigator.languages`. */
-  languages: Schema2.optionalKey(Schema2.Unknown),
+  languages: Schema3.optionalKey(Schema3.Unknown),
   /** `{ width: screen.width, height: screen.height }`. */
-  display: Schema2.optionalKey(Schema2.Unknown),
+  display: Schema3.optionalKey(Schema3.Unknown),
   /** `devicePixelRatio`. */
-  pixel_ratio: Schema2.optionalKey(Schema2.Unknown),
+  pixel_ratio: Schema3.optionalKey(Schema3.Unknown),
   /** `navigator.maxTouchPoints`. */
-  touch_points: Schema2.optionalKey(Schema2.Unknown),
+  touch_points: Schema3.optionalKey(Schema3.Unknown),
   /** `(prefers-color-scheme: dark)` matches. */
-  dark: Schema2.optionalKey(Schema2.Unknown),
+  dark: Schema3.optionalKey(Schema3.Unknown),
   /** `(prefers-reduced-motion: reduce)` matches. */
-  reduced_motion: Schema2.optionalKey(Schema2.Unknown),
+  reduced_motion: Schema3.optionalKey(Schema3.Unknown),
   /** `(display-mode: standalone)` matches, or `navigator.standalone` (iOS). */
-  standalone: Schema2.optionalKey(Schema2.Unknown),
+  standalone: Schema3.optionalKey(Schema3.Unknown),
   /** `navigator.hardwareConcurrency`. */
-  cores: Schema2.optionalKey(Schema2.Unknown),
+  cores: Schema3.optionalKey(Schema3.Unknown),
   /** `navigator.deviceMemory` (Chromium). */
-  memory: Schema2.optionalKey(Schema2.Unknown),
+  memory: Schema3.optionalKey(Schema3.Unknown),
   /** `navigator.connection.effectiveType` (Chromium). */
-  connection: Schema2.optionalKey(Schema2.Unknown),
+  connection: Schema3.optionalKey(Schema3.Unknown),
   /** `navigator.connection.saveData` (Chromium). */
-  save_data: Schema2.optionalKey(Schema2.Unknown)
+  save_data: Schema3.optionalKey(Schema3.Unknown)
 });
-var is_language = Schema2.is(Language);
-var decode_display = Schema2.decodeUnknownOption(Display);
-var decode_touch_points = Schema2.decodeUnknownOption(TouchPoints);
-var decode_cores = Schema2.decodeUnknownOption(Cores);
-var decode_memory = Schema2.decodeUnknownOption(Memory);
-var decode_connection = Schema2.decodeUnknownOption(Connection);
-var decode_true = Schema2.decodeUnknownOption(Schema2.Literal(true));
+var is_language = Schema3.is(Language);
+var decode_display = Schema3.decodeUnknownOption(Display);
+var decode_touch_points = Schema3.decodeUnknownOption(TouchPoints);
+var decode_cores = Schema3.decodeUnknownOption(Cores);
+var decode_memory = Schema3.decodeUnknownOption(Memory);
+var decode_connection = Schema3.decodeUnknownOption(Connection);
+var decode_true = Schema3.decodeUnknownOption(Schema3.Literal(true));
 var ROBOT_ASNS = [15169, 396982, 19527, 36040];
-var robot_network = Schema2.is(Schema2.Literals(ROBOT_ASNS));
-var ReplayWhere = Schema2.Struct({
+var robot_network = Schema3.is(Schema3.Literals(ROBOT_ASNS));
+var ReplayWhere = Schema3.Struct({
   chunks: Count2,
   /** Two letters, as Cloudflare reads the address; empty when it could not. */
-  country: Schema2.String,
-  device: Schema2.Literals(["phone", "tablet", "desktop"]),
-  browser: Schema2.String,
+  country: Schema3.String,
+  device: Schema3.Literals(["phone", "tablet", "desktop"]),
+  browser: Schema3.String,
   /**
    * The system under the browser (`os_of`), the town Cloudflare reads the
    * address to be in, and whether the visit came from a known robot's
    * network (`robot_network`). An older head has none of these, nor of the
    * keys below.
    */
-  os: Schema2.optionalKey(Schema2.String),
-  city: Schema2.optionalKey(Schema2.String),
-  bot: Schema2.optionalKey(Schema2.Boolean),
+  os: Schema3.optionalKey(Schema3.String),
+  city: Schema3.optionalKey(Schema3.String),
+  bot: Schema3.optionalKey(Schema3.Boolean),
+  /**
+   * Who made it, and what said so (`../who`, v0.15.0): a person's when it says nothing. The browser's own name
+   * is read for it and not kept.
+   */
+  who: Schema3.optionalKey(Who),
+  why: Schema3.optionalKey(Why),
   /**
    * More of what Cloudflare reads off the address, each only when it said it:
    * the region (*California*, *Bangkok*), the
@@ -289,33 +336,33 @@ var ReplayWhere = Schema2.Struct({
    * the data centre that answered (`OSL`) and the round trip to it in ms
    * (`clientTcpRtt`). Never the postal code or the coordinates.
    */
-  region: Schema2.optionalKey(Schema2.String),
-  continent: Schema2.optionalKey(Schema2.String),
-  network: Schema2.optionalKey(Schema2.String),
-  asn: Schema2.optionalKey(Schema2.Int),
-  colo: Schema2.optionalKey(Schema2.String),
-  rtt_ms: Schema2.optionalKey(Schema2.Int)
+  region: Schema3.optionalKey(Schema3.String),
+  continent: Schema3.optionalKey(Schema3.String),
+  network: Schema3.optionalKey(Schema3.String),
+  asn: Schema3.optionalKey(Schema3.Int),
+  colo: Schema3.optionalKey(Schema3.String),
+  rtt_ms: Schema3.optionalKey(Schema3.Int)
 });
-var Replay = Schema2.Struct({
-  name: Schema2.String.check(Schema2.isPattern(REPLAY_NAME)),
+var Replay = Schema3.Struct({
+  name: Schema3.String.check(Schema3.isPattern(REPLAY_NAME)),
   ...ReplayHead.fields,
   ...ReplayWhere.fields
 });
-var ReplayList = Schema2.Struct({
-  replays: Schema2.Array(Replay),
-  cursor: Schema2.NullOr(Schema2.String)
+var ReplayList = Schema3.Struct({
+  replays: Schema3.Array(Replay),
+  cursor: Schema3.NullOr(Schema3.String)
 });
-var ReplayOpened = Schema2.Struct({
+var ReplayOpened = Schema3.Struct({
   replay: Replay,
-  chunks: Schema2.Array(Count2)
+  chunks: Schema3.Array(Count2)
 });
-var HeadStored = Schema2.fromJsonString(
-  Schema2.Struct({ ...ReplayHead.fields, ...ReplayWhere.fields })
+var HeadStored = Schema3.fromJsonString(
+  Schema3.Struct({ ...ReplayHead.fields, ...ReplayWhere.fields })
 );
 var END = 9999999999999;
 var replay_name = (started, id) => `${String(END - Num.clamp(Math.trunc(started), { minimum: 0, maximum: END })).padStart(13, "0")}-${id}`;
-var decode_id = Schema2.decodeUnknownOption(ReplayId);
-var decode_seq = Schema2.decodeUnknownOption(ChunkSeq);
+var decode_id = Schema3.decodeUnknownOption(ReplayId);
+var decode_seq = Schema3.decodeUnknownOption(ChunkSeq);
 var id_of_name = (name) => Option.fromNullishOr(REPLAY_NAME.exec(name)?.[2]).pipe(Option.flatMap(decode_id), Option.getOrNull);
 var head_key = (name) => `heads/${name}`;
 var HEADS = "heads/";
@@ -346,118 +393,120 @@ var SYSTEM_SIGNS = [
 var browser_of = (agent) => named(BROWSER_SIGNS, agent);
 var os_of = (agent) => named(SYSTEM_SIGNS, agent);
 var device_of = (agent) => /iPad|Tablet|Android(?!.*Mobile)/.test(agent) ? "tablet" : /Mobi|iPhone|Android/.test(agent) ? "phone" : "desktop";
-var DomEvent = Schema2.Struct({
-  type: Schema2.Finite,
-  timestamp: Schema2.Finite,
-  data: Schema2.optionalKey(Schema2.Unknown),
+var DomEvent = Schema3.Struct({
+  type: Schema3.Finite,
+  timestamp: Schema3.Finite,
+  data: Schema3.optionalKey(Schema3.Unknown),
   /** Set by rrweb's own player as it plays, never recorded. */
-  delay: Schema2.optionalKey(Schema2.Finite)
+  delay: Schema3.optionalKey(Schema3.Finite)
 });
-var DomEventsJson = DomEvent.pipe(Schema2.Array, Schema2.fromJsonString);
-var DomAttribute = Schema2.Union([Schema2.String, Schema2.Finite, Schema2.Boolean, Schema2.Null]);
-var DomChildren = Schema2.Array(Schema2.suspend(() => DomNode));
-var DomNode = Schema2.Union([
-  Schema2.Struct({
-    type: Schema2.Literal(0),
-    id: Schema2.Finite,
+var DomEventsJson = DomEvent.pipe(Schema3.Array, Schema3.fromJsonString);
+var DomAttribute = Schema3.Union([Schema3.String, Schema3.Finite, Schema3.Boolean, Schema3.Null]);
+var DomChildren = Schema3.Array(Schema3.suspend(() => DomNode));
+var DomNode = Schema3.Union([
+  Schema3.Struct({
+    type: Schema3.Literal(0),
+    id: Schema3.Finite,
     childNodes: DomChildren,
-    compatMode: Schema2.optionalKey(Schema2.String)
+    compatMode: Schema3.optionalKey(Schema3.String)
   }),
-  Schema2.Struct({
-    type: Schema2.Literal(1),
-    id: Schema2.Finite,
-    name: Schema2.String,
-    publicId: Schema2.String,
-    systemId: Schema2.String
+  Schema3.Struct({
+    type: Schema3.Literal(1),
+    id: Schema3.Finite,
+    name: Schema3.String,
+    publicId: Schema3.String,
+    systemId: Schema3.String
   }),
-  Schema2.Struct({
-    type: Schema2.Literal(2),
-    id: Schema2.Finite,
-    tagName: Schema2.String,
-    attributes: Schema2.Record(Schema2.String, DomAttribute),
+  Schema3.Struct({
+    type: Schema3.Literal(2),
+    id: Schema3.Finite,
+    tagName: Schema3.String,
+    attributes: Schema3.Record(Schema3.String, DomAttribute),
     childNodes: DomChildren,
-    isSVG: Schema2.optionalKey(Schema2.Literal(true)),
-    needBlock: Schema2.optionalKey(Schema2.Boolean)
+    isSVG: Schema3.optionalKey(Schema3.Literal(true)),
+    needBlock: Schema3.optionalKey(Schema3.Boolean)
   }),
-  Schema2.Struct({
-    type: Schema2.Literal(3),
-    id: Schema2.Finite,
-    textContent: Schema2.String,
-    isStyle: Schema2.optionalKey(Schema2.Literal(true))
+  Schema3.Struct({
+    type: Schema3.Literal(3),
+    id: Schema3.Finite,
+    textContent: Schema3.String,
+    isStyle: Schema3.optionalKey(Schema3.Literal(true))
   }),
-  Schema2.Struct({ type: Schema2.Literals([4, 5]), id: Schema2.Finite, textContent: Schema2.String })
+  Schema3.Struct({ type: Schema3.Literals([4, 5]), id: Schema3.Finite, textContent: Schema3.String })
 ]);
-var DomOffset = Schema2.Struct({ left: Schema2.Finite, top: Schema2.Finite });
-var CanvasColours = Schema2.Struct({
-  matrix: Schema2.Literals(COLOUR_MATRIX),
-  primaries: Schema2.Literals(COLOUR_PRIMARIES),
-  transfer: Schema2.Literals(COLOUR_TRANSFER),
-  fullRange: Schema2.Boolean
+var DomOffset = Schema3.Struct({ left: Schema3.Finite, top: Schema3.Finite });
+var CanvasColours = Schema3.Struct({
+  matrix: Schema3.Literals(COLOUR_MATRIX),
+  primaries: Schema3.Literals(COLOUR_PRIMARIES),
+  transfer: Schema3.Literals(COLOUR_TRANSFER),
+  fullRange: Schema3.Boolean
 });
-var CanvasKey = Schema2.Struct({
-  codec: Schema2.Literals(CANVAS_CODECS),
-  width: Schema2.Int,
-  height: Schema2.Int,
-  alpha: Schema2.optionalKey(Schema2.Literal(true)),
-  colours: Schema2.optionalKey(CanvasColours)
+var CanvasKey = Schema3.Struct({
+  codec: Schema3.Literals(CANVAS_CODECS),
+  width: Schema3.Int,
+  height: Schema3.Int,
+  alpha: Schema3.optionalKey(Schema3.Literal(true)),
+  colours: Schema3.optionalKey(CanvasColours)
 });
-var CanvasFrame = Schema2.Struct({
-  n: Schema2.Int,
-  bytes: Schema2.String,
-  key: Schema2.optionalKey(CanvasKey)
+var CanvasFrame = Schema3.Struct({
+  n: Schema3.Int,
+  bytes: Schema3.String,
+  key: Schema3.optionalKey(CanvasKey)
 });
-var DomWords = Schema2.Struct({ hidden: Schema2.String });
-var DrawnReport = Schema2.Struct({ player: Schema2.String, problem: Schema2.Literals(REPLAY_PROBLEMS) });
-var DrawnDocument = Schema2.Struct({
-  documentElement: Schema2.Unknown,
-  body: Schema2.NullOr(Schema2.Struct({ childElementCount: Count2 }))
+var DomWords = Schema3.Struct({ hidden: Schema3.String });
+var DrawnReport = Schema3.Struct({ player: Schema3.String, problem: Schema3.Literals(REPLAY_PROBLEMS) });
+var DrawnDocument = Schema3.Struct({
+  documentElement: Schema3.Unknown,
+  body: Schema3.NullOr(Schema3.Struct({ childElementCount: Count2 }))
 });
-var TagsSaid = Schema2.Record(Schema2.String, Schema2.Unknown);
+var TagsSaid = Schema3.Record(Schema3.String, Schema3.Unknown);
 
 // src/sources/shape.ts
-import * as Schema3 from "effect/Schema";
+import * as Schema4 from "effect/Schema";
 var CHANNELS = ["ads", "search", "social", "ai", "messaging", "email", "site", "direct"];
-var Channel = Schema3.Literals(CHANNELS);
-var NamedChannel = Schema3.Literals(["ads", "search", "social", "ai", "messaging", "email", "site"]);
+var Channel2 = Schema4.Literals(CHANNELS);
+var NamedChannel = Schema4.Literals(["ads", "search", "social", "ai", "messaging", "email", "site"]);
 var NAME_MOST = 100;
-var Source = Schema3.Union([
-  Schema3.Struct({ channel: Schema3.Literal("direct") }),
-  Schema3.Struct({ channel: NamedChannel, name: Schema3.String.check(Schema3.isMinLength(1), Schema3.isMaxLength(NAME_MOST)) })
+var Source = Schema4.Union([
+  Schema4.Struct({ channel: Schema4.Literal("direct") }),
+  Schema4.Struct({ channel: NamedChannel, name: Schema4.String.check(Schema4.isMinLength(1), Schema4.isMaxLength(NAME_MOST)) })
 ]);
 var SIGNALS = ["stayed", "left", "deep", "problem", "vain", "step", "goal"];
-var Signal = Schema3.Literals(SIGNALS);
-var Came = Schema3.Struct({
+var Signal = Schema4.Literals(SIGNALS);
+var Came = Schema4.Struct({
   /** The page or only the host it came from; empty for none. */
-  referrer: Schema3.optionalKey(Schema3.String),
+  referrer: Schema4.optionalKey(Schema4.String),
   /** The landing link's `utm_*` tags. */
-  utm: Schema3.optionalKey(Schema3.Struct({ source: Schema3.optionalKey(Schema3.String), medium: Schema3.optionalKey(Schema3.String) })),
+  utm: Schema4.optionalKey(Schema4.Struct({ source: Schema4.optionalKey(Schema4.String), medium: Schema4.optionalKey(Schema4.String) })),
   /** The name of the ad click's id the link carried (`gclid`), never its value. */
-  ad: Schema3.optionalKey(Schema3.String),
+  ad: Schema4.optionalKey(Schema4.String),
   /** The app whose own browser opened the page (`LinkedIn`), for a product that keeps it: such an app often says no referrer. */
-  app: Schema3.optionalKey(Schema3.String)
+  app: Schema4.optionalKey(Schema4.String)
 });
-var Went = Schema3.Struct({
+var Went = Schema4.Struct({
   /** How long it ran. */
-  ms: Schema3.Finite,
+  ms: Schema4.Finite,
   /** The pages it opened, counted. */
-  opened: Schema3.Finite,
+  opened: Schema4.Finite,
   /** How far down a page it got, at most, in %: the marks format's own. */
-  depth: Schema3.optionalKey(Schema3.Finite),
+  depth: Schema4.optionalKey(Schema4.Finite),
   /** Its story's summary: none for a visit recorded without one. */
-  story: Schema3.optionalKey(StorySummary)
+  story: Schema4.optionalKey(StorySummary)
 });
-var Visit = Schema3.Struct({
+var Visit = Schema4.Struct({
   ...Came.fields,
   ...Went.fields,
   /** From a known robot's network: counted apart, never among people. */
-  bot: Schema3.optionalKey(Schema3.Boolean)
+  bot: Schema4.optionalKey(Schema4.Boolean),
+  /** Who made it (`../who`): a person when it says nothing. Anybody else is counted apart too. */
+  who: Schema4.optionalKey(Who)
 });
-var Count3 = Schema3.Int.check(Schema3.isGreaterThanOrEqualTo(0));
-var Tally = Schema3.Struct({
+var Count3 = Schema4.Int.check(Schema4.isGreaterThanOrEqualTo(0));
+var Tally = Schema4.Struct({
   visits: Count3,
   /** Those with a story: what `problem`, `vain`, `step` and `goal` are counted among. */
   told: Count3,
-  signals: Schema3.Struct({
+  signals: Schema4.Struct({
     stayed: Count3,
     left: Count3,
     deep: Count3,
@@ -467,72 +516,73 @@ var Tally = Schema3.Struct({
     goal: Count3
   })
 });
-var ChannelTally = Schema3.Struct({ channel: Channel, ...Tally.fields });
-var SourceTally = Schema3.Struct({ source: Source, ...Tally.fields });
-var StepTally = Schema3.Struct({ name: Schema3.String, visits: Count3 });
-var SourcesTable = Schema3.Struct({
+var ChannelTally = Schema4.Struct({ channel: Channel2, ...Tally.fields });
+var SourceTally = Schema4.Struct({ source: Source, ...Tally.fields });
+var StepTally = Schema4.Struct({ name: Schema4.String, visits: Count3 });
+var SourcesTable = Schema4.Struct({
   /** Every visit counted. */
   all: Tally,
-  channels: Schema3.Array(ChannelTally),
+  channels: Schema4.Array(ChannelTally),
   /** The sources with the most visits, `SOURCES_KEPT` of them. */
-  sources: Schema3.Array(SourceTally),
+  sources: Schema4.Array(SourceTally),
   /** What the sources past those hold: how many sources, and their visits. */
-  rest: Schema3.Struct({ sources: Count3, visits: Count3 }),
-  steps: Schema3.Array(StepTally),
-  /** The visits left out of every count: a known robot's network. */
-  robots: Count3
+  rest: Schema4.Struct({ sources: Count3, visits: Count3 }),
+  steps: Schema4.Array(StepTally),
+  /** The visits left out of every count: robots, and our own (the owner's, an agent's, a test's; v0.15.0). */
+  robots: Count3,
+  ours: Schema4.optionalKey(Count3)
 });
-var Device = Schema3.Literals(["phone", "tablet", "desktop"]);
-var SourcesAnswer = Schema3.Struct({
+var Device = Schema4.Literals(["phone", "tablet", "desktop"]);
+var SourcesAnswer = Schema4.Struct({
   ...SourcesTable.fields,
-  covers: Schema3.Struct({
+  covers: Schema4.Struct({
     /** The heads read for it, those on other devices with them. */
     read: Count3,
     /** Whether those were all there are of the time asked for; when not, they are the newest. */
-    whole: Schema3.Boolean,
+    whole: Schema4.Boolean,
     /** When the oldest read began, ms since 1970: none when there was none. */
-    since: Schema3.NullOr(Schema3.Finite)
+    since: Schema4.NullOr(Schema4.Finite)
   })
 });
 
 // src/api/index.ts
-var ReplayRefused = class extends Schema4.TaggedError()(
+var ReplayRefused = class extends Schema5.TaggedError()(
   "ReplayRefused",
-  { reason: Schema4.Literals(["head", "ahead", "empty", "unreadable"]) },
+  { reason: Schema5.Literals(["head", "ahead", "empty", "unreadable"]) },
   { httpApiStatus: 400 }
 ) {
 };
-var ReplayTooLarge = class extends Schema4.TaggedError()(
+var ReplayTooLarge = class extends Schema5.TaggedError()(
   "ReplayTooLarge",
   {},
   { httpApiStatus: 413 }
 ) {
 };
-var ReplayTooMany = class extends Schema4.TaggedError()(
+var ReplayTooMany = class extends Schema5.TaggedError()(
   "ReplayTooMany",
   {},
   { httpApiStatus: 429 }
 ) {
 };
-var ReplayOver = class extends Schema4.TaggedError()(
+var ReplayOver = class extends Schema5.TaggedError()(
   "ReplayOver",
   {},
   { httpApiStatus: 410 }
 ) {
 };
-var ReplayNotFound = class extends Schema4.TaggedError()(
+var ReplayNotFound = class extends Schema5.TaggedError()(
   "ReplayNotFound",
   {},
   { httpApiStatus: 404 }
 ) {
 };
-var ReplayUnavailable = class extends Schema4.TaggedError()(
+var ReplayUnavailable = class extends Schema5.TaggedError()(
   "ReplayUnavailable",
   {},
   { httpApiStatus: 502 }
 ) {
 };
-var ReplayForbidden = class extends Schema4.TaggedError()(
+var ReplayForbidden = class extends Schema5.TaggedError()(
   "ReplayForbidden",
   {},
   { httpApiStatus: 403 }
@@ -547,27 +597,27 @@ var ReplayWatcher = class extends HttpApiMiddleware.Service()(
   { error: ReplayForbidden }
 ) {
 };
-var IdParam = Schema4.String.check(Schema4.isPattern(REPLAY_ID));
-var SeqParam = Schema4.Int.check(Schema4.isBetween({ minimum: 0, maximum: MAX_SEQ }));
-var NameParam = Schema4.String.check(Schema4.isPattern(REPLAY_NAME));
-var HeadInHeader = Schema4.fromJsonString(ReplayHead);
-var ChunkBytes = Schema4.Uint8Array.pipe(
+var IdParam = Schema5.String.check(Schema5.isPattern(REPLAY_ID));
+var SeqParam = Schema5.Int.check(Schema5.isBetween({ minimum: 0, maximum: MAX_SEQ }));
+var NameParam = Schema5.String.check(Schema5.isPattern(REPLAY_NAME));
+var HeadInHeader = Schema5.fromJsonString(ReplayHead);
+var ChunkBytes = Schema5.Uint8Array.pipe(
   HttpApiSchema.asUint8Array({ contentType: "application/octet-stream" })
 );
-var DrawnReport2 = Schema4.Struct({
-  player: Schema4.String.check(Schema4.isPattern(PLAYER_NAME)),
-  problem: Schema4.Literals(REPLAY_PROBLEMS)
+var DrawnReport2 = Schema5.Struct({
+  player: Schema5.String.check(Schema5.isPattern(PLAYER_NAME)),
+  problem: Schema5.Literals(REPLAY_PROBLEMS)
 });
-var ProbeTaken = Schema4.Struct({
+var ProbeTaken = Schema5.Struct({
   replay: Replay,
-  chunks: Schema4.Array(Schema4.String.check(Schema4.isBase64()))
+  chunks: Schema5.Array(Schema5.String.check(Schema5.isBase64()))
 });
-var FromParam = Schema4.String.check(
-  Schema4.isPattern(/^(?:(?:ads|search|social|ai|messaging|email|site)(?::\s*\S.*)?|direct)$/),
-  Schema4.isMaxLength(NAME_MOST + 20)
+var FromParam = Schema5.String.check(
+  Schema5.isPattern(/^(?:(?:ads|search|social|ai|messaging|email|site)(?::\s*\S.*)?|direct)$/),
+  Schema5.isMaxLength(NAME_MOST + 20)
 );
-var DaysParam = Schema4.Int.check(Schema4.isBetween({ minimum: 1, maximum: 366 }));
-var ReplayHealth = Schema4.Struct({ undrawn: Schema4.Int, since: Schema4.Int });
+var DaysParam = Schema5.Int.check(Schema5.isBetween({ minimum: 1, maximum: 366 }));
+var ReplayHealth = Schema5.Struct({ undrawn: Schema5.Int, since: Schema5.Int });
 var IngestApi = class extends HttpApiGroup.make("ingest").add(
   HttpApiEndpoint.post("chunk", "/replay/:id/:seq", {
     params: { id: IdParam, seq: SeqParam },
@@ -578,14 +628,14 @@ var IngestApi = class extends HttpApiGroup.make("ingest").add(
   }).middleware(ReplayDoor),
   HttpApiEndpoint.post("forget", "/replay/:id/forget", {
     params: { id: IdParam },
-    query: { started: Schema4.Int },
+    query: { started: Schema5.Int },
     success: HttpApiSchema.NoContent,
     error: [ReplayTooMany, ReplayUnavailable]
   }),
   // The nightly probe reads its own visit back, once: only ever one a `probe` browser sent.
   HttpApiEndpoint.post("probe", "/replay/:id/probe", {
     params: { id: IdParam },
-    query: { started: Schema4.Int },
+    query: { started: Schema5.Int },
     success: ProbeTaken,
     error: [ReplayNotFound, ReplayTooMany, ReplayUnavailable]
   }),
@@ -601,11 +651,11 @@ var WatchApi = class extends HttpApiGroup.make("watch").add(
     // `story`: only visits whose story says it — `problem`, `error`, `rage`, `reached:<step>`… (`story_filter_of`).
     // `from`, `device`, `days`: only those of a source, on a device, of the last days, as a table counted them.
     query: {
-      cursor: Schema4.optional(Schema4.String),
-      story: Schema4.optional(Schema4.String.check(Schema4.isMaxLength(60))),
-      from: Schema4.optional(FromParam),
-      device: Schema4.optional(Device),
-      days: Schema4.optional(DaysParam)
+      cursor: Schema5.optional(Schema5.String),
+      story: Schema5.optional(Schema5.String.check(Schema5.isMaxLength(60))),
+      from: Schema5.optional(FromParam),
+      device: Schema5.optional(Device),
+      days: Schema5.optional(DaysParam)
     },
     success: ReplayList,
     error: ReplayUnavailable
@@ -613,9 +663,9 @@ var WatchApi = class extends HttpApiGroup.make("watch").add(
   // Where visits come from and how they went (`../sources`). `goal`: the steps that are the product's goal, by commas.
   HttpApiEndpoint.get("sources", "/replays/sources", {
     query: {
-      days: Schema4.optional(DaysParam),
-      device: Schema4.optional(Device),
-      goal: Schema4.optional(Schema4.String.check(Schema4.isMaxLength(500)))
+      days: Schema5.optional(DaysParam),
+      device: Schema5.optional(Device),
+      goal: Schema5.optional(Schema5.String.check(Schema5.isMaxLength(500)))
     },
     success: SourcesAnswer,
     error: ReplayUnavailable
@@ -632,7 +682,7 @@ var WatchApi = class extends HttpApiGroup.make("watch").add(
   }),
   HttpApiEndpoint.post("forget", "/replays/:name/forget", {
     params: { name: NameParam },
-    success: Schema4.Struct({ forgotten: Schema4.Boolean }),
+    success: Schema5.Struct({ forgotten: Schema5.Boolean }),
     error: [ReplayNotFound, ReplayUnavailable]
   }),
   HttpApiEndpoint.post("drawn", "/replays/:name/drawn", {
@@ -662,13 +712,44 @@ import * as ManagedRuntime from "effect/ManagedRuntime";
 import * as Option2 from "effect/Option";
 import * as Order from "effect/Order";
 import * as Predicate8 from "effect/Predicate";
-import * as Schema5 from "effect/Schema";
+import * as Schema6 from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 // src/seams/index.ts
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+
+// src/who/agent.ts
+var MACHINE = /bot|crawl|spider|slurp|lighthouse|headless|preview|facebookexternalhit|embedly|happydom|jsdom|moto g power \(2022\)\)/i;
+var brands_told = (brands) => {
+  const named5 = brands ?? [];
+  return named5.length > 0 && (named5.some((brand2) => MACHINE.test(brand2)) || named5.every((brand2) => brand2 === "Chromium" || brand2 === "Google Chrome"));
+};
+var brands_in = (header) => Array.from(header.matchAll(/"([^"]*)";v=/g), (found2) => found2[1] ?? "");
+var SCRIPT = /^(curl|wget|python|node|undici|go-http-client|ruby|java|axios)\b/i;
+var says_machine = (agent) => MACHINE.test(agent) || SCRIPT.test(agent);
+var AI_AGENT = /\bClaude\/\d/;
+
+// src/who/index.ts
+var PERSON = { who: "person", why: "none" };
+var own_build = (channel) => channel === "simulator" || channel === "debug" || channel === "cable";
+var owners = (why, evidence) => ({ who: AI_AGENT.test(evidence.agent ?? "") ? "claude" : "owner", why });
+var who_of = (evidence) => {
+  if (evidence.hand) return { who: evidence.hand, why: "hand" };
+  if (evidence.mark) return evidence.mark === "owner" ? owners("mark", evidence) : { who: evidence.mark, why: "mark" };
+  if (evidence.session === true) return owners("session", evidence);
+  if (evidence.account === true) return owners("account", evidence);
+  if (evidence.shop === true) return { who: "test", why: "shop" };
+  if (evidence.payment === true) return { who: "test", why: "payment" };
+  if (AI_AGENT.test(evidence.agent ?? "")) return { who: "claude", why: "agent" };
+  if (own_build(evidence.channel)) return { who: "test", why: "build" };
+  if (says_machine(evidence.agent ?? "") || brands_told(brands_in(evidence.brands ?? ""))) return { who: "robot", why: "automated" };
+  if (evidence.robot_network === true) return { who: "robot", why: "network" };
+  return PERSON;
+};
+var is_person = (who) => (who ?? "person") === "person";
+var is_ours = (who) => who === "owner" || who === "claude" || who === "test";
 
 // src/seams/defaults.ts
 var DEFAULT_ENDPOINT = "/api";
@@ -779,6 +860,11 @@ var WORDS_EN = {
 var ReplayWords = Context.Reference("effect-session-replay/ReplayWords", {
   defaultValue: () => WORDS_EN
 });
+var ReplayOurs = /* @__PURE__ */ Context.Reference("effect-session-replay/ReplayOurs", {
+  defaultValue: () => ({
+    who: ({ headers }, seen) => Effect.succeed(who_of({ agent: headers["user-agent"], brands: headers["sec-ch-ua"], ...seen }))
+  })
+});
 var ReplayEvents = Context.Reference("effect-session-replay/ReplayEvents", { defaultValue: () => ({ begun: () => Effect.void }) });
 var ReplayShare = Context.Reference("effect-session-replay/ReplayShare", {
   defaultValue: () => OWN_VISIT
@@ -801,28 +887,28 @@ var replay_visits = (given) => ({
 });
 
 // src/server/bucket.ts
-var BucketCall = Schema5.Literals(["put", "get", "read", "list", "delete"]);
-var ErrorBucket = class extends Schema5.TaggedError()("ErrorBucket", {
+var BucketCall = Schema6.Literals(["put", "get", "read", "list", "delete"]);
+var ErrorBucket = class extends Schema6.TaggedError()("ErrorBucket", {
   call: BucketCall,
-  key: Schema5.String,
-  cause: Schema5.Defect()
+  key: Schema6.String,
+  cause: Schema6.Defect()
 }) {
 };
-var BucketMeta = Schema5.Record(Schema5.String, Schema5.String);
-var BucketObject = Schema5.Struct({
-  key: Schema5.String,
-  customMetadata: Schema5.optional(BucketMeta)
+var BucketMeta = Schema6.Record(Schema6.String, Schema6.String);
+var BucketObject = Schema6.Struct({
+  key: Schema6.String,
+  customMetadata: Schema6.optional(BucketMeta)
 });
-var BucketListing = Schema5.Struct({
-  prefix: Schema5.String,
-  limit: Schema5.optionalKey(Schema5.Int),
-  cursor: Schema5.optionalKey(Schema5.String),
-  include: Schema5.Literal("customMetadata").pipe(Schema5.Array, Schema5.optionalKey)
+var BucketListing = Schema6.Struct({
+  prefix: Schema6.String,
+  limit: Schema6.optionalKey(Schema6.Int),
+  cursor: Schema6.optionalKey(Schema6.String),
+  include: Schema6.Literal("customMetadata").pipe(Schema6.Array, Schema6.optionalKey)
 });
-var BucketPage = Schema5.Struct({
-  objects: Schema5.Array(BucketObject),
-  truncated: Schema5.Boolean,
-  cursor: Schema5.optionalKey(Schema5.String)
+var BucketPage = Schema6.Struct({
+  objects: Schema6.Array(BucketObject),
+  truncated: Schema6.Boolean,
+  cursor: Schema6.optionalKey(Schema6.String)
 });
 var ReplayObjects = class _ReplayObjects extends Context2.Service()(
   "effect-session-replay/ReplayObjects"
@@ -897,8 +983,8 @@ var delete_all = Effect2.fn("replay.bucket.delete_all")(function* (objects, keys
     discard: true
   });
 });
-var decode_offset = Schema5.decodeEffect(
-  Schema5.FiniteFromString.check(Schema5.isInt(), Schema5.isGreaterThanOrEqualTo(0))
+var decode_offset = Schema6.decodeEffect(
+  Schema6.FiniteFromString.check(Schema6.isInt(), Schema6.isGreaterThanOrEqualTo(0))
 );
 var page_of = Effect2.fnUntraced(function* (keys5, listing, most) {
   const from = yield* Option2.match(Option2.fromUndefinedOr(listing.cursor), {
@@ -939,7 +1025,7 @@ import * as Effect3 from "effect/Effect";
 import * as Layer3 from "effect/Layer";
 import * as Option3 from "effect/Option";
 import * as Predicate9 from "effect/Predicate";
-import * as Schema6 from "effect/Schema";
+import * as Schema7 from "effect/Schema";
 import * as SchemaIssue from "effect/SchemaIssue";
 import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http";
 
@@ -979,9 +1065,9 @@ var admitted = Effect3.gen(function* () {
 });
 var unavailable = (error) => refused(ReplayUnavailable.make(), error.reason, { "replay.key": error.key });
 var missing = (error) => error.reason === "not_found" ? refused(ReplayNotFound.make(), error.reason, { "replay.key": error.key }) : unavailable(error);
-var ErrorGzip = class extends Schema6.TaggedError()("ErrorGzip", {
-  bytes: Schema6.Int,
-  cause: Schema6.Defect()
+var ErrorGzip = class extends Schema7.TaggedError()("ErrorGzip", {
+  bytes: Schema7.Int,
+  cause: Schema7.Defect()
 }) {
 };
 var is_gzip = (bytes2) => bytes2[0] === 31 && bytes2[1] === 139;
@@ -1019,7 +1105,7 @@ import * as Effect7 from "effect/Effect";
 import * as Layer6 from "effect/Layer";
 import * as Num3 from "effect/Number";
 import * as Option11 from "effect/Option";
-import * as Schema11 from "effect/Schema";
+import * as Schema12 from "effect/Schema";
 import * as Stream4 from "effect/Stream";
 
 // src/story/model.ts
@@ -1099,10 +1185,10 @@ import * as Layer4 from "effect/Layer";
 import * as Option5 from "effect/Option";
 import * as Predicate11 from "effect/Predicate";
 import * as Record5 from "effect/Record";
-import * as Schema7 from "effect/Schema";
-var Kept = Schema7.Struct({
-  body: Schema7.NullOr(Schema7.instanceOf(ArrayBuffer)),
-  meta: Schema7.optionalKey(BucketMeta)
+import * as Schema8 from "effect/Schema";
+var Kept = Schema8.Struct({
+  body: Schema8.NullOr(Schema8.instanceOf(ArrayBuffer)),
+  meta: Schema8.optionalKey(BucketMeta)
 });
 var memory_objects = (objects, page = 2) => ({
   put: (key, body, meta) => Effect4.sync(() => {
@@ -1135,15 +1221,15 @@ import * as Clock from "effect/Clock";
 import * as Effect5 from "effect/Effect";
 import * as Layer5 from "effect/Layer";
 import * as Option6 from "effect/Option";
-import * as Schema8 from "effect/Schema";
+import * as Schema9 from "effect/Schema";
 import * as Stream2 from "effect/Stream";
 import { Base64 } from "effect/encoding";
 var PROBES = "probe/";
 var DRAWN = "drawn/";
 var HEALTH_MS = 26 * 60 * 60 * 1e3;
 var drawn_key = (visit, report) => `${DRAWN}${visit}/${report.player}/${report.problem}`;
-var DrawnMeta = Schema8.Struct({ at: Schema8.FiniteFromString });
-var decode_meta = Schema8.decodeUnknownOption(DrawnMeta);
+var DrawnMeta = Schema9.Struct({ at: Schema9.FiniteFromString });
+var decode_meta = Schema9.decodeUnknownOption(DrawnMeta);
 var heard_at = (object) => Option6.map(decode_meta(object.customMetadata), (meta) => meta.at);
 var keep_drawn = Effect5.fn("replay.drawn.keep")(function* (objects, visit, report) {
   const at = yield* Clock.currentTimeMillis;
@@ -1175,15 +1261,15 @@ import * as Clock2 from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect6 from "effect/Effect";
 import * as Option10 from "effect/Option";
-import * as Schema10 from "effect/Schema";
+import * as Schema11 from "effect/Schema";
 import * as Stream3 from "effect/Stream";
-import * as Struct9 from "effect/Struct";
+import * as Struct10 from "effect/Struct";
 
 // src/sources/source.ts
 import * as Arr8 from "effect/Array";
 import * as Option7 from "effect/Option";
 import * as Record7 from "effect/Record";
-import * as Schema9 from "effect/Schema";
+import * as Schema10 from "effect/Schema";
 import * as Str4 from "effect/String";
 
 // src/sources/known.ts
@@ -1373,7 +1459,7 @@ var source_of = (came) => {
     () => ({ channel: "direct" })
   );
 };
-var is_channel = Schema9.is(Schema9.Literals(CHANNELS));
+var is_channel = Schema10.is(Schema10.Literals(CHANNELS));
 var source_filter_of = (said2) => Option7.flatMap(Option7.fromNullishOr(said2), (word) => {
   const [channel, ...rest] = Str4.split(word, ":");
   const name = Option7.filter(Option7.some(Str4.trim(Arr8.join(rest, ":"))), Str4.isNonEmpty);
@@ -1419,7 +1505,8 @@ var visit_of_head = (head6) => ({
   ...some5("utm", head6.utm),
   ...some5("ad", head6.ad),
   ...some5("story", head6.story),
-  ...some5("bot", head6.bot)
+  ...some5("bot", head6.bot),
+  ...some5("who", head6.who)
 });
 
 // src/sources/sum.ts
@@ -1446,7 +1533,8 @@ var visit_read = (visit, goals = []) => ({
   signals: signals_of(visit, goals),
   told: Predicate12.isNotUndefined(visit.story),
   steps: visit.story?.steps ?? [],
-  robot: visit.bot === true
+  robot: visit.bot === true || visit.who === "robot",
+  ours: is_ours(visit.who)
 });
 var tally = (reads) => {
   const showing = (signal) => Arr11.countBy(reads, ({ signals }) => Arr11.contains(signals, signal));
@@ -1471,7 +1559,8 @@ var by_visits_then_name = Order3.combine(
   Order3.mapInput(Order3.String, ({ source }) => word_of2(source))
 );
 var sum_of = (reads, kept = SOURCES_KEPT) => {
-  const people = Arr11.filter(reads, ({ robot }) => !robot);
+  const others = Arr11.filter(reads, ({ ours }) => !ours);
+  const people = Arr11.filter(others, ({ robot }) => !robot);
   const channels = Arr11.map(CHANNELS, (channel) => ({ channel, ...tally(Arr11.filter(people, ({ source }) => source.channel === channel)) }));
   const by_source = Record9.values(Arr11.groupBy(people, ({ source }) => word_of2(source)));
   const sources = Arr11.map(by_source, (own) => ({ source: own[0].source, ...tally(own) }));
@@ -1490,18 +1579,19 @@ var sum_of = (reads, kept = SOURCES_KEPT) => {
     sources: Arr11.take(ranked, kept),
     rest: { sources: past.length, visits: Num2.sumAll(Arr11.map(past, ({ visits }) => visits)) },
     steps: Arr11.take(Arr11.sort(steps, most_first), STEPS_NAMED),
-    robots: reads.length - people.length
+    robots: others.length - people.length,
+    ours: reads.length - others.length
   };
 };
 
 // src/server/sources.ts
 var SOURCES_MOST = 5e3;
 var SOURCES_DAYS = 30;
-var Days = Schema10.Int.check(Schema10.isBetween({ minimum: 1, maximum: 366 }));
-var SourcesAsked = Schema10.Struct({
-  days: Schema10.optionalKey(Days),
-  device: Schema10.optionalKey(Device),
-  goals: Schema10.String.pipe(Schema10.Array, Schema10.optionalKey)
+var Days = Schema11.Int.check(Schema11.isBetween({ minimum: 1, maximum: 366 }));
+var SourcesAsked = Schema11.Struct({
+  days: Schema11.optionalKey(Days),
+  device: Schema11.optionalKey(Device),
+  goals: Schema11.String.pipe(Schema11.Array, Schema11.optionalKey)
 });
 var oldest_key = Effect6.fnUntraced(function* (days2) {
   const now = yield* Clock2.currentTimeMillis;
@@ -1518,7 +1608,7 @@ var among_said = ({ from, device, days: days2 }) => ({
 });
 var sources_in = Effect6.fn("replay.sources.sum")(function* (objects, row_of2, asked2) {
   const days2 = asked2.days ?? SOURCES_DAYS;
-  const on = Struct9.pick(asked2, ["device"]);
+  const on = Struct10.pick(asked2, ["device"]);
   const oldest = yield* oldest_key(days2);
   const reads = yield* listed(objects, { prefix: HEADS, include: ["customMetadata"] }).pipe(
     Stream3.takeWhile((object) => object.key <= oldest),
@@ -1554,16 +1644,16 @@ var sources_in = Effect6.fn("replay.sources.sum")(function* (objects, row_of2, a
 });
 
 // src/server/store.ts
-var ErrorReplays = class extends Schema11.TaggedError()("ErrorReplays", {
-  reason: Schema11.Literals(["not_found", "head", "store"]),
-  key: Schema11.String,
-  cause: Schema11.optionalKey(Schema11.Defect())
+var ErrorReplays = class extends Schema12.TaggedError()("ErrorReplays", {
+  reason: Schema12.Literals(["not_found", "head", "store"]),
+  key: Schema12.String,
+  cause: Schema12.optionalKey(Schema12.Defect())
 }) {
 };
 var LIST_PAGE = 50;
 var SCAN_MOST = 1e3;
-var decode_head = Schema11.decodeUnknownOption(HeadStored);
-var encode_head = Schema11.encodeEffect(HeadStored);
+var decode_head = Schema12.decodeUnknownOption(HeadStored);
+var encode_head = Schema12.encodeEffect(HeadStored);
 var id_in = (name) => Option11.fromNullOr(id_of_name(name));
 var row_of = (key, metadata) => {
   const name = key.slice(HEADS.length);
@@ -1672,6 +1762,25 @@ var plain = (objects) => ({
     const bytes2 = yield* found(kept, key);
     yield* Effect7.annotateCurrentSpan({ "replay.bytes": bytes2.byteLength });
     return bytes2;
+  }),
+  label: Effect7.fn("replay.store.label")(function* (name, said2) {
+    const key = head_key(name);
+    yield* named3(name);
+    const heads = yield* stored(objects.list({ prefix: key, limit: 1, include: ["customMetadata"] }));
+    const row = yield* found(
+      Option11.flatMap(
+        Arr13.findFirst(heads.objects, (object) => object.key === key),
+        (object) => row_of(object.key, object.customMetadata)
+      ),
+      key
+    );
+    const { name: _, ...head6 } = row;
+    const written = yield* encode_head({ ...head6, ...said2 }).pipe(
+      Effect7.mapError((cause) => ErrorReplays.make({ reason: "head", key, cause }))
+    );
+    yield* stored(objects.put(key, null, { head: written }));
+    yield* Effect7.annotateCurrentSpan({ "replay.who": said2.who, "replay.why": said2.why });
+    return { who: row.who ?? PERSON.who, why: row.why ?? PERSON.why };
   }),
   forget: Effect7.fn("replay.store.forget")(function* (name) {
     const id = yield* named3(name);
@@ -1808,50 +1917,52 @@ var funnels_of = (visits, steps) => ({
 });
 
 // src/funnel/wire.ts
-import * as Schema13 from "effect/Schema";
+import * as Schema14 from "effect/Schema";
 import { HttpApi as HttpApi2, HttpApiEndpoint as HttpApiEndpoint2, HttpApiGroup as HttpApiGroup2 } from "effect/http-api";
 
 // src/funnel/shape.ts
-import * as Schema12 from "effect/Schema";
+import * as Schema13 from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
-var Count4 = Schema12.Int.check(Schema12.isGreaterThanOrEqualTo(0));
-var Moment2 = Schema12.Int.check(Schema12.isGreaterThanOrEqualTo(0));
-var FunnelStep = Schema12.String.check(Schema12.isPattern(FUNNEL_STEP));
-var FunnelSteps = Schema12.Array(FunnelStep).check(Schema12.isMinLength(1), Schema12.isMaxLength(FUNNEL_STEPS_MOST));
-var FunnelStepsSaid = Schema12.String.pipe(
-  Schema12.decodeTo(FunnelSteps, SchemaTransformation.transform({ decode: funnel_steps_in, encode: funnel_steps_said }))
+var Count4 = Schema13.Int.check(Schema13.isGreaterThanOrEqualTo(0));
+var Moment2 = Schema13.Int.check(Schema13.isGreaterThanOrEqualTo(0));
+var FunnelStep = Schema13.String.check(Schema13.isPattern(FUNNEL_STEP));
+var FunnelSteps = Schema13.Array(FunnelStep).check(Schema13.isMinLength(1), Schema13.isMaxLength(FUNNEL_STEPS_MOST));
+var FunnelStepsSaid = Schema13.String.pipe(
+  Schema13.decodeTo(FunnelSteps, SchemaTransformation.transform({ decode: funnel_steps_in, encode: funnel_steps_said }))
 );
-var FunnelPeriod = Schema12.Struct({ since: Schema12.optional(Moment2), until: Schema12.optional(Moment2) });
-var FunnelVisit = Schema12.Struct({
-  pages: Schema12.Array(Schema12.String),
-  story: Schema12.Struct({
-    steps: Schema12.Array(Schema12.String),
-    when: Schema12.Int.pipe(Schema12.Array, Schema12.optionalKey)
-  }).pipe(Schema12.NullishOr, Schema12.optionalKey)
+var FunnelPeriod = Schema13.Struct({ since: Schema13.optional(Moment2), until: Schema13.optional(Moment2) });
+var FunnelVisit = Schema13.Struct({
+  pages: Schema13.Array(Schema13.String),
+  story: Schema13.Struct({
+    steps: Schema13.Array(Schema13.String),
+    when: Schema13.Int.pipe(Schema13.Array, Schema13.optionalKey)
+  }).pipe(Schema13.NullishOr, Schema13.optionalKey)
 });
 var FunnelDevice = Replay.fields.device;
-var FunnelRow = Schema12.Struct({
+var FunnelRow = Schema13.Struct({
   step: FunnelStep,
   reached: Count4,
   skipped: Count4,
   left: Count4,
-  wait: Schema12.optionalKey(Schema12.Struct({ seconds: Count4, visits: Count4 }))
+  wait: Schema13.optionalKey(Schema13.Struct({ seconds: Count4, visits: Count4 }))
 });
-var Funnel = Schema12.Struct({
+var Funnel = Schema13.Struct({
   visits: Count4,
   unsaid: Count4,
   before: Count4,
-  rows: Schema12.Array(FunnelRow)
+  rows: Schema13.Array(FunnelRow)
 });
-var Funnels = Schema12.Struct({
+var Funnels = Schema13.Struct({
   all: Funnel,
-  devices: Schema12.Struct({ phone: Funnel, tablet: Funnel, desktop: Funnel })
+  devices: Schema13.Struct({ phone: Funnel, tablet: Funnel, desktop: Funnel })
 });
-var FunnelAnswer = Schema12.Struct({
+var FunnelAnswer = Schema13.Struct({
   since: Moment2,
   until: Moment2,
-  whole: Schema12.Boolean,
+  whole: Schema13.Boolean,
   robots: Count4,
+  /** Our own visits, left out too: the owner's, an agent's, a test's (v0.15.0). */
+  ours: Schema13.optionalKey(Count4),
   ...Funnels.fields
 });
 
@@ -1863,10 +1974,10 @@ var FunnelApi = class extends HttpApiGroup2.make("funnel").add(
     query: {
       ...PERIOD,
       /** How many of the steps lie behind them (`how_far`): 0, those that left before the first. */
-      far: Schema13.Int.check(Schema13.isBetween({ minimum: 0, maximum: FUNNEL_STEPS_MOST })),
-      device: Schema13.optional(FunnelDevice),
+      far: Schema14.Int.check(Schema14.isBetween({ minimum: 0, maximum: FUNNEL_STEPS_MOST })),
+      device: Schema14.optional(FunnelDevice),
       /** From the page before. */
-      cursor: Schema13.optional(Schema13.Int.check(Schema13.isGreaterThanOrEqualTo(0)))
+      cursor: Schema14.optional(Schema14.Int.check(Schema14.isGreaterThanOrEqualTo(0)))
     },
     success: ReplayList,
     error: ReplayUnavailable
@@ -1895,14 +2006,18 @@ var visits_in = Effect8.fn("replay.funnel.read")(function* ({ since, until }) {
   const oldest = Option13.match(Arr16.last(rows), { onNone: () => since ?? end, onSome: (row) => row.started });
   const from = whole3 ? since ?? oldest : Math.max(since ?? 0, oldest);
   const within = Arr16.filter(rows, (row) => row.started >= from && row.started < end);
-  const visits = Arr16.filter(within, (row) => row.bot !== true);
+  const others = Arr16.filter(within, (row) => !is_ours(row.who));
+  const visits = Arr16.filter(others, (row) => row.bot !== true && is_person(row.who));
+  const robots = others.length - visits.length;
+  const ours = within.length - others.length;
   yield* Effect8.annotateCurrentSpan({
     "replay.heads": rows.length,
     "replay.visits": visits.length,
-    "replay.robots": within.length - visits.length,
+    "replay.robots": robots,
+    "replay.ours": ours,
     "replay.whole": whole3
   });
-  return { visits, since: from, until: end, whole: whole3, robots: within.length - visits.length };
+  return { visits, since: from, until: end, whole: whole3, robots, ours };
 });
 var funnel_endpoint = /* @__PURE__ */ HttpApiBuilder.endpoint(
   ReplayFunnelApi,
@@ -1937,19 +2052,19 @@ import * as Layer7 from "effect/Layer";
 import * as Option14 from "effect/Option";
 import * as Predicate13 from "effect/Predicate";
 import * as Record11 from "effect/Record";
-import * as Schema14 from "effect/Schema";
+import * as Schema15 from "effect/Schema";
 import * as Str6 from "effect/String";
-import * as Struct12 from "effect/Struct";
+import * as Struct13 from "effect/Struct";
 import { HttpIncomingMessage, HttpServerRequest as HttpServerRequest2, HttpServerResponse as HttpServerResponse2 } from "effect/http";
 import { HttpApiBuilder as HttpApiBuilder2 } from "effect/http-api";
 var AHEAD_MS = 24 * 60 * 60 * 1e3;
 var WHERE_KEPT = 80;
 var NETWORK_KEPT = 100;
-var SaidText = Schema14.optionalKey(Schema14.String.pipe(Schema14.catchDecoding(() => Effect9.succeedNone)));
-var SaidCount = (minimum, maximum) => Schema14.optionalKey(
-  Schema14.Int.check(Schema14.isBetween({ minimum, maximum })).pipe(Schema14.catchDecoding(() => Effect9.succeedNone))
+var SaidText = Schema15.optionalKey(Schema15.String.pipe(Schema15.catchDecoding(() => Effect9.succeedNone)));
+var SaidCount = (minimum, maximum) => Schema15.optionalKey(
+  Schema15.Int.check(Schema15.isBetween({ minimum, maximum })).pipe(Schema15.catchDecoding(() => Effect9.succeedNone))
 );
-var CfSaid = Schema14.Struct({
+var CfSaid = Schema15.Struct({
   country: SaidText,
   city: SaidText,
   region: SaidText,
@@ -1959,8 +2074,8 @@ var CfSaid = Schema14.Struct({
   colo: SaidText,
   clientTcpRtt: SaidCount(0, 6e4)
 });
-var decode_cf = Schema14.decodeUnknownOption(CfSaid);
-var CF_FIELDS = Struct12.keys(CfSaid.fields);
+var decode_cf = Schema15.decodeUnknownOption(CfSaid);
+var CF_FIELDS = Struct13.keys(CfSaid.fields);
 var trimmed = (value, most) => clip(Str6.trim(value ?? ""), most);
 var when = (value, make4) => Option14.match(value, { onNone: () => ({}), onSome: make4 });
 var filled = (text) => Option14.liftPredicate(text, (said2) => said2 !== "");
@@ -2051,7 +2166,10 @@ var chunk_endpoint = /* @__PURE__ */ HttpApiBuilder2.endpoint(
     const cloudflare = cf_of(request);
     const unread = cf_unread(request, cloudflare);
     if (unread.length > 0) yield* Effect9.annotateCurrentSpan({ "replay.cf_unread": Arr17.join(unread, ",") });
-    const where = where_said(cloudflare, agent);
+    const ours = yield* ReplayOurs;
+    const said2 = yield* ours.who(request, { robot_network: robot_network(cloudflare.asn) });
+    yield* Effect9.annotateCurrentSpan({ "replay.who": said2.who, "replay.why": said2.why });
+    const where = { ...where_said(cloudflare, agent), ...said2 };
     const name = replay_name(head6.started, id);
     const body = yield* gzipped(payload);
     const replays = yield* Replays;
@@ -2169,19 +2287,19 @@ import * as Option25 from "effect/Option";
 import { HttpApiBuilder as HttpApiBuilder3 } from "effect/http-api";
 
 // src/heat/api.ts
-import * as Schema17 from "effect/Schema";
+import * as Schema18 from "effect/Schema";
 import { HttpApi as HttpApi3, HttpApiEndpoint as HttpApiEndpoint3, HttpApiGroup as HttpApiGroup3 } from "effect/http-api";
 
 // src/heat/answer.ts
-import * as Schema16 from "effect/Schema";
+import * as Schema17 from "effect/Schema";
 
 // src/heat/shape.ts
-import * as Schema15 from "effect/Schema";
-var HeatDevice = Schema15.Literals(["phone", "tablet", "desktop"]);
-var HeatVain = Schema15.Literals(["rage", "dead"]);
-var Px2 = Schema15.Int;
-var Name = Schema15.String.check(Schema15.isMaxLength(60));
-var HeatTap = Schema15.Struct({
+import * as Schema16 from "effect/Schema";
+var HeatDevice = Schema16.Literals(["phone", "tablet", "desktop"]);
+var HeatVain = Schema16.Literals(["rage", "dead"]);
+var Px2 = Schema16.Int;
+var Name = Schema16.String.check(Schema16.isMaxLength(60));
+var HeatTap = Schema16.Struct({
   /** Across the page. */
   x: Px2,
   /** Down the window, and how far down the page the window was: together, down the page. */
@@ -2191,65 +2309,65 @@ var HeatTap = Schema15.Struct({
   w: Px2,
   h: Px2,
   /** The page's height as they had it, when the visit says. */
-  page: Schema15.optionalKey(Px2),
+  page: Schema16.optionalKey(Px2),
   /** On what stays in place as the page scrolls (a bar, a header), when the visit says. */
-  fixed: Schema15.optionalKey(Schema15.Literal(true)),
-  vain: Schema15.optionalKey(HeatVain),
+  fixed: Schema16.optionalKey(Schema16.Literal(true)),
+  vain: Schema16.optionalKey(HeatVain),
   /** A few words of the control tapped, as the recording has them: never of a field, nor of what is masked. */
-  name: Schema15.optionalKey(Name)
+  name: Schema16.optionalKey(Name)
 });
-var HeatReach = Schema15.Struct({ y: Px2, w: Px2, h: Px2, page: Schema15.optionalKey(Px2) });
-var HeatSum = Schema15.Struct({ taps: Schema15.Array(HeatTap), reach: Schema15.Array(HeatReach) });
-var Heat = Schema15.Struct({ phone: HeatSum, tablet: HeatSum, desktop: HeatSum });
-var HeatPart = Schema15.Struct({ path: Schema15.String, device: HeatDevice, sum: HeatSum });
-var At2 = Schema15.Finite;
-var Size = { w: Schema15.optionalKey(Schema15.Finite), h: Schema15.optionalKey(Schema15.Finite), page: Schema15.optionalKey(Schema15.Finite) };
-var Spot = { x: Schema15.Finite, y: Schema15.Finite, name: Schema15.optionalKey(Schema15.String) };
-var HeatDoing = Schema15.Union([
-  Schema15.Struct({ k: Schema15.Literal("page"), at: At2, path: Schema15.String, ...Size }),
-  Schema15.Struct({ k: Schema15.Literal("view"), at: At2, ...Size }),
-  Schema15.Struct({ k: Schema15.Literal("scroll"), at: At2, x: Schema15.Finite, y: Schema15.Finite, page: Size.page }),
-  Schema15.Struct({ k: Schema15.Literal("depth"), at: At2, path: Schema15.String, pct: Schema15.Finite }),
-  Schema15.Struct({
-    k: Schema15.Literal("tap"),
+var HeatReach = Schema16.Struct({ y: Px2, w: Px2, h: Px2, page: Schema16.optionalKey(Px2) });
+var HeatSum = Schema16.Struct({ taps: Schema16.Array(HeatTap), reach: Schema16.Array(HeatReach) });
+var Heat = Schema16.Struct({ phone: HeatSum, tablet: HeatSum, desktop: HeatSum });
+var HeatPart = Schema16.Struct({ path: Schema16.String, device: HeatDevice, sum: HeatSum });
+var At2 = Schema16.Finite;
+var Size = { w: Schema16.optionalKey(Schema16.Finite), h: Schema16.optionalKey(Schema16.Finite), page: Schema16.optionalKey(Schema16.Finite) };
+var Spot = { x: Schema16.Finite, y: Schema16.Finite, name: Schema16.optionalKey(Schema16.String) };
+var HeatDoing = Schema16.Union([
+  Schema16.Struct({ k: Schema16.Literal("page"), at: At2, path: Schema16.String, ...Size }),
+  Schema16.Struct({ k: Schema16.Literal("view"), at: At2, ...Size }),
+  Schema16.Struct({ k: Schema16.Literal("scroll"), at: At2, x: Schema16.Finite, y: Schema16.Finite, page: Size.page }),
+  Schema16.Struct({ k: Schema16.Literal("depth"), at: At2, path: Schema16.String, pct: Schema16.Finite }),
+  Schema16.Struct({
+    k: Schema16.Literal("tap"),
     at: At2,
     ...Spot,
     page: Size.page,
-    fixed: Schema15.optionalKey(Schema15.Boolean),
+    fixed: Schema16.optionalKey(Schema16.Boolean),
     /** What draws its own answer (a canvas): quick taps on it are no rage. */
-    drawn: Schema15.optionalKey(Schema15.Boolean)
+    drawn: Schema16.optionalKey(Schema16.Boolean)
   }),
-  Schema15.Struct({ k: Schema15.Literals(["rage", "dead"]), at: At2, ...Spot })
+  Schema16.Struct({ k: Schema16.Literals(["rage", "dead"]), at: At2, ...Spot })
 ]);
 
 // src/heat/answer.ts
-var HeatAnswer = Schema16.Struct({
+var HeatAnswer = Schema17.Struct({
   heat: Heat,
   /** The visits it is of: those read that opened the page. */
-  visits: Schema16.Int,
+  visits: Schema17.Int,
   /** Visits that opened it and could not be read: nothing left of them, or too large to. */
-  unread: Schema16.Int,
+  unread: Schema17.Int,
   /** Where the next answer goes on from; none, when this was the last. */
-  cursor: Schema16.NullOr(Schema16.String)
+  cursor: Schema17.NullOr(Schema17.String)
 });
-var HeatPage = Schema16.Struct({ path: Schema16.String, visits: Schema16.Int });
-var HeatPages = Schema16.Struct({
-  pages: Schema16.Array(HeatPage),
+var HeatPage = Schema17.Struct({ path: Schema17.String, visits: Schema17.Int });
+var HeatPages = Schema17.Struct({
+  pages: Schema17.Array(HeatPage),
   /** The visits they were counted over. */
-  visits: Schema16.Int,
+  visits: Schema17.Int,
   /** Every visit of the period was counted: more than the most one answer reads, and it was not. */
-  whole: Schema16.Boolean
+  whole: Schema17.Boolean
 });
 
 // src/heat/api.ts
-var Moment3 = Schema17.FiniteFromString.check(Schema17.isBetween({ minimum: 0, maximum: 864e13 }));
+var Moment3 = Schema18.FiniteFromString.check(Schema18.isBetween({ minimum: 0, maximum: 864e13 }));
 var Period = { since: Moment3, until: Moment3 };
 var HeatGroup = class extends HttpApiGroup3.make("heat").add(
   HttpApiEndpoint3.get("sum", "/heat", {
     query: {
-      path: Schema17.String.check(Schema17.isMaxLength(300)),
+      path: Schema18.String.check(Schema18.isMaxLength(300)),
       ...Period,
-      cursor: Schema17.optional(Schema17.String.check(Schema17.isMaxLength(2e3)))
+      cursor: Schema18.optional(Schema18.String.check(Schema18.isMaxLength(2e3)))
     },
     success: HeatAnswer,
     error: ReplayUnavailable
@@ -2465,39 +2583,39 @@ import * as Layer9 from "effect/Layer";
 import * as Option23 from "effect/Option";
 import * as Order9 from "effect/Order";
 import * as Record14 from "effect/Record";
-import * as Schema23 from "effect/Schema";
+import * as Schema24 from "effect/Schema";
 
 // src/domain/log.ts
 import * as Arr20 from "effect/Array";
 import * as Option17 from "effect/Option";
 import * as Predicate15 from "effect/Predicate";
 import * as Rec from "effect/Record";
-import * as Schema18 from "effect/Schema";
-var At3 = Schema18.Finite;
-var Px3 = Schema18.Int;
-var Side = Schema18.Union([
-  Schema18.TaggedStruct("Scroll", { at: At3, x: Px3, y: Px3, height: Schema18.optionalKey(Px3) }),
-  Schema18.TaggedStruct("Pointer", { at: At3, x: Px3, y: Px3 }),
-  Schema18.TaggedStruct("Press", { at: At3, x: Px3, y: Px3 }),
-  Schema18.TaggedStruct("Tap", { at: At3, x: Px3, y: Px3, height: Px3, fixed: Schema18.Boolean }),
-  Schema18.TaggedStruct("Viewport", { at: At3, width: Px3, height: Px3 }),
-  Schema18.TaggedStruct("Visibility", { at: At3, visible: Schema18.Boolean }),
-  Schema18.TaggedStruct("Page", { at: At3, path: Schema18.String }),
-  Schema18.TaggedStruct("Story", { at: At3, mark: StoryMark }),
-  Schema18.TaggedStruct("Canvas", { at: At3, id: Schema18.Int, x: Px3, y: Px3, width: Px3, height: Px3, ...CanvasFrame.fields }),
-  Schema18.TaggedStruct("CanvasGone", { at: At3, id: Schema18.Int })
+import * as Schema19 from "effect/Schema";
+var At3 = Schema19.Finite;
+var Px3 = Schema19.Int;
+var Side = Schema19.Union([
+  Schema19.TaggedStruct("Scroll", { at: At3, x: Px3, y: Px3, height: Schema19.optionalKey(Px3) }),
+  Schema19.TaggedStruct("Pointer", { at: At3, x: Px3, y: Px3 }),
+  Schema19.TaggedStruct("Press", { at: At3, x: Px3, y: Px3 }),
+  Schema19.TaggedStruct("Tap", { at: At3, x: Px3, y: Px3, height: Px3, fixed: Schema19.Boolean }),
+  Schema19.TaggedStruct("Viewport", { at: At3, width: Px3, height: Px3 }),
+  Schema19.TaggedStruct("Visibility", { at: At3, visible: Schema19.Boolean }),
+  Schema19.TaggedStruct("Page", { at: At3, path: Schema19.String }),
+  Schema19.TaggedStruct("Story", { at: At3, mark: StoryMark }),
+  Schema19.TaggedStruct("Canvas", { at: At3, id: Schema19.Int, x: Px3, y: Px3, width: Px3, height: Px3, ...CanvasFrame.fields }),
+  Schema19.TaggedStruct("CanvasGone", { at: At3, id: Schema19.Int })
 ]);
-var LogChunk = Schema18.Struct({
-  format: Schema18.Literal(LOG_FORMAT),
-  wire: Schema18.Int,
-  build: Schema18.String,
-  frames: Schema18.Array(Schema18.Unknown),
-  side: Schema18.Array(Side)
+var LogChunk = Schema19.Struct({
+  format: Schema19.Literal(LOG_FORMAT),
+  wire: Schema19.Int,
+  build: Schema19.String,
+  frames: Schema19.Array(Schema19.Unknown),
+  side: Schema19.Array(Side)
 });
-var LogChunkJson = Schema18.fromJsonString(LogChunk);
-var LogChunkShell = Schema18.Struct({ ...LogChunk.fields, side: Schema18.Array(Schema18.Unknown) });
-var decode_shell = Schema18.decodeUnknownOption(LogChunkShell);
-var decode_side = Schema18.decodeUnknownOption(Side);
+var LogChunkJson = Schema19.fromJsonString(LogChunk);
+var LogChunkShell = Schema19.Struct({ ...LogChunk.fields, side: Schema19.Array(Schema19.Unknown) });
+var decode_shell = Schema19.decodeUnknownOption(LogChunkShell);
+var decode_side = Schema19.decodeUnknownOption(Side);
 var log_chunk_of = (value) => Option17.map(decode_shell(value), (shell) => ({
   ...shell,
   side: Arr20.getSomes(Arr20.map(shell.side, (item) => decode_side(item)))
@@ -2506,19 +2624,19 @@ var log_chunk_of = (value) => Option17.map(decode_shell(value), (shell) => ({
 // src/marks/format.ts
 import * as Arr21 from "effect/Array";
 import * as Option18 from "effect/Option";
-import * as Schema20 from "effect/Schema";
+import * as Schema21 from "effect/Schema";
 
 // src/marks/fields.ts
 import * as Effect10 from "effect/Effect";
-import * as Schema19 from "effect/Schema";
-var Whole = (minimum, maximum) => Schema19.Int.check(Schema19.isBetween({ minimum, maximum }));
+import * as Schema20 from "effect/Schema";
+var Whole = (minimum, maximum) => Schema20.Int.check(Schema20.isBetween({ minimum, maximum }));
 var maybe = (schema) => schema.pipe(
-  Schema19.catchDecoding(() => Effect10.succeedNone),
-  Schema19.optionalKey
+  Schema20.catchDecoding(() => Effect10.succeedNone),
+  Schema20.optionalKey
 );
 var or = (schema, fallback) => schema.pipe(
-  Schema19.catchDecoding(() => Effect10.succeedSome(fallback)),
-  Schema19.withDecodingDefault(Effect10.succeed(fallback))
+  Schema20.catchDecoding(() => Effect10.succeedSome(fallback)),
+  Schema20.withDecodingDefault(Effect10.succeed(fallback))
 );
 
 // src/marks/plain.ts
@@ -2531,50 +2649,50 @@ var MARKS_MAX_CHUNKS = 400;
 var Ms2 = Whole(0, MAX_MS);
 var Px4 = Whole(-1e6, 1e6);
 var Size2 = Whole(0, 1e6);
-var Text2 = (max2) => Schema20.String.check(Schema20.isMaxLength(max2));
-var PageMark = Schema20.Struct({ k: Schema20.Literal("page"), t: Ms2, path: Text2(300), title: Text2(200), w: Size2, h: Size2, dh: Size2 });
-var ResizeMark = Schema20.Struct({ k: Schema20.Literal("resize"), t: Ms2, w: Size2, h: Size2, dh: Size2 });
-var ScrollMark = Schema20.Struct({ k: Schema20.Literal("scroll"), t: Ms2, x: Px4, y: Px4 });
-var MoveMark = Schema20.Struct({ k: Schema20.Literal("move"), t: Ms2, x: Px4, y: Px4 });
-var TouchMark = Schema20.Struct({ k: Schema20.Literal("touch"), t: Ms2, x: Px4, y: Px4 });
-var ClickMark = Schema20.Struct({ k: Schema20.Literal("click"), t: Ms2, x: Px4, y: Px4, tag: Text2(20), text: Text2(60) });
-var HiddenMark = Schema20.Struct({ k: Schema20.Literal("hidden"), t: Ms2 });
-var VisibleMark = Schema20.Struct({ k: Schema20.Literal("visible"), t: Ms2 });
-var MarkEvent = Schema20.Union([
-  Schema20.Struct({ k: Schema20.Literal("start"), t: Ms2, format: Schema20.Literal(MARKS_FORMAT) }),
+var Text2 = (max2) => Schema21.String.check(Schema21.isMaxLength(max2));
+var PageMark = Schema21.Struct({ k: Schema21.Literal("page"), t: Ms2, path: Text2(300), title: Text2(200), w: Size2, h: Size2, dh: Size2 });
+var ResizeMark = Schema21.Struct({ k: Schema21.Literal("resize"), t: Ms2, w: Size2, h: Size2, dh: Size2 });
+var ScrollMark = Schema21.Struct({ k: Schema21.Literal("scroll"), t: Ms2, x: Px4, y: Px4 });
+var MoveMark = Schema21.Struct({ k: Schema21.Literal("move"), t: Ms2, x: Px4, y: Px4 });
+var TouchMark = Schema21.Struct({ k: Schema21.Literal("touch"), t: Ms2, x: Px4, y: Px4 });
+var ClickMark = Schema21.Struct({ k: Schema21.Literal("click"), t: Ms2, x: Px4, y: Px4, tag: Text2(20), text: Text2(60) });
+var HiddenMark = Schema21.Struct({ k: Schema21.Literal("hidden"), t: Ms2 });
+var VisibleMark = Schema21.Struct({ k: Schema21.Literal("visible"), t: Ms2 });
+var MarkEvent = Schema21.Union([
+  Schema21.Struct({ k: Schema21.Literal("start"), t: Ms2, format: Schema21.Literal(MARKS_FORMAT) }),
   PageMark,
   ResizeMark,
   ScrollMark,
   MoveMark,
   TouchMark,
   ClickMark,
-  Schema20.Struct({ k: Schema20.Literal("key"), t: Ms2 }),
+  Schema21.Struct({ k: Schema21.Literal("key"), t: Ms2 }),
   HiddenMark,
   VisibleMark,
-  Schema20.Struct({ k: Schema20.Literal("link"), t: Ms2, href: Text2(300), text: Text2(60) }),
-  Schema20.Struct({ k: Schema20.Literal("chat"), t: Ms2 }),
-  Schema20.Struct({ k: Schema20.Literal("wrote"), t: Ms2 }),
-  Schema20.Struct({ k: Schema20.Literal("copy"), t: Ms2, text: Schema20.optional(Text2(80)) }),
-  Schema20.Struct({
-    k: Schema20.Literal("depth"),
+  Schema21.Struct({ k: Schema21.Literal("link"), t: Ms2, href: Text2(300), text: Text2(60) }),
+  Schema21.Struct({ k: Schema21.Literal("chat"), t: Ms2 }),
+  Schema21.Struct({ k: Schema21.Literal("wrote"), t: Ms2 }),
+  Schema21.Struct({ k: Schema21.Literal("copy"), t: Ms2, text: Schema21.optional(Text2(80)) }),
+  Schema21.Struct({
+    k: Schema21.Literal("depth"),
     t: Ms2,
     path: Text2(300),
-    pct: Schema20.Finite.check(Schema20.isBetween({ minimum: 0, maximum: 100 }))
+    pct: Schema21.Finite.check(Schema21.isBetween({ minimum: 0, maximum: 100 }))
   }),
-  Schema20.Struct({ k: Schema20.Literal("error"), t: Ms2, what: Text2(300), where: Text2(200) }),
-  Schema20.Struct({
-    k: Schema20.Literal("request"),
+  Schema21.Struct({ k: Schema21.Literal("error"), t: Ms2, what: Text2(300), where: Text2(200) }),
+  Schema21.Struct({
+    k: Schema21.Literal("request"),
     t: Ms2,
     method: Text2(10),
     path: Text2(200),
     status: Whole(0, 999),
     ms: Size2
   }),
-  Schema20.Struct({ k: Schema20.Literal("dead"), t: Ms2, x: Px4, y: Px4, tag: Text2(20), text: Text2(60) }),
-  Schema20.Struct({ k: Schema20.Literal("load"), t: Ms2, path: Text2(200), ms: Size2 }),
-  Schema20.Struct({ k: Schema20.Literal("step"), t: Ms2, name: Schema20.String.check(Schema20.isPattern(/^[a-z][a-z0-9-]{0,39}$/)) })
+  Schema21.Struct({ k: Schema21.Literal("dead"), t: Ms2, x: Px4, y: Px4, tag: Text2(20), text: Text2(60) }),
+  Schema21.Struct({ k: Schema21.Literal("load"), t: Ms2, path: Text2(200), ms: Size2 }),
+  Schema21.Struct({ k: Schema21.Literal("step"), t: Ms2, name: Schema21.String.check(Schema21.isPattern(/^[a-z][a-z0-9-]{0,39}$/)) })
 ]);
-var decode_event = Schema20.decodeUnknownOption(MarkEvent);
+var decode_event = Schema21.decodeUnknownOption(MarkEvent);
 var events_of = (chunk) => Arr21.isArray(chunk) ? Arr21.flatMap(chunk, (item) => Option18.toArray(decode_event(item))) : [];
 
 // src/server-marks/store.ts
@@ -2585,37 +2703,37 @@ import * as Layer8 from "effect/Layer";
 import * as Option19 from "effect/Option";
 import * as Order7 from "effect/Order";
 import * as Predicate16 from "effect/Predicate";
-import * as Schema22 from "effect/Schema";
+import * as Schema23 from "effect/Schema";
 import * as Stream5 from "effect/Stream";
 
 // src/marks/visit.ts
 import * as Arr22 from "effect/Array";
-import * as Schema21 from "effect/Schema";
+import * as Schema22 from "effect/Schema";
 import * as Str7 from "effect/String";
-var Between = (minimum, maximum) => Schema21.Finite.check(Schema21.isBetween({ minimum, maximum }));
-var MarksClient = Schema21.Struct({
+var Between = (minimum, maximum) => Schema22.Finite.check(Schema22.isBetween({ minimum, maximum }));
+var MarksClient = Schema22.Struct({
   time_zone: maybe(Text2(60)),
-  languages: maybe(Schema21.Array(Text2(35)).check(Schema21.isMaxLength(5))),
+  languages: maybe(Schema22.Array(Text2(35)).check(Schema22.isMaxLength(5))),
   /** The whole screen's size, in CSS pixels. */
-  screen: maybe(Schema21.Tuple([Whole(0, 2e4), Whole(0, 2e4)])),
+  screen: maybe(Schema22.Tuple([Whole(0, 2e4), Whole(0, 2e4)])),
   pixel_ratio: maybe(Between(0.1, 10)),
   touch_points: maybe(Whole(0, 32)),
-  dark: maybe(Schema21.Boolean),
-  reduced_motion: maybe(Schema21.Boolean),
+  dark: maybe(Schema22.Boolean),
+  reduced_motion: maybe(Schema22.Boolean),
   /** Opened from the home screen, as an app. */
-  standalone: maybe(Schema21.Boolean),
+  standalone: maybe(Schema22.Boolean),
   cores: maybe(Whole(0, 1024)),
   /** Gigabytes, rounded, and only in Chromium. */
   memory: maybe(Between(0, 1024)),
   /** `4g`, `3g`: what Chromium thinks of the connection. */
   connection: maybe(Text2(10)),
-  save_data: maybe(Schema21.Boolean),
+  save_data: maybe(Schema22.Boolean),
   /** The page they landed on. */
   landing: maybe(Text2(300)),
   /** The page they came from, as much of it as their browser tells. */
   referrer: maybe(Text2(300)),
   utm: maybe(
-    Schema21.Struct({
+    Schema22.Struct({
       source: maybe(Text2(100)),
       medium: maybe(Text2(100)),
       campaign: maybe(Text2(100)),
@@ -2626,27 +2744,27 @@ var MarksClient = Schema21.Struct({
   /** Came through an ad: `gclid` (Google), `fbclid` (Meta), …: the name, never the id. */
   ad: maybe(Text2(20)),
   /** Has written in the product's chat on an earlier visit (`ReplayMarksTags.wrote`, as the visit started). */
-  chatted_before: maybe(Schema21.Boolean)
+  chatted_before: maybe(Schema22.Boolean)
 });
 var count = or(Whole(0, 1e5), 0);
-var MarksSummary = Schema21.Struct({
+var MarksSummary = Schema22.Struct({
   clicks: count,
   /** Bursts of 3 or more clicks on one spot within a second, which says something did not work. */
   rage: count,
   /** Time they moved, scrolled, clicked or typed, without gaps over 10 seconds. */
   active_ms: or(Whole(0, MAX_MS), 0),
-  input: or(Schema21.Literals(["mouse", "touch", ""]), ""),
+  input: or(Schema22.Literals(["mouse", "touch", ""]), ""),
   /** 1 opened the chat, 2 wrote in it. */
-  chat: or(Schema21.Literals([0, 1, 2]), 0),
+  chat: or(Schema22.Literals([0, 1, 2]), 0),
   /** Sites they left for, through links. */
-  left_for: or(Schema21.Array(Text2(100)).check(Schema21.isMaxLength(20)), []),
+  left_for: or(Schema22.Array(Text2(100)).check(Schema22.isMaxLength(20)), []),
   /** How far down a page they got, at most, in %. */
   depth: or(Whole(0, 100), 0),
   copies: count,
   /** Times they switched to another tab or app. */
   hidden: count,
   /** Each page and how long they were on it. */
-  pages: or(Schema21.Array(Schema21.Tuple([Text2(200), Whole(0, MAX_MS)])).check(Schema21.isMaxLength(50)), []),
+  pages: or(Schema22.Array(Schema22.Tuple([Text2(200), Whole(0, MAX_MS)])).check(Schema22.isMaxLength(50)), []),
   /**
    * What the visit's story says so far (v0.4.0, `effect-session-replay/story`): errors, requests failed and
    * slow, rage (the tally's own) and dead taps, the slowest load, the product's steps reached. What a
@@ -2654,28 +2772,28 @@ var MarksSummary = Schema21.Struct({
    */
   story: maybe(StorySummary)
 });
-var Said = (minimum, maximum) => Schema21.NumberFromString.check(Schema21.isInt(), Schema21.isBetween({ minimum, maximum }));
+var Said2 = (minimum, maximum) => Schema22.NumberFromString.check(Schema22.isInt(), Schema22.isBetween({ minimum, maximum }));
 var LANGUAGE2 = /^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8}){0,6}$/;
-var MarksAddress = Schema21.Struct({
+var MarksAddress = Schema22.Struct({
   /** The visit: a UUID, made by the tab. */
-  id: Schema21.String.check(Schema21.isUUID()),
-  seq: Said(0, MARKS_MAX_CHUNKS - 1),
+  id: Schema22.String.check(Schema22.isUUID()),
+  seq: Said2(0, MARKS_MAX_CHUNKS - 1),
   /** Ms from the recording's start to this chunk's last event. */
-  d: Said(0, MAX_MS),
+  d: Said2(0, MAX_MS),
   /** Every page so far, `/,/en/me` (`paths_of`). */
-  paths: Schema21.String.check(Schema21.isMaxLength(4e3)),
+  paths: Schema22.String.check(Schema22.isMaxLength(4e3)),
   /** What they did so far. */
-  s: MarksSummary.pipe(Schema21.fromJsonString, maybe),
+  s: MarksSummary.pipe(Schema22.fromJsonString, maybe),
   /** The recording's format; rrweb's chunks, before, had none. */
-  f: maybe(Schema21.Literal(MARKS_FORMAT)),
+  f: maybe(Schema22.Literal(MARKS_FORMAT)),
   /** The page's language, as the product says it (`ReplayMarksTags.language`). */
-  lang: maybe(Schema21.String.check(Schema21.isMaxLength(35), Schema21.isPattern(LANGUAGE2))),
+  lang: maybe(Schema22.String.check(Schema22.isMaxLength(35), Schema22.isPattern(LANGUAGE2))),
   /** The window, as the visit started. */
-  w: maybe(Said(1, 1e4)),
-  h: maybe(Said(1, 1e4)),
+  w: maybe(Said2(1, 1e4)),
+  h: maybe(Said2(1, 1e4)),
   /** The host they came from, when another site's. */
-  ref: maybe(Schema21.String.check(Schema21.isMaxLength(200))),
-  e: MarksClient.pipe(Schema21.fromJsonString, maybe)
+  ref: maybe(Schema22.String.check(Schema22.isMaxLength(200))),
+  e: MarksClient.pipe(Schema22.fromJsonString, maybe)
 });
 var marks_chunk_key = (id, seq) => `${id}/${String(seq).padStart(4, "0")}`;
 var marks_prefix = (id) => `${id}/`;
@@ -2686,9 +2804,9 @@ var marks_seq_of = (id, key) => {
 };
 
 // src/server-marks/store.ts
-var MarksFormat = Schema22.Literals([MARKS_FORMAT, "rrweb"]);
-var MarksChunks = Schema22.Struct({
-  seqs: Schema22.Array(Schema22.Int),
+var MarksFormat = Schema23.Literals([MARKS_FORMAT, "rrweb"]);
+var MarksChunks = Schema23.Struct({
+  seqs: Schema23.Array(Schema23.Int),
   format: MarksFormat
 });
 var MarksStore = class _MarksStore extends Context4.Service()("effect-session-replay/MarksStore") {
@@ -3045,16 +3163,16 @@ var doing_of = (event) => {
 var heat_of_marks = (events) => heat_parts(Arr28.flatMap(events, doing_of), "bursts");
 
 // src/heat/visits.ts
-var HeatPeriod = Schema23.Struct({ since: Schema23.Finite, until: Schema23.Finite });
-var HeatListed = Schema23.Struct({
-  id: Schema23.String,
+var HeatPeriod = Schema24.Struct({ since: Schema24.Finite, until: Schema24.Finite });
+var HeatListed = Schema24.Struct({
+  id: Schema24.String,
   /** What its chunks weigh as kept, gzipped, and how many there are. */
-  bytes: Schema23.Finite,
-  chunks: Schema23.Finite,
+  bytes: Schema24.Finite,
+  chunks: Schema24.Finite,
   /** Anything that finds this visit's place in the list again. */
-  cursor: Schema23.String
+  cursor: Schema24.String
 });
-var HeatFound = Schema23.Struct({ visits: Schema23.Array(HeatListed), cursor: Schema23.Option(Schema23.String) });
+var HeatFound = Schema24.Struct({ visits: Schema24.Array(HeatListed), cursor: Schema24.Option(Schema24.String) });
 var HEADS_PAGE = 500;
 var HEADS_MOST = 5e3;
 var PAGES_MOST = 200;
@@ -3084,15 +3202,18 @@ var heat_pages = (visits) => Arr29.take(
   ),
   PAGES_MOST
 );
-var HeadsPlace = Schema23.fromJsonString(Schema23.Tuple([Schema23.NullOr(Schema23.String), Schema23.String]));
-var place_said = Schema23.encodeSync(HeadsPlace);
-var place_read = Schema23.decodeUnknownOption(HeadsPlace);
+var HeadsPlace = Schema24.fromJsonString(Schema24.Tuple([Schema24.NullOr(Schema24.String), Schema24.String]));
+var place_said = Schema24.encodeSync(HeadsPlace);
+var place_read = Schema24.decodeUnknownOption(HeadsPlace);
 var opened = (row, path) => Arr29.some(row.pages, (page) => heat_path(page) === path) || row.opened > row.pages.length;
 var over_heads = (replays) => {
   const walked = Effect12.fnUntraced(function* (period, from, kept, take11, enough, read) {
     const [page, after] = from;
     const list2 = yield* replays.list(page, HEADS_PAGE);
-    const rows = Arr29.filter(list2.replays, (row) => row.name > after && row.started >= period.since && row.started < period.until);
+    const rows = Arr29.filter(
+      list2.replays,
+      (row) => row.name > after && row.started >= period.since && row.started < period.until && row.bot !== true && is_person(row.who)
+    );
     const all4 = [...kept, ...Arr29.flatMap(rows, (row) => take11(row, page))];
     const past = Arr29.some(list2.replays, (row) => row.started < period.since);
     const next = past ? Option23.none() : Option23.map(Option23.fromNullOr(list2.cursor), (cursor) => [cursor, ""]);
@@ -3125,12 +3246,12 @@ var over_heads = (replays) => {
     })
   };
 };
-var ErrorHeatChunk = class extends Schema23.TaggedError()("ErrorHeatChunk", {
-  bytes: Schema23.Int,
-  cause: Schema23.Defect()
+var ErrorHeatChunk = class extends Schema24.TaggedError()("ErrorHeatChunk", {
+  bytes: Schema24.Int,
+  cause: Schema24.Defect()
 }) {
 };
-var ChunkJson = Schema23.fromJsonString(Schema23.Unknown);
+var ChunkJson = Schema24.fromJsonString(Schema24.Unknown);
 var chunk_json = Effect12.fn("replay.heat.chunk")(function* (bytes2) {
   yield* Effect12.annotateCurrentSpan({ "replay.bytes": bytes2.byteLength });
   const damaged = (cause) => ErrorHeatChunk.make({ bytes: bytes2.byteLength, cause });
@@ -3138,7 +3259,7 @@ var chunk_json = Effect12.fn("replay.heat.chunk")(function* (bytes2) {
     try: () => new Response(new Blob([bytes2]).stream().pipeThrough(new DecompressionStream("gzip"))).text(),
     catch: (cause) => ErrorHeatChunk.make({ bytes: bytes2.byteLength, cause })
   });
-  return yield* Schema23.decodeEffect(ChunkJson)(text).pipe(Effect12.mapError(damaged));
+  return yield* Schema24.decodeEffect(ChunkJson)(text).pipe(Effect12.mapError(damaged));
 });
 var chunks_read = (seqs, chunk) => Effect12.forEach(
   seqs,
@@ -3232,9 +3353,9 @@ var heat_pages_endpoint = /* @__PURE__ */ HttpApiBuilder3.endpoint(
 );
 
 // src/handler/index.ts
-var ErrorAsked = class extends Schema24.TaggedError()("ErrorAsked", {
-  question: Schema24.Literals(["watch", "admits"]),
-  cause: Schema24.Defect()
+var ErrorAsked = class extends Schema25.TaggedError()("ErrorAsked", {
+  question: Schema25.Literals(["watch", "admits"]),
+  cause: Schema25.Defect()
 }) {
 };
 var asked = Effect14.fn("replay.handler.ask")(

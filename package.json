@@ -36,6 +36,8 @@
     "./domain": "./src/domain/index.ts",
     "./marks": "./src/marks/index.ts",
     "./gate": "./src/gate/index.ts",
+    "./who": "./src/who/index.ts",
+    "./who-mark": "./src/who/mark.ts",
     "./record": "./src/record/index.ts",
     "./record-marks": "./src/record-marks/index.ts",
     "./api": "./src/api/index.ts",

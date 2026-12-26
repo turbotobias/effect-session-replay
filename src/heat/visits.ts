@@ -23,6 +23,7 @@ import type { ErrorMarksVisits } from '../seams'
 import { AT_ONCE } from '../server/bucket'
 import { ErrorReplays, Replays } from '../server/store'
 import { MarksStore } from '../server-marks/store'
+import { is_person } from '../who'
 import type { THeatPage, THeatPages } from './api'
 import { heat_of_dom } from './dom'
 import { heat_path } from './follow'
@@ -134,7 +135,11 @@ const over_heads = (replays: Replays['Service']) => {
     const [page, after] = from
     const list = yield* replays.list(page, HEADS_PAGE)
     // A name counts down from when its visit started, so newest first is the names' own order.
-    const rows = Arr.filter(list.replays, (row) => row.name > after && row.started >= period.since && row.started < period.until)
+    // People's alone: a robot's taps, and our own, are nobody's interest.
+    const rows = Arr.filter(
+      list.replays,
+      (row) => row.name > after && row.started >= period.since && row.started < period.until && row.bot !== true && is_person(row.who),
+    )
     const all = [...kept, ...Arr.flatMap(rows, (row) => take(row, page))]
     const past = Arr.some(list.replays, (row) => row.started < period.since)
     const next = past ? Option.none() : Option.map(Option.fromNullOr(list.cursor), (cursor) => [cursor, ''] as const)

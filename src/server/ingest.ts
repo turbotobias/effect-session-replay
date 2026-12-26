@@ -48,7 +48,7 @@ import {
   type TReplayHead,
   type TReplayWhere,
 } from '../domain/shape'
-import { ReplayEvents, ReplayGate, ReplayVisits, type TChunkComing, type TReplayVisits } from '../seams'
+import { ReplayEvents, ReplayGate, ReplayOurs, ReplayVisits, type TChunkComing, type TReplayVisits } from '../seams'
 import { STEP_NAME } from '../say'
 import { source_filter_of } from '../sources/source'
 import { story_filter_of } from '../story/model'
@@ -254,7 +254,10 @@ export const chunk_endpoint = /* @__PURE__ */ HttpApiBuilder.endpoint(
     const cloudflare = cf_of(request)
     const unread = cf_unread(request, cloudflare)
     if (unread.length > 0) yield* Effect.annotateCurrentSpan({ 'replay.cf_unread': Arr.join(unread, ',') })
-    const where = where_said(cloudflare, agent)
+    const ours = yield* ReplayOurs
+    const said = yield* ours.who(request, { robot_network: robot_network(cloudflare.asn) })
+    yield* Effect.annotateCurrentSpan({ 'replay.who': said.who, 'replay.why': said.why })
+    const where = { ...where_said(cloudflare, agent), ...said }
     const name = replay_name(head.started, id)
     const body = yield* gzipped(payload)
     const replays = yield* Replays

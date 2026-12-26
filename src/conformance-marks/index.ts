@@ -31,6 +31,7 @@ import {
   probe_read_checks,
   refused,
   refuses,
+  told_by,
   words_check,
   type TAnswer,
 } from '../conformance/check'
@@ -52,6 +53,8 @@ export interface TMarksConformanceDoor {
   readonly kept: () => number
   /** How many visits the product's `ReplayMarksEvents` was told of. */
   readonly told: () => number
+  /** Who the product's own row says made the run's visit (`TMarksKept.said`), `claude/agent`, say: checked when it is given. */
+  readonly said?: () => Promise<string>
 }
 
 /** What a marks product hands the suite. */
@@ -271,6 +274,38 @@ const refused_checks = ({ product, address, first }: TRun) => {
   )
 }
 
+/** An AI agent's own browser, by its name. */
+const AI_BROWSER =
+  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Claude/20.3155.1 Chrome/156.0.8078.159 Safari/537.36'
+
+/** Whose visit it is, in the product's own row: ours is kept and labelled, and a mark nobody signed makes nobody ours. */
+const who_checks = ({ product, address, first }: TRun) => {
+  const issued = '1766700000000'
+  const cases: ReadonlyArray<readonly [name: string, headers: Readonly<Record<string, string>>, who: string]> = [
+    ['who: a reader’s visit is a person’s', {}, 'person/none'],
+    ['who: a visit in an AI agent’s own browser is kept, and labelled the agent’s', { 'user-agent': AI_BROWSER }, 'claude/agent'],
+    [
+      'who: a mark nobody signed leaves the visit a person’s',
+      { cookie: `${product.rules.cookie}=owner.${issued}.${'A'.repeat(43)}` },
+      'person/none',
+    ],
+  ]
+  return Effect.map(
+    Effect.forEach(
+      cases,
+      Effect.fnUntraced(function* ([name, headers, who]) {
+        const door = product.door(true)
+        const said = door.said
+        if (Predicate.isUndefined(said)) return []
+        const sent = yield* send(door, address(0), first, headers)
+        return [answers(name, sent, { status: 204, who }, { who: yield* told_by(said) })]
+      }),
+      { concurrency: 1 },
+    ),
+    Arr.flatten,
+  )
+}
+
 /** The nightly probe's visit, kept apart. */
 const probe_checks = Effect.fnUntraced(function* ({ product, address, first }: TRun) {
   const door = product.door(true)
@@ -329,6 +364,7 @@ export const conformance_marks = Effect.fn('replay.conformance.marks')(function*
   const door = product.door(true)
   const kept = yield* kept_checks(run, door)
   const turned_away = yield* refused_checks(run)
+  const who = yield* who_checks(run)
   const probe = yield* probe_checks(run)
   const drawn = yield* drawn_checks(run, door)
   return [
@@ -336,6 +372,7 @@ export const conformance_marks = Effect.fn('replay.conformance.marks')(function*
     words_check('words: every key, in each language', MARKS_WORDS_EN, product.words),
     ...kept,
     ...turned_away,
+    ...who,
     ...probe,
     ...drawn,
   ]

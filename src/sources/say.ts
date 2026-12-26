@@ -29,6 +29,8 @@ export type TSourceWords = {
   readonly newest: string
   /** Visits left out: `{n}` from a known robot's network. */
   readonly robots: string
+  /** Our own visits, left out (v0.15.0). */
+  readonly ours: string
   readonly none: string
 }
 
@@ -71,6 +73,7 @@ export const SOURCE_WORDS_EN: TSourceWords = {
   whole: 'Counted from all {n} visits recorded in this time, on every device.',
   newest: 'Counted from the newest {n} visits recorded in this time, on every device: there are more.',
   robots: '{n} from robots left out.',
+  ours: '{n} of our own left out.',
   none: 'No recorded visits in this time.',
 }
 

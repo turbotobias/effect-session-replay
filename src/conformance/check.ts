@@ -85,6 +85,11 @@ export const done = Effect.fnUntraced(function* (run: () => Promise<void>) {
   return 'done' as const
 }, or_threw)
 
+/** What the product's code answers of itself, or what it threw. */
+export const told_by = Effect.fnUntraced(function* (say: () => Promise<string>) {
+  return yield* Effect.catchTag(attempt(say), 'ErrorAsked', ({ threw }) => Effect.succeed(threw))
+})
+
 /** What a product's Worker answered: what it was asked, its status (or what it threw) and its body. */
 export const Answer = Schema.Struct({
   asked: Schema.String,

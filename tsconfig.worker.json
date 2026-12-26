@@ -12,6 +12,8 @@
     "src/api/index.ts",
     "src/domain/index.ts",
     "src/gate/index.ts",
+    "src/who/index.ts",
+    "src/who/mark.ts",
     "src/marks/index.ts",
     "src/seams/index.ts",
     "src/server/index.ts",

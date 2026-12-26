@@ -21,6 +21,7 @@ import type { TReplay } from '../domain/shape'
 import { LIST_MOST } from '../server/bucket'
 import { as_route, unavailable } from '../server/door'
 import { LIST_PAGE, Replays, type ErrorReplays } from '../server/store'
+import { is_ours, is_person } from '../who'
 import { funnels_of, left_at } from './count'
 import type { FunnelPeriod } from './shape'
 import { ReplayFunnelApi } from './wire'
@@ -58,14 +59,18 @@ export const visits_in = Effect.fn('replay.funnel.read')(function* ({ since, unt
   const oldest = Option.match(Arr.last(rows), { onNone: () => since ?? end, onSome: (row) => row.started })
   const from = whole ? (since ?? oldest) : Math.max(since ?? 0, oldest)
   const within = Arr.filter(rows, (row) => row.started >= from && row.started < end)
-  const visits = Arr.filter(within, (row) => row.bot !== true)
+  const others = Arr.filter(within, (row) => !is_ours(row.who))
+  const visits = Arr.filter(others, (row) => row.bot !== true && is_person(row.who))
+  const robots = others.length - visits.length
+  const ours = within.length - others.length
   yield* Effect.annotateCurrentSpan({
     'replay.heads': rows.length,
     'replay.visits': visits.length,
-    'replay.robots': within.length - visits.length,
+    'replay.robots': robots,
+    'replay.ours': ours,
     'replay.whole': whole,
   })
-  return { visits, since: from, until: end, whole, robots: within.length - visits.length }
+  return { visits, since: from, until: end, whole, robots, ours }
 })
 
 /** A period's funnel, of all its visits and by what they were on. */

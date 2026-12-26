@@ -42,6 +42,7 @@ a core release before it is a product's bump.
 | --- | --- | --- |
 | `effect-session-replay/domain` | The versioned Schemas: the head (`ReplayHead`, `ReplayWhere`, `Replay`), the chunk (`LogChunk`: format, Wire version, build, frames, the side samples), ids, names and keys, what the head keeps of a browser, the head's header and what it lets go when it is too heavy. `trim`: what the recorder leaves out before it encodes, and its marks (`~same`, `~moved`, `~truncated`). `filled` and `stand_ins` for a reader | `Schema`, brands, tagged unions; plain functions (R1) |
 | `effect-session-replay/gate` | Who is never recorded, decided before the page mounts: machines, a reader who asked not to be followed (GPC, DNT), a tab that cannot gzip or keep its visit, a browser marked as the owner's, a private page. In every page's first load, so no Schema and no Effect, a few hundred bytes | Plain functions |
+| `effect-session-replay/who`, `/who-mark` | Who made a visit, or anything else a product writes down: a person, the owner, an agent, a test, a robot, and what said so (v0.15.0); and the owner's signed mark |
 | `effect-session-replay/record` | The recorder: the log the runtime is mounted with, the stream beside it (scroll, pointer, presses, the window, the tab hidden, the page), encoding in the browser's idle moments, a gzipped chunk every ten seconds and when the tab is hidden, the visit kept across pages in the tab, the owner's tab stopping and deleting what it sent | `MessageLog.makeEncoder`, `HttpClient`, `Scope` |
 | `effect-session-replay/api` | `ReplayApi`, the wire: the `ingest` group (a chunk, a tab forgetting its replay) and the `watch` group (a page of the list, one replay opened, one chunk, a replay deleted), behind `ReplayWatcher` | `HttpApi`, `HttpApiGroup`, `HttpApiMiddleware`; `Schema.TaggedError` with statuses |
 | `effect-session-replay/server` | The store (`Replays`) over the product's bucket; the handlers of both groups; what the Worker reads off the address (`where_of`); retention | `Context.Service`, `Effect.fn` on every method, `HttpApiBuilder` |
@@ -119,6 +120,7 @@ A product implements the core by providing Layers; the compiler names whatever i
 | `ReplayPages` | **How the product names its screens:** where the tab is (`here`), which screens are never recorded (`private`), and what the console calls a screen (`label`) | `Context.Service` | The path; `/admin`, `/orders`, `/settings`, the shop … |
 | `ReplayWords` | **The player's words**, in each language the console speaks: a missing key is a type error | `Context.Reference`, English by default | English |
 | `ReplayEvents` | **A visit begun:** told once, after its first chunk is kept | `Context.Reference`, default does nothing | Yes's `session_replay` event, unless from Google's network (D419) |
+| `ReplayOurs` | **Whose visit it is** (v0.15.0): a person's, the owner's, an agent's, a test's or a robot's, and what said so; kept with the visit, which is left out of every count of people | `Context.Reference`, default by what the browser says of itself; `ours_layer` reads the owner's signed marks | `ours_layer`, its admin session |
 | `ReplayShare` | **Which visit the DOM recorder records** (v0.2.0): its own, the product's by its id (a reader who ticked "share my visit"), or none; and when the product changes its mind | `Context.Reference`, default its own | — (Keawloon: the chat's box) |
 | `ReplayMask` | **What a DOM recording never shows:** the reader's own details (`personal`), the parts left out (`blocked`), the keys cut from each chunk's JSON (`cut`) | `Context.Reference`, default `[data-replay-mask]`, `[data-replay-block]`, nothing cut | — |
 | `ReplayTags` | **What the tab tells beside its head**: whose visit, its language | `Context.Reference`, default none | — |
@@ -136,6 +138,7 @@ checks. A product runs it in its own tests. It proves that:
 - the product's gate never records a machine, a reader who asked not to be followed, or its own private screens,
   and records its public ones;
 - a browser marked with the product's cookie is answered as though kept, and nothing is kept;
+- a visit says who made it: an AI agent's browser is labelled by its name, and a mark nobody signed changes nothing;
 - a chunk sent through the product's mounted ingest is kept, listed newest first, opened, read back byte for byte,
   and forgotten whole, in the product's bucket;
 - a head that is not one, a chunk too large and an address past its rate are refused with the right status;

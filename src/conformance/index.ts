@@ -280,6 +280,33 @@ const refused_checks = (run: TRun) => {
   )
 }
 
+/** Agents that say what drives them: a person's own, an AI agent's browser, a headless one. */
+const AI_BROWSER =
+  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Claude/20.3155.1 Chrome/156.0.8078.159 Safari/537.36'
+
+/** Whose visit it is, said as it is kept: ours is kept and labelled, and a mark nobody signed makes nobody ours. */
+const who_checks = (run: TRun) => {
+  const { product, name } = run
+  const forged = `${product.rules.cookie}=owner.${run.started}.${'A'.repeat(43)}`
+  const cases: ReadonlyArray<readonly [name: string, headers: Readonly<Record<string, string>>, who: string]> = [
+    ['who: a reader’s visit is a person’s', {}, 'person/none'],
+    ['who: a visit in an AI agent’s own browser is kept, and labelled the agent’s', { 'user-agent': AI_BROWSER }, 'claude/agent'],
+    ['who: a mark nobody signed leaves the visit a person’s', { cookie: forged }, 'person/none'],
+  ]
+  return Effect.forEach(
+    cases,
+    Effect.fnUntraced(function* ([said, headers, who]) {
+      const door = product.door(true)
+      const sent = yield* send(run, door, chunk_at(run, 0), { headers })
+      const found = yield* found_in(door.bucket, (replays) =>
+        Effect.map(rows_of(replays, name), (rows) => ({ who: Arr.map(rows, (row) => `${row.who ?? 'unsaid'}/${row.why ?? 'unsaid'}`) })),
+      )
+      return answers(said, sent, { status: 204, who: [who] }, found)
+    }),
+    { concurrency: 1 },
+  )
+}
+
 /** The nightly probe's visit, kept apart, and the count of what the players found wanting. */
 const probe_checks = Effect.fnUntraced(function* (run: TRun) {
   const { product, name, started } = run
@@ -489,6 +516,7 @@ export const conformance = Effect.fn('replay.conformance.run')(function* (produc
   const { dom, sql } = product
   const kept = yield* kept_checks(run)
   const turned_away = yield* refused_checks(run)
+  const who = yield* who_checks(run)
   const probe = yield* probe_checks(run)
   const rrweb = Predicate.isUndefined(dom) ? [] : yield* rrweb_checks(run, dom)
   const database = Predicate.isUndefined(sql) ? [] : yield* sql_checks(run, sql)
@@ -497,6 +525,7 @@ export const conformance = Effect.fn('replay.conformance.run')(function* (produc
     words_check('words: every key, in each language', WORDS_EN, product.words),
     ...kept,
     ...turned_away,
+    ...who,
     ...probe,
     ...rrweb,
     ...(Predicate.isUndefined(dom) ? [] : mask_checks(dom)),

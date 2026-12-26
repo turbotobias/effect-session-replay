@@ -10,9 +10,11 @@
 import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
+import type { HttpServerRequest } from 'effect/http/HttpServerRequest'
 
 import type { TReplayTags } from '../domain/shape'
 import { cut_path } from '../story/mark'
+import { who_of, type TEvidence, type TSaid } from '../who'
 import { DOM_MASK, OWN_VISIT, type TDomMask, type TShareSeam, type TStorySeam } from './defaults'
 import type { ChunkComing, ChunkSaid, PlayerWords, VisitBegun } from './shapes'
 
@@ -190,6 +192,24 @@ export const WORDS_EN: TReplayWords = {
 /** The words a console's player says: English unless the product gives its own. */
 export const ReplayWords = Context.Reference<TReplayWords>('effect-session-replay/ReplayWords', {
   defaultValue: () => WORDS_EN,
+})
+
+/* ── Ours: whose visit it is (v0.15.0) ───────────────────────────────────── */
+
+/**
+ * Who made a visit, asked on the Worker as each chunk comes: a person, the owner, an AI agent at work for them, a test or a
+ * robot, and what said so (`../who`). It is kept with the visit, which is left out of every count of people and can
+ * still be watched. `seen` is what the core knows by itself (a known robot's network).
+ *
+ * By default by what the browser says of itself. A product that shares a secret with whoever makes its marks gives
+ * `ours_layer` (`effect-session-replay/who-mark`), which reads them and what else the product knows: a session, say.
+ */
+export const ReplayOurs = /* @__PURE__ */ Context.Reference<{
+  readonly who: (request: HttpServerRequest, seen: TEvidence) => Effect.Effect<TSaid>
+}>('effect-session-replay/ReplayOurs', {
+  defaultValue: () => ({
+    who: ({ headers }, seen) => Effect.succeed(who_of({ agent: headers['user-agent'], brands: headers['sec-ch-ua'], ...seen })),
+  }),
 })
 
 /* ── Events: a visit begun ───────────────────────────────────────────────── */

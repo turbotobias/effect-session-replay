@@ -264,6 +264,7 @@ describe('a period’s funnel', () => {
           until: 0,
           whole: true,
           robots: 1,
+          ours: 0,
           all: {
             visits: 4,
             unsaid: 1,

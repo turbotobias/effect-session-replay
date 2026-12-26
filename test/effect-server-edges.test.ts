@@ -22,6 +22,7 @@ import { tell_drawn } from '../src/health'
 import { MarksAbout, MarksBlocks, MarksKept, MarksPlayerWords, PlayerWords, ServerRequest, VisitBegun } from '../src/seams/shapes'
 import { MARKS_BLOCKS_DEFAULT, MARKS_WORDS_EN, WORDS_EN } from '../src/seams'
 import { memory_visits, SAMPLE_RULES } from '../src/testing'
+import { PERSON } from '../src/who'
 import { gives } from './serving'
 
 afterEach(() => {
@@ -236,9 +237,9 @@ describe('memory_visits', () => {
       const id = '11111111-1111-4111-8111-111111111111'
       const request = HttpServerRequest.fromWeb(new Request('https://example.com/', { headers: { 'user-agent': 'ua' } }))
       yield* TestClock.setTime(10_000)
-      yield* visits.kept({ address: { id, seq: 0, d: 1_000, paths: '/' }, bytes: 3, request })
+      yield* visits.kept({ address: { id, seq: 0, d: 1_000, paths: '/' }, bytes: 3, request, said: PERSON })
       yield* TestClock.setTime(12_000)
-      yield* visits.kept({ address: { id, seq: 1, d: 3_000, paths: '/,/b', w: 390, h: 844 }, bytes: 3, request })
+      yield* visits.kept({ address: { id, seq: 1, d: 3_000, paths: '/,/b', w: 390, h: 844 }, bytes: 3, request, said: PERSON })
       const about = yield* visits.about(id)
       assert.deepStrictEqual(
         Option.map(about, (visit) => [visit.started, visit.updated, visit.duration, visit.width]),

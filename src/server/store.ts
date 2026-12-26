@@ -39,6 +39,7 @@ import { ReplayStorage, type TReplayBucket } from '../seams'
 import type { TSourcesAnswer } from '../sources/shape'
 import { story_filter_said, story_matches, type TStoryFilter } from '../story/model'
 import { memory_bucket } from '../testing/bucket'
+import { PERSON, type TSaid } from '../who'
 import {
   AT_ONCE,
   delete_all,
@@ -144,6 +145,11 @@ export class Replays extends Context.Service<
     readonly open: (name: string) => Effect.Effect<TReplayOpened, ErrorReplays>
     /** One chunk's bytes, gzipped as the tab sent them. */
     readonly chunk: (name: string, seq: number) => Effect.Effect<ArrayBuffer, ErrorReplays>
+    /**
+     * Say who made a visit after it was kept (`../who`): a console's hand, or what was learned since. Its head is written over
+     * with the new label, and what it said before comes back, so it can be undone.
+     */
+    readonly label: (name: string, said: TSaid) => Effect.Effect<TSaid, ErrorReplays>
     /** Delete a replay: its chunks, then its head. */
     readonly forget: (name: string) => Effect.Effect<void, ErrorReplays>
     /**
@@ -309,6 +315,26 @@ const plain = (objects: TReplayObjects): Omit<Replays['Service'], 'probe' | 'dra
     const bytes = yield* found(kept, key)
     yield* Effect.annotateCurrentSpan({ 'replay.bytes': bytes.byteLength })
     return bytes
+  }),
+
+  label: Effect.fn('replay.store.label')(function* (name, said) {
+    const key = head_key(name)
+    yield* named(name)
+    const heads = yield* stored(objects.list({ prefix: key, limit: 1, include: ['customMetadata'] }))
+    const row = yield* found(
+      Option.flatMap(
+        Arr.findFirst(heads.objects, (object) => object.key === key),
+        (object) => row_of(object.key, object.customMetadata),
+      ),
+      key,
+    )
+    const { name: _, ...head } = row
+    const written = yield* encode_head({ ...head, ...said }).pipe(
+      Effect.mapError((cause) => ErrorReplays.make({ reason: 'head', key, cause })),
+    )
+    yield* stored(objects.put(key, null, { head: written }))
+    yield* Effect.annotateCurrentSpan({ 'replay.who': said.who, 'replay.why': said.why })
+    return { who: row.who ?? PERSON.who, why: row.why ?? PERSON.why }
   }),
 
   forget: Effect.fn('replay.store.forget')(function* (name) {

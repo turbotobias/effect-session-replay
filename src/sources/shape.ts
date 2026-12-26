@@ -14,6 +14,7 @@
 import * as Schema from 'effect/Schema'
 
 import { StorySummary } from '../domain/story'
+import { Who } from '../who/shape'
 
 /** The ways a visit comes, in the order a console names them. The set is closed: a new one is a type error where it is not said. */
 export const CHANNELS = ['ads', 'search', 'social', 'ai', 'messaging', 'email', 'site', 'direct'] as const
@@ -83,6 +84,8 @@ export const Visit = Schema.Struct({
   ...Went.fields,
   /** From a known robot's network: counted apart, never among people. */
   bot: Schema.optionalKey(Schema.Boolean),
+  /** Who made it (`../who`): a person when it says nothing. Anybody else is counted apart too. */
+  who: Schema.optionalKey(Who),
 })
 export type TVisit = typeof Visit.Type
 
@@ -126,8 +129,9 @@ export const SourcesTable = Schema.Struct({
   /** What the sources past those hold: how many sources, and their visits. */
   rest: Schema.Struct({ sources: Count, visits: Count }),
   steps: Schema.Array(StepTally),
-  /** The visits left out of every count: a known robot's network. */
+  /** The visits left out of every count: robots, and our own (the owner's, an agent's, a test's; v0.15.0). */
   robots: Count,
+  ours: Schema.optionalKey(Count),
 })
 export type TSourcesTable = typeof SourcesTable.Type
 

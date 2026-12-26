@@ -44,7 +44,7 @@ const some = <K extends string, A>(key: K, value: A | null | undefined): { reado
   Option.match(Option.fromNullishOr(value), { onNone: () => ({}), onSome: (one) => Record.singleton(key, one) })
 
 /** A visit recorded as Effect UI's log or as the DOM, from its head. */
-export const visit_of_head = (head: TReplayHead & Pick<TReplayWhere, 'bot'>): TVisit => ({
+export const visit_of_head = (head: TReplayHead & Pick<TReplayWhere, 'bot' | 'who'>): TVisit => ({
   referrer: head.referrer,
   ms: Math.max(0, head.last - head.started),
   opened: head.opened,
@@ -52,6 +52,7 @@ export const visit_of_head = (head: TReplayHead & Pick<TReplayWhere, 'bot'>): TV
   ...some('ad', head.ad),
   ...some('story', head.story),
   ...some('bot', head.bot),
+  ...some('who', head.who),
 })
 
 /**

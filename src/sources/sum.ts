@@ -10,6 +10,7 @@ import * as Order from 'effect/Order'
 import * as Predicate from 'effect/Predicate'
 import * as Record from 'effect/Record'
 
+import { is_ours } from '../who'
 import { signals_of } from './signals'
 import { source_of } from './source'
 import { filter_of_source, source_filter_said } from './table'
@@ -21,7 +22,7 @@ export const STEPS_NAMED = 40
 
 /**
  * What a sum keeps of one visit: little enough that a server reads a month of heads and holds only this. `robot`: from
- * a known robot's network.
+ * a known robot's network. `ours`: the owner's, an agent's or a test's.
  */
 // effect-allow(prefer-schema): made by `visit_read` and summed at once, never decoded
 export type TVisitRead = {
@@ -30,6 +31,7 @@ export type TVisitRead = {
   readonly told: boolean
   readonly steps: ReadonlyArray<string>
   readonly robot: boolean
+  readonly ours: boolean
 }
 
 /** One visit read for a sum. */
@@ -38,7 +40,8 @@ export const visit_read = (visit: TVisit, goals: ReadonlyArray<string> = []): TV
   signals: signals_of(visit, goals),
   told: Predicate.isNotUndefined(visit.story),
   steps: visit.story?.steps ?? [],
-  robot: visit.bot === true,
+  robot: visit.bot === true || visit.who === 'robot',
+  ours: is_ours(visit.who),
 })
 
 const tally = (reads: ReadonlyArray<TVisitRead>): TTally => {
@@ -68,7 +71,8 @@ const by_visits_then_name: Order.Order<TSourceTally> = Order.combine<TSourceTall
 
 /** What was read, summed. */
 export const sum_of = (reads: ReadonlyArray<TVisitRead>, kept: number = SOURCES_KEPT): TSourcesTable => {
-  const people = Arr.filter(reads, ({ robot }) => !robot)
+  const others = Arr.filter(reads, ({ ours }) => !ours)
+  const people = Arr.filter(others, ({ robot }) => !robot)
   const channels = Arr.map(CHANNELS, (channel) => ({ channel, ...tally(Arr.filter(people, ({ source }) => source.channel === channel)) }))
   const by_source = Record.values(Arr.groupBy(people, ({ source }) => word_of(source)))
   const sources = Arr.map(by_source, (own) => ({ source: own[0].source, ...tally(own) }))
@@ -87,7 +91,8 @@ export const sum_of = (reads: ReadonlyArray<TVisitRead>, kept: number = SOURCES_
     sources: Arr.take(ranked, kept),
     rest: { sources: past.length, visits: Num.sumAll(Arr.map(past, ({ visits }) => visits)) },
     steps: Arr.take(Arr.sort(steps, most_first), STEPS_NAMED),
-    robots: reads.length - people.length,
+    robots: others.length - people.length,
+    ours: reads.length - others.length,
   }
 }
 

@@ -38,6 +38,7 @@ import { CANVAS_CODECS, COLOUR_MATRIX, COLOUR_PRIMARIES, COLOUR_TRANSFER } from 
 import type { TDomNode } from './dom'
 import { REPLAY_PROBLEMS } from './drawn'
 import { StorySummary } from './story'
+import { Who, Why } from '../who/shape'
 
 import {
   BUILD_KEPT,
@@ -348,6 +349,12 @@ export const ReplayWhere = Schema.Struct({
   os: Schema.optionalKey(Schema.String),
   city: Schema.optionalKey(Schema.String),
   bot: Schema.optionalKey(Schema.Boolean),
+  /**
+   * Who made it, and what said so (`../who`, v0.15.0): a person's when it says nothing. The browser's own name
+   * is read for it and not kept.
+   */
+  who: Schema.optionalKey(Who),
+  why: Schema.optionalKey(Why),
   /**
    * More of what Cloudflare reads off the address, each only when it said it:
    * the region (*California*, *Bangkok*), the
