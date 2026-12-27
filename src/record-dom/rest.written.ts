@@ -1,4 +1,4 @@
-// Written by interlock from Rest: change the machine, not this file.
+// Written by @turbotobias/nononono from Rest: change the machine, not this file.
 
 export type State =
   | { readonly _tag: 'Quiet' }
@@ -79,6 +79,7 @@ const on = (state: State, event: Event, now: number, _sink: Told): State => {
 
 export const Rest = {
   step: (state: State, event: Event, now: number, sink: Told): State => on(wake(state, now, sink), event, now, sink),
+  on,
   wake,
   soon,
 }

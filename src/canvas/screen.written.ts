@@ -1,4 +1,4 @@
-// Written by interlock from Screen: change the machine, not this file.
+// Written by @turbotobias/nononono from Screen: change the machine, not this file.
 
 export type State =
   | { readonly _tag: 'Shut' }

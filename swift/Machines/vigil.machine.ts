@@ -3,7 +3,7 @@
  * something came too soon, and not at all while the app is left. Written out as `../Sources/SessionReplay/Vigil.swift`, which
  * `Watch.swift` steps. How soon the next look may be is `Pace`'s to say.
  */
-import { add, EpochMs, Machine } from '@turbotobias/interlock'
+import { add, EpochMs, Machine } from '@turbotobias/nononono'
 import * as Schema from 'effect/Schema'
 
 const Wait = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))

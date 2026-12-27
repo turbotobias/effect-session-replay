@@ -1,4 +1,4 @@
-// Written by interlock from Line: change the machine, not this file.
+// Written by @turbotobias/nononono from Line: change the machine, not this file.
 
 export type State =
   | { readonly _tag: 'Still'; readonly at: number; readonly rate: number }

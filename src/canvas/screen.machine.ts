@@ -1,5 +1,5 @@
 /** A canvas's film read by the browser's decoder, or not to be read. Written out as `./screen.written.ts`. */
-import { Machine } from '@turbotobias/interlock'
+import { Machine } from '@turbotobias/nononono'
 import * as Schema from 'effect/Schema'
 
 /** How a film is read, as one text: its codec and what its colours mean. */

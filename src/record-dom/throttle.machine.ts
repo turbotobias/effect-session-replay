@@ -2,7 +2,7 @@
  * A thing said at most once every `ms`, and once more after the last call for it: what a page scrolls,
  * types and is resized faster than a replay needs. Written out as `./throttle.written.ts`.
  */
-import { add, EpochMs, gte, Machine } from '@turbotobias/interlock'
+import { add, EpochMs, gte, Machine } from '@turbotobias/nononono'
 import * as Schema from 'effect/Schema'
 
 const Rate = Schema.Int.check(Schema.isGreaterThan(0))

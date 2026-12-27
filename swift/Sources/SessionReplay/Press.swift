@@ -1,4 +1,4 @@
-// Written by interlock from Press: change the machine, not this file.
+// Written by @turbotobias/nononono from Press: change the machine, not this file.
 
 nonisolated enum Press {
     static let TAP_MS: Int64 = 600

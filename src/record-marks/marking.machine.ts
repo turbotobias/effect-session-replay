@@ -2,7 +2,7 @@
  * A page's marks, from its first to its last: recorded, ended by their time or by their page, or left to another
  * page. Written out as `./marking.written.ts`; the marks, the visit and its tally are `./engine.ts`'s.
  */
-import { add, EpochMs, is_none, Machine, none, some } from '@turbotobias/interlock'
+import { add, EpochMs, is_none, Machine, none, some } from '@turbotobias/nononono'
 import * as Schema from 'effect/Schema'
 
 export const Marking = Machine.make({

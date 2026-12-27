@@ -1,4 +1,4 @@
-// Written by interlock from Marking: change the machine, not this file.
+// Written by @turbotobias/nononono from Marking: change the machine, not this file.
 
 export type State =
   | { readonly _tag: 'Recording'; readonly looks: number | null }
@@ -95,6 +95,7 @@ const on = (state: State, event: Event, now: number, sink: Told): State => {
 
 export const Marking = {
   step: (state: State, event: Event, now: number, sink: Told): State => on(wake(state, now, sink), event, now, sink),
+  on,
   wake,
   soon,
 }

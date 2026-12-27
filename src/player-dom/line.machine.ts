@@ -1,6 +1,6 @@
 /** What a player is doing, and from when: where it is on its visit's line comes of it (`./line.ts`). Written out as `./line.written.ts`. */
-import { add, Machine, mul, sub } from '@turbotobias/interlock'
-import type { Expr } from '@turbotobias/interlock/Expr'
+import { add, Machine, mul, sub } from '@turbotobias/nononono'
+import type { Expr } from '@turbotobias/nononono/Expr'
 import * as Schema from 'effect/Schema'
 
 /** A moment of the visit, or of the clock the player was built on: in ms, and parts of one. */

@@ -1,4 +1,4 @@
-// Written by interlock from List: change the machine, not this file.
+// Written by @turbotobias/nononono from List: change the machine, not this file.
 
 export type State =
   | { readonly _tag: 'Unasked' }

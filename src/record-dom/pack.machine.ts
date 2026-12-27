@@ -6,7 +6,7 @@
  * chunk, and the next asks another worker; two silent one after the other, and this page asks none again, for each
  * holds its chunk back until its time is up.
  */
-import { add, EpochMs, gte, Machine } from '@turbotobias/interlock'
+import { add, EpochMs, gte, Machine } from '@turbotobias/nononono'
 import * as Schema from 'effect/Schema'
 
 /** How many workers in a row said nothing. */

@@ -2,7 +2,7 @@
  * How what is drawn on one canvas comes to be seen: the page's own drawing is heard, a worker's is looked at now and then,
  * and one that nothing was seen on is asked again, less and less. Written out as `./sight.written.ts`.
  */
-import { add, EpochMs, Machine, min, mul } from '@turbotobias/interlock'
+import { add, EpochMs, Machine, min, mul } from '@turbotobias/nononono'
 import * as Schema from 'effect/Schema'
 
 const Wait = Schema.Int.check(Schema.isGreaterThan(0))

@@ -2,7 +2,7 @@
  * The viewer's list of visits: asked for from the newest, and then a page at a time. What comes next belongs to the list
  * it is the rest of: asked for once, and not heard once another list is. Written out as `./list.written.ts`.
  */
-import { Machine, not } from '@turbotobias/interlock'
+import { Machine, not } from '@turbotobias/nononono'
 import * as Schema from 'effect/Schema'
 
 /** The rows so far, and where the list goes on from. */

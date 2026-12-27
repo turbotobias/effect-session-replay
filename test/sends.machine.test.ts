@@ -1,5 +1,5 @@
 /** How the log's chunks go (`src/record/sends.machine.ts`): every order the page's end, an answer and the owner's sign-in may come in. */
-import { apart, check } from '@turbotobias/interlock'
+import { apart, check } from '@turbotobias/nononono'
 import { assert, describe, it } from '@effect/vitest'
 import * as Arr from 'effect/Array'
 import * as Effect from 'effect/Effect'

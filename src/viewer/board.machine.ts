@@ -2,7 +2,7 @@
  * A board of numbers counted from the visits (`../funnel/draw.ts`, `../sources/draw.ts`): what was counted before stands
  * only while the next is counted, never once that failed. Written out as `./board.written.ts`.
  */
-import { Machine, not } from '@turbotobias/interlock'
+import { Machine, not } from '@turbotobias/nononono'
 import * as Schema from 'effect/Schema'
 
 export const Board = Machine.make({

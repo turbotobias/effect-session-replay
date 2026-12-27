@@ -2,7 +2,7 @@
  * A visit forgotten for good, one at a time: asked for, and then done, refused for certain, or not known. It is no part of
  * the stage (`./stage.machine.ts`): another visit may be opened there meanwhile. Written out as `./forget.written.ts`.
  */
-import { Machine } from '@turbotobias/interlock'
+import { Machine } from '@turbotobias/nononono'
 import * as Schema from 'effect/Schema'
 
 const Name = Schema.NonEmptyString

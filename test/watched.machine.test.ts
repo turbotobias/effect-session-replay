@@ -1,5 +1,5 @@
 /** Which visit a page records (`src/record-dom/watched.machine.ts`): held until a person is seen, over once the Worker says so. */
-import { apart, check } from '@turbotobias/interlock'
+import { apart, check } from '@turbotobias/nononono'
 import { assert, describe, it } from '@effect/vitest'
 import * as Arr from 'effect/Array'
 import * as Effect from 'effect/Effect'

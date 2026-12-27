@@ -3,7 +3,7 @@
  * playing, on its own time or as it happens. Only a visit on the stage has a name, so only that one can be forgotten.
  * Written out as `./stage.written.ts`.
  */
-import { add, EpochMs, eq, Machine, type Expr } from '@turbotobias/interlock'
+import { add, EpochMs, eq, Machine, type Expr } from '@turbotobias/nononono'
 import * as Schema from 'effect/Schema'
 
 const Name = Schema.NonEmptyString

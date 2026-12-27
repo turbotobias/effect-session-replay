@@ -1,4 +1,4 @@
-import { check } from '@turbotobias/interlock'
+import { check } from '@turbotobias/nononono'
 import { assert, describe, it } from '@effect/vitest'
 import * as Array from 'effect/Array'
 import * as Effect from 'effect/Effect'

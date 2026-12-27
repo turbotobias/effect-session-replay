@@ -26,9 +26,9 @@ importers:
       '@happy-dom/global-registrator':
         specifier: 21.0.1
         version: 21.0.1
-      '@turbotobias/interlock':
-        specifier: github:turbotobias/interlock#v0.6.4
-        version: https://codeload.github.com/turbotobias/interlock/tar.gz/855ac84266cdf988ef485119b5c2d4eb877239c1(effect@4.1.5)
+      '@turbotobias/nononono':
+        specifier: github:turbotobias/nononono#v0.12.0
+        version: https://codeload.github.com/turbotobias/nononono/tar.gz/8485a38042e8db6a97ba265bd6f57e63edab0670(effect@4.1.5)
       '@types/node':
         specifier: 26.6.5
         version: 26.6.5
@@ -569,11 +569,16 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@turbotobias/interlock@https://codeload.github.com/turbotobias/interlock/tar.gz/855ac84266cdf988ef485119b5c2d4eb877239c1':
-    resolution: {tarball: https://codeload.github.com/turbotobias/interlock/tar.gz/855ac84266cdf988ef485119b5c2d4eb877239c1}
-    version: 0.6.4
+  '@turbotobias/nononono@https://codeload.github.com/turbotobias/nononono/tar.gz/8485a38042e8db6a97ba265bd6f57e63edab0670':
+    resolution: {tarball: https://codeload.github.com/turbotobias/nononono/tar.gz/8485a38042e8db6a97ba265bd6f57e63edab0670}
+    version: 0.12.0
+    engines: {node: '>=22'}
+    hasBin: true
     peerDependencies:
       effect: ~4.1.5
+    peerDependenciesMeta:
+      effect:
+        optional: true
 
   '@types/chai@5.2.3':
     resolution: {integrity: sha512-Mw558oeA9fFbv65/y4mHtXDs9bPnFMZAL/jxdPFUpOHHIXX91mcgEHbS5Lahr+pwZFR8A7GQleRWeI6cGFC2UA==}
@@ -1324,8 +1329,8 @@ snapshots:
   '@tsrs/win32-x64@7.1.0-beta.tsrs5':
     optional: true
 
-  '@turbotobias/interlock@https://codeload.github.com/turbotobias/interlock/tar.gz/855ac84266cdf988ef485119b5c2d4eb877239c1(effect@4.1.5)':
-    dependencies:
+  '@turbotobias/nononono@https://codeload.github.com/turbotobias/nononono/tar.gz/8485a38042e8db6a97ba265bd6f57e63edab0670(effect@4.1.5)':
+    optionalDependencies:
       effect: 4.1.5
 
   '@types/chai@5.2.3':

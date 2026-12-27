@@ -3,7 +3,7 @@
  * holds its bytes until it is let go: so an answer that comes late is heard too, and what it made is dropped.
  * Written out as `./film.written.ts`.
  */
-import { Machine } from '@turbotobias/interlock'
+import { Machine } from '@turbotobias/nononono'
 import * as Schema from 'effect/Schema'
 
 /** Where a picture is, and how many of its pixels there are to one of the canvas's. */

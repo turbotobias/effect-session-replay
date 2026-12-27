@@ -1,4 +1,4 @@
-import { check } from '@turbotobias/interlock'
+import { check } from '@turbotobias/nononono'
 import { assert, describe, it } from '@effect/vitest'
 import * as Array from 'effect/Array'
 import * as Effect from 'effect/Effect'
@@ -15,13 +15,21 @@ const far = (state: TState) => ('far' in state ? Option.some(state.far) : Option
 const is = (state: TState, next: 'on' | 'over' | 'new') => Option.exists(far(state), (one) => one.next === next)
 const stopped = (state: TState) => Option.isNone(far(state))
 
+const LAST = 4_999
+/** Chunks between the second and the last are alike, and so is every try after the second. */
+const counted = (state: TState) =>
+  Array.every([...('far' in state ? [state.far.made] : []), ...('seq' in state ? [state.seq] : [])], (count) => count < 2 || count >= LAST) &&
+  !('tries' in state && state.tries > 1)
+
 describe("an iPhone app's visit", () => {
   it.effect('goes one chunk at a time, and is forgotten whatever it was doing', () =>
     Effect.gen(function* () {
-      const { problems, cases } = yield* check(Visit, {
+      const { problems, cases, complete } = yield* check(Visit, {
         start: { _tag: 'Resting', far: FRESH },
         ends: answered_by({ ask: ['Allowed', 'Denied'], send: ['Taken', 'Through', 'Gone', 'Refused', 'Unheard'], forget: ['Settled', 'Unforgotten'] }),
-        also: [{ _tag: 'Resting', far: { ...FRESH, next: 'on', made: 4_999 } }],
+        also: [{ _tag: 'Resting', far: { ...FRESH, next: 'on', made: LAST } }],
+        within: counted,
+        limit: 60_000,
         always: {
           'only a visit that goes on is gathered': (state) => is(state, 'on') || !Option.exists(far(state), ({ flush }) => Option.isSome(flush)),
           'only what was made goes': (state) => !('seq' in state && 'far' in state) || state.far.made > 0,
@@ -36,6 +44,7 @@ describe("an iPhone app's visit", () => {
         },
       })
       assert.deepStrictEqual(problems, [])
+      assert.isTrue(complete)
       for (const { state, event, after, told } of cases) {
         if (Option.isNone(event)) continue
         const { value } = event

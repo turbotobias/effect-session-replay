@@ -1,4 +1,4 @@
-// Written by interlock from Parts: change the machine, not this file.
+// Written by @turbotobias/nononono from Parts: change the machine, not this file.
 
 export type State =
   | { readonly _tag: 'Whole' }

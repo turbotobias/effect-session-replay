@@ -5,7 +5,7 @@
  * What it says beside this, the looks, the events and the chunks themselves, the reel holds: they are put there and let go
  * of by the commands here.
  */
-import { add, all, EpochMs, eq, gt, gte, if_else, is_none, lt, Machine, max, none, not, some, sub, type Arg, type Expr, type Ref } from '@turbotobias/interlock'
+import { add, all, EpochMs, eq, gt, gte, if_else, is_none, lt, Machine, max, none, not, some, sub, type Arg, type Expr, type Ref } from '@turbotobias/nononono'
 import * as Schema from 'effect/Schema'
 
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))

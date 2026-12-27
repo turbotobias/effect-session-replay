@@ -1,4 +1,4 @@
-// Written by interlock from Heat: change the machine, not this file.
+// Written by @turbotobias/nononono from Heat: change the machine, not this file.
 
 export type Device = 'phone' | 'tablet' | 'desktop'
 

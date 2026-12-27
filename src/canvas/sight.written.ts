@@ -1,4 +1,4 @@
-// Written by interlock from Sight: change the machine, not this file.
+// Written by @turbotobias/nononono from Sight: change the machine, not this file.
 // @effect-diagnostics preferEffectNumber:off plain sums keep a page small
 
 export const EVERY_MS = 250
@@ -171,6 +171,7 @@ const on = (state: State, event: Event, now: number, sink: Told): State => {
 
 export const Sight = {
   step: (state: State, event: Event, now: number, sink: Told): State => on(wake(state, now, sink), event, now, sink),
+  on,
   wake,
   soon,
 }

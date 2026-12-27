@@ -2,7 +2,7 @@
  * One finger on the screen of an iPhone app, from where it comes down to where it goes: what a replay may be told of it. Each
  * window hears its own. Written out as `../Sources/SessionReplay/Press.swift`, which `Watch.swift` steps, on the touches' own clock.
  */
-import { all, EpochMs, lt, Machine, sub } from '@turbotobias/interlock'
+import { all, EpochMs, lt, Machine, sub } from '@turbotobias/nononono'
 import * as Schema from 'effect/Schema'
 
 const at = { x: Schema.Int, y: Schema.Int }

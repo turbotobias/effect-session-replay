@@ -1,4 +1,4 @@
-// Written by interlock from Forget: change the machine, not this file.
+// Written by @turbotobias/nononono from Forget: change the machine, not this file.
 
 export type State =
   | { readonly _tag: 'Idle' }

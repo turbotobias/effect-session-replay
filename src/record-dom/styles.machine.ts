@@ -2,7 +2,7 @@
  * When the styles a script adopted are read again: no event says that they changed, only that a script reached for them,
  * or that the page changed while one may hold them. Written out as `./styles.written.ts`.
  */
-import { add, EpochMs, Machine } from '@turbotobias/interlock'
+import { add, EpochMs, Machine } from '@turbotobias/nononono'
 import * as Schema from 'effect/Schema'
 
 export const Styles = Machine.make({

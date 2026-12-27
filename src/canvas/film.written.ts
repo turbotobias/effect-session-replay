@@ -1,4 +1,4 @@
-// Written by interlock from Film: change the machine, not this file.
+// Written by @turbotobias/nononono from Film: change the machine, not this file.
 
 export const EVERY_MS = 250
 export const HELD_MS = 2000
@@ -199,6 +199,7 @@ const on = (state: State, event: Event, now: number, sink: Told): State => {
 
 export const Film = {
   step: (state: State, event: Event, now: number, sink: Told): State => on(wake(state, now, sink), event, now, sink),
+  on,
   wake,
   soon,
 }

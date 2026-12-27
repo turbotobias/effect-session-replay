@@ -1,5 +1,5 @@
 /** Who gzips a chunk (`src/record-dom/pack.machine.ts`): a worker that answers, refuses, or is never heard of again. */
-import { apart, check } from '@turbotobias/interlock'
+import { apart, check } from '@turbotobias/nononono'
 import { assert, describe, it } from '@effect/vitest'
 import * as Arr from 'effect/Array'
 import * as Effect from 'effect/Effect'

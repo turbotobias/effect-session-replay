@@ -1,4 +1,4 @@
-// Written by interlock from Styles: change the machine, not this file.
+// Written by @turbotobias/nononono from Styles: change the machine, not this file.
 
 export const AGAIN_MS = 500
 
@@ -132,6 +132,7 @@ const work = (state: State): ReadonlyArray<Work> => {
 
 export const Styles = {
   step: (state: State, event: Event, now: number, sink: Told): State => on(wake(state, now, sink), event, now, sink),
+  on,
   wake,
   soon,
   work,

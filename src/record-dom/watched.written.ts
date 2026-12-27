@@ -1,4 +1,4 @@
-// Written by interlock from Watched: change the machine, not this file.
+// Written by @turbotobias/nononono from Watched: change the machine, not this file.
 
 export type State =
   | { readonly _tag: 'None' }
@@ -180,6 +180,7 @@ const work = (state: State): ReadonlyArray<Work> => {
 
 export const Watched = {
   step: (state: State, event: Event, now: number, sink: Told): State => on(wake(state, now, sink), event, now, sink),
+  on,
   wake,
   soon,
   work,

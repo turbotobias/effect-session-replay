@@ -2,7 +2,7 @@
  * A thing said once, a while after it was called for: `ms` after the first call, or after the last. Written out as
  * `./rest.written.ts`.
  */
-import { add, EpochMs, Machine } from '@turbotobias/interlock'
+import { add, EpochMs, Machine } from '@turbotobias/nononono'
 import * as Schema from 'effect/Schema'
 
 const Wait = Schema.Int.check(Schema.isGreaterThan(0))

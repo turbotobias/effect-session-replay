@@ -1,5 +1,5 @@
 /** A part fetched only when it is needed, and stopped whenever its page says, come or not. Written out as `./late.written.ts`. */
-import { Machine } from '@turbotobias/interlock'
+import { Machine } from '@turbotobias/nononono'
 
 export const Late = Machine.make({
   name: 'Late',

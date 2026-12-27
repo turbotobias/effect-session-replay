@@ -1,4 +1,4 @@
-// Written by interlock from Reaction: change the machine, not this file.
+// Written by @turbotobias/nononono from Reaction: change the machine, not this file.
 
 export type State =
   | { readonly _tag: 'Still' }
@@ -105,6 +105,7 @@ const work = (state: State): ReadonlyArray<Work> => {
 
 export const Reaction = {
   step: (state: State, event: Event, now: number, sink: Told): State => on(wake(state, now, sink), event, now, sink),
+  on,
   wake,
   soon,
   work,

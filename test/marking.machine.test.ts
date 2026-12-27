@@ -1,5 +1,5 @@
 /** A page's marks, first to last (`src/record-marks/marking.machine.ts`): ended once, by whichever of the ways comes first. */
-import { apart, check } from '@turbotobias/interlock'
+import { apart, check } from '@turbotobias/nononono'
 import { assert, describe, it } from '@effect/vitest'
 import * as Arr from 'effect/Array'
 import * as Effect from 'effect/Effect'

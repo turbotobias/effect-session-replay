@@ -7,7 +7,7 @@
  * number, over itself if it had landed, and a number is spent as its chunk goes, so the owner's visit is asked
  * to be deleted whatever was heard of it.
  */
-import { add, all, any, gt, gte, Machine, not } from '@turbotobias/interlock'
+import { add, all, any, gt, gte, Machine, not } from '@turbotobias/nononono'
 import * as Schema from 'effect/Schema'
 
 /** How many sends in a row did not land. */

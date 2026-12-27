@@ -1,4 +1,4 @@
-// Written by interlock from Sends: change the machine, not this file.
+// Written by @turbotobias/nononono from Sends: change the machine, not this file.
 
 export const MOST_FAILURES = 3
 

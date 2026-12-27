@@ -1,5 +1,5 @@
 /** A big page's picture, sent in parts: its first nodes at once, the rest whenever the browser is idle. Written out as `./parts.written.ts`. */
-import { EpochMs, Machine } from '@turbotobias/interlock'
+import { EpochMs, Machine } from '@turbotobias/nononono'
 
 export const Parts = Machine.make({
   name: 'Parts',

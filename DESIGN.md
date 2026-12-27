@@ -622,7 +622,7 @@ the page's first moment, and keeps only that there was one.
 
 ## What is a state machine
 
-Values that decide what each other may be are one machine, said with [Interlock](https://github.com/turbotobias/interlock) (v0.16.0; how, and what
+Values that decide what each other may be are one machine, said with [nononono](https://github.com/turbotobias/nononono) (v0.16.0; how, and what
 stays plain: docs/effect-rules.md). Each has a test that goes through every state it can reach.
 
 | Machine | What it decides |

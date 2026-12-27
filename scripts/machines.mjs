@@ -1,13 +1,13 @@
 /**
- * The core's state machines, written out: each `*.machine.ts` says one with Interlock, and what ships is the file
+ * The core's state machines, written out: each `*.machine.ts` says one with nononono, and what ships is the file
  * written from it, which imports nothing: `x.written.ts` beside it for a page, a console or the player, and
  * `swift/Sources/SessionReplay/X.swift` from `swift/Machines/x.machine.ts`. `src/host.ts` runs those a page holds:
- * Interlock's own file, copied, so that no product needs Interlock.
+ * nononono's own file, copied, so that no product needs nononono.
  *
  * node scripts/machines.mjs [--check]
  */
-import { swift } from '@turbotobias/interlock/emit/Swift'
-import { typescript } from '@turbotobias/interlock/emit/TypeScript'
+import { swift } from '@turbotobias/nononono/emit/Swift'
+import { typescript } from '@turbotobias/nononono/emit/TypeScript'
 import * as Effect from 'effect/Effect'
 import { existsSync, globSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -17,7 +17,7 @@ const CORE = join(dirname(fileURLToPath(import.meta.url)), '..')
 
 /** Every file made from another, by its path, and its text. */
 export const machines_written = async () => {
-  const host = readFileSync(fileURLToPath(import.meta.resolve('@turbotobias/interlock/Host.ts')), 'utf8')
+  const host = readFileSync(fileURLToPath(import.meta.resolve('@turbotobias/nononono/Host.ts')), 'utf8')
   const files = [{ path: 'src/host.ts', text: host }]
   for (const path of globSync(['src/**/*.machine.ts', 'swift/Machines/*.machine.ts'], { cwd: CORE }).toSorted()) {
     const [machine, ...more] = Object.values(await import(join(CORE, path))).filter((one) => one?.shape !== undefined)

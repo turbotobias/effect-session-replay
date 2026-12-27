@@ -5,10 +5,10 @@ core reads a visit an older one recorded. `adopt.mjs` prints what lies between a
 
 ## v0.16.0 — 2026-12-26 · What limits what is said by machines
 
-The owner: "Find every single implicit state machine In this project and implement with https://github.com/turbotobias/interlock". A flag, a timer and a request under way that
+The owner: "Find every single implicit state machine In this project and implement with https://github.com/turbotobias/nononono". A flag, a timer and a request under way that
 decide what each other may be were kept apart, and the combinations nobody thought of were reached. Each such group is now one state machine
-([Interlock](https://github.com/turbotobias/interlock)), its every state searched by a test; twenty-three of them, listed in DESIGN.md. **A product
-needs no Interlock**: what ships is written from the machines and imports nothing (`pnpm machines`).
+([nononono](https://github.com/turbotobias/nononono)), its every state searched by a test; twenty-three of them, listed in DESIGN.md. **A product
+needs no `nononono`**: what ships is written from the machines and imports nothing (`pnpm machines`).
 
 Every fault below was proved on the old code first, by a test that failed.
 

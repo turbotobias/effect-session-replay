@@ -2,7 +2,7 @@
  * The film of one canvas: when its next frame goes, how often a drawing that stopped is taken again, and how long its
  * encoder is kept, which stands beside it (`./take.ts`). Written out as `./film.written.ts`.
  */
-import { add, EpochMs, gt, gte, Machine, sub } from '@turbotobias/interlock'
+import { add, EpochMs, gt, gte, Machine, sub } from '@turbotobias/nononono'
 import * as Schema from 'effect/Schema'
 
 /** How often the last copy goes again: the encoder spends it on making it sharp. */

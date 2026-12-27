@@ -1,4 +1,4 @@
-// Written by interlock from Visit: change the machine, not this file.
+// Written by @turbotobias/nononono from Visit: change the machine, not this file.
 
 nonisolated enum Visit {
     static let GAP_MS: Int64 = 1800000

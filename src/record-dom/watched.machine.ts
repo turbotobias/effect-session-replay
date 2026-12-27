@@ -3,7 +3,7 @@
  * product calls private, nothing after the Worker called it over. Written out as `./watched.written.ts`; the visit, what it gathers and the page watched are
  * `./engine.ts`'s.
  */
-import { add, EpochMs, eq, is_none, Machine, none, some } from '@turbotobias/interlock'
+import { add, EpochMs, eq, is_none, Machine, none, some } from '@turbotobias/nononono'
 import * as Schema from 'effect/Schema'
 
 /** A visit's id. */

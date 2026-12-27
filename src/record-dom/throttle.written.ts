@@ -1,4 +1,4 @@
-// Written by interlock from Throttle: change the machine, not this file.
+// Written by @turbotobias/nononono from Throttle: change the machine, not this file.
 
 export type State =
   | { readonly _tag: 'Quiet'; readonly from: number }
@@ -73,6 +73,7 @@ const on = (state: State, event: Event, now: number, sink: Told): State => {
 
 export const Throttle = {
   step: (state: State, event: Event, now: number, sink: Told): State => on(wake(state, now, sink), event, now, sink),
+  on,
   wake,
   soon,
 }

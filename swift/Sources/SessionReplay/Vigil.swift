@@ -1,4 +1,4 @@
-// Written by interlock from Vigil: change the machine, not this file.
+// Written by @turbotobias/nononono from Vigil: change the machine, not this file.
 
 nonisolated enum Vigil {
     static let BLIND_MS: Int64 = 250

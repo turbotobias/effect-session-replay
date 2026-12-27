@@ -3,7 +3,7 @@
  * it. The page beneath is that of the path and the device in the state, so it goes as either is left. Written out as
  * `./heat.written.ts`.
  */
-import { eq, if_else, Machine, not } from '@turbotobias/interlock'
+import { eq, if_else, Machine, not } from '@turbotobias/nononono'
 import * as Schema from 'effect/Schema'
 
 const Device = Schema.Literals(['phone', 'tablet', 'desktop'])

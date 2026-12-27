@@ -1,4 +1,4 @@
-// Written by interlock from Packs: change the machine, not this file.
+// Written by @turbotobias/nononono from Packs: change the machine, not this file.
 
 export const ANSWER_MS = 10000
 export const REST_MS = 5000
@@ -126,6 +126,7 @@ const work = (state: State): ReadonlyArray<Work> => {
 
 export const Packs = {
   step: (state: State, event: Event, now: number, sink: Told): State => on(wake(state, now, sink), event, now, sink),
+  on,
   wake,
   soon,
   work,

@@ -1,5 +1,5 @@
 /** Did the page do anything after a tap? Watched until it changes, for so long at most. Written out as `./reaction.written.ts`. */
-import { add, EpochMs, Machine } from '@turbotobias/interlock'
+import { add, EpochMs, Machine } from '@turbotobias/nononono'
 import * as Schema from 'effect/Schema'
 
 export const Reaction = Machine.make({
